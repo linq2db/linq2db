@@ -68,7 +68,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			var body = SequenceHelper.PrepareBody(condition, sequence);
-			var expr = body.UnwrapValue();
+			var expr = body.Unwrap();
 
 			var sc = new SqlSearchCondition();
 

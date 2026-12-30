@@ -316,6 +316,35 @@ namespace Tests.Linq
 				.Single()
 				.Value
 				.ShouldBe(2);
+
+			// The parameter is an operand of the operand.
+			var nested = CompiledQuery.Compile((IDataContext dc, int hours) => dc
+				.GetTable<ClockTable>()
+				.Select(r => r.Hour + r.Id * hours));
+
+			nested(db, 3)
+				.Single()
+				.Value
+				.ShouldBe(2);
+
+			// A captured value is no different.
+			var captured = 3;
+
+			tb
+				.Select(r => new { Direct = r.Hour + captured, Nested = r.Hour + r.Id * captured })
+				.Single()
+				.ShouldBe(new { Direct = new ClockHour { Value = 2 }, Nested = new ClockHour { Value = 2 } });
+
+			var distinct = CompiledQuery.Compile((IDataContext dc, int hours) => dc
+				.GetTable<ClockTable>()
+				.Select(r => new { r.Id, r.Hour, Later = r.Hour + r.Id * hours })
+				.Distinct());
+
+			distinct(db, 3)
+				.Single()
+				.Later
+				.Value
+				.ShouldBe(2);
 		}
 
 		#region Generic operator registration — open-definition fallback

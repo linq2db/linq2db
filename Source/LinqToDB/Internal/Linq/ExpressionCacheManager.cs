@@ -120,12 +120,6 @@ namespace LinqToDB.Internal.Linq
 				(modified, paramContext : this),
 				static (context, expr) =>
 				{
-					// TODO: !!! Code should be synched with ReplaceParameter !!!
-					if (expr.NodeType == ExpressionType.ArrayIndex && ((BinaryExpression)expr).Left == ExpressionBuilder.ParametersParam)
-					{
-						return new TransformInfo(expr, true);
-					}
-
 					if (expr is ConstantExpression { Value: not null } && context.paramContext.GetAccessorExpression(expr, out var accessor))
 					{
 						 context.modified.Add(expr);

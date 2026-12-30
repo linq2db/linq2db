@@ -41,6 +41,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		bool                       _preferClientSide;
 		NullabilityContext?        _nullabilityContext;
 		bool                       _madeDefault;
+		// A calculation the client and the server do differently was met.
+		bool                       _hasClientCalculation;
 		HashSet<SqlColumn>?        _decidedColumns;
 		ReadAsDefaultVisitor?      _readAsDefaultVisitor;
 
@@ -97,7 +99,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						new ExprCacheKey(
 							cloningContext.CorrectExpression(p.Key.Expression),
 							cloningContext.CorrectContext(p.Key.Context), p.Key.ColumnDescriptor,
-							cloningContext.CorrectElement(p.Key.SelectQuery), p.Key.Flags, p.Key.ReadsAsTheReader),
+							cloningContext.CorrectElement(p.Key.SelectQuery), p.Key.Flags, p.Key.ReadsAsTheReader, p.Key.ClientCanCalculate),
 					p => cloningContext.CorrectExpression(p.Value),
 					ExprCacheKey.SqlCacheKeyComparer
 				);
@@ -123,7 +125,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						new ExprCacheKey(
 							cloningContext.CorrectExpression(p.Key.Expression),
 							cloningContext.CorrectContext(p.Key.Context), p.Key.ColumnDescriptor,
-							cloningContext.CorrectElement(p.Key.SelectQuery), p.Key.Flags, p.Key.ReadsAsTheReader),
+							cloningContext.CorrectElement(p.Key.SelectQuery), p.Key.Flags, p.Key.ReadsAsTheReader, p.Key.ClientCanCalculate),
 
 					p => cloningContext.CorrectExpression(p.Value),
 					ExprCacheKey.SqlCacheKeyComparer
@@ -142,6 +144,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			newVisitor._columnCache      = new(columnCache);
 			newVisitor._cteContexts      = cteContexts;
 			newVisitor._madeDefault      = _madeDefault;
+			newVisitor._hasClientCalculation = _hasClientCalculation;
 			newVisitor._decidedColumns   = _decidedColumns == null ? null : new(_decidedColumns.Select(c => cloningContext.CorrectElement(c)!));
 
 			return newVisitor;
@@ -298,7 +301,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		public StateHolder<BuildFlags> UsingOutsideProjectionValue()
 		{
-			return UsingBuildFlags(_buildFlags & ~BuildFlags.ValueOfProjection);
+			return UsingBuildFlags(_buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate));
 		}
 
 		// The build reads a value of the projection as the reader reads it: the scope holds, and neither a conversion to a
@@ -524,7 +527,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A value of the projection is built apart from the same path read by a predicate or a key: a context may hand it
 			// through from its inner projection, where it is read as the reader reads it.
-			var cacheKey = new ExprCacheKey(expression, context, null, null, flags, BuildReadsAsTheReader);
+			var cacheKey = new ExprCacheKey(expression, context, null, null, flags, BuildReadsAsTheReader, _buildFlags.HasFlag(BuildFlags.ClientCanCalculate));
 
 			if (GetAlreadyTranslated(cacheKey, out var translated))
 			{
@@ -665,7 +668,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		ExprCacheKey GetSqlCacheKey(Expression path, SelectQuery selectQuery)
 		{
-			return new ExprCacheKey(path, null, CurrentDescriptor, selectQuery, ProjectFlags.SQL, BuildReadsAsTheReader);
+			return new ExprCacheKey(path, null, CurrentDescriptor, selectQuery, ProjectFlags.SQL, BuildReadsAsTheReader, _buildFlags.HasFlag(BuildFlags.ClientCanCalculate));
 		}
 
 		Expression RegisterTranslatedSql(Expression translated, Expression path)
@@ -713,8 +716,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		bool GetAlreadyTranslated(ExprCacheKey cacheKey, [NotNullWhen(true)] out Expression? translated)
 		{
-			if (!_translationCache.TryGetValue(cacheKey, out translated) && !TryGetBuiltAcrossTheReader(cacheKey, out translated))
+			if (!TryGetBuilt(cacheKey, out translated)
+				&& (_hasClientCalculation || !TryGetBuilt(cacheKey.WithClientCanCalculate(!cacheKey.ClientCanCalculate), out translated)))
+			{
 				return false;
+			}
 
 			if (cacheKey.Flags == ProjectFlags.SQL && _buildPurpose is BuildPurpose.Expression && SequenceHelper.HasError(translated))
 			{
@@ -725,6 +731,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			DebugCacheHit(cacheKey, translated);
 			return true;
+		}
+
+		bool TryGetBuilt(ExprCacheKey cacheKey, [NotNullWhen(true)] out Expression? translated)
+		{
+			return _translationCache.TryGetValue(cacheKey, out translated) || TryGetBuiltAcrossTheReader(cacheKey, out translated);
 		}
 
 		[Conditional("DEBUG")]
@@ -1357,7 +1368,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			var isPassThrough = IsIdentityTemplate(attr) || IsPassThroughCall(attr, expr);
 			var keepsSqlNull  = (isSetFunction || isServerSideOnly) && !isPassThrough;
 
-			using var saveFlags = UsingBuildFlags(keepsSqlNull ? _buildFlags & ~BuildFlags.ValueOfProjection : _buildFlags);
+			using var saveFlags = UsingBuildFlags(_buildFlags
+				& ~(keepsSqlNull                      ? BuildFlags.ValueOfProjection  : BuildFlags.None)
+				& ~(isSetFunction || isServerSideOnly ? BuildFlags.ClientCanCalculate : BuildFlags.None));
 
 			var argumentsAreOperands = !keepsSqlNull && !isPassThrough;
 
@@ -1869,7 +1882,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression? HandleMember(MemberExpression node, ContextRefExpression? context)
 			{
 				var rootContext = context?.BuildContext ?? BuildContext!;
-				var cacheKey    = new ExprCacheKey(node, null, CurrentDescriptor, rootContext.SelectQuery, ProjectFlags.SQL, BuildReadsAsTheReader);
+				var cacheKey    = new ExprCacheKey(node, null, CurrentDescriptor, rootContext.SelectQuery, ProjectFlags.SQL, BuildReadsAsTheReader, _buildFlags.HasFlag(BuildFlags.ClientCanCalculate));
 
 				if (GetAlreadyTranslated(cacheKey, out var translatedLocal))
 					return translatedLocal;
@@ -2584,6 +2597,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Trying to convert whole expression
 			if (_buildPurpose is not BuildPurpose.Sql && node is BinaryExpression or UnaryExpression or ConditionalExpression)
 			{
+				using var saveFlags = UsingBuildFlags(_buildPurpose is BuildPurpose.Expression ? _buildFlags | BuildFlags.ClientCanCalculate : _buildFlags);
+
 				translated = BuildSqlExpression(node);
 				//if (!SequenceHelper.HasError(translated))
 				if (translated is SqlPlaceholderExpression)
@@ -3239,6 +3254,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitConstant(node);
 		}
 
+		// Translated where a captured variable is.
+		internal override Expression VisitCompiledParameterExpression(CompiledParameterExpression node)
+		{
+			if (IsSqlOrExpression() && HandleValue(node, out var translated))
+				return Visit(translated);
+
+			return node;
+		}
+
 		public override Expression VisitMarkerExpression(MarkerExpression node)
 		{
 			if (node.MarkerType == MarkerType.PreferClientSide)
@@ -3377,7 +3401,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				var needParameter = sql == null;
 				if (!needParameter)
 				{
-					if (null != node.Find(x => ReferenceEquals(x, ExpressionBuilder.ParametersParam)))
+					if (null != node.Find(static x => x is CompiledParameterExpression))
 						needParameter = true;
 				}
 
@@ -3807,11 +3831,6 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			if (node.NodeType == ExpressionType.ArrayIndex && node.Left == ExpressionBuilder.ParametersParam)
-			{
-				return node;
-			}
-
 			// Handle client-side coalesce
 			if (_buildPurpose is BuildPurpose.Expression && node.NodeType == ExpressionType.Coalesce && !_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 			{
@@ -3831,7 +3850,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visit(sqlValue);
 
 			if (_buildPurpose is BuildPurpose.Expression)
+			{
+				// The descriptor describes the value that is calculated, not what it is calculated from.
+				using var saveDescriptor = UsingColumnDescriptor(node.NodeType is ExpressionType.Coalesce ? CurrentDescriptor : null);
+
 				return base.VisitBinary(node);
+			}
 
 			if (HandleBinary(node, out var translated))
 				return translated; // Do not Visit again
@@ -4104,15 +4128,55 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Unwraps an operand of <paramref name="node"/>. An operator that a type other than a number declares itself (a date
-		/// and a duration, a duration and a factor, a type of the model) need not be the operator SQL has. There a parameter of
-		/// a compiled query is left untranslated, so that the operator runs on the client.
+		/// Whether the plain operator of SQL over the operands gives what the operator of <paramref name="node"/> does.
 		/// </summary>
-		static Expression UnwrapOperand(BinaryExpression node, Expression operand)
+		bool IsServerCalculation(BinaryExpression node, ISqlExpression left, ISqlExpression right)
 		{
-			return node.Method is { IsSpecialName: true, DeclaringType.IsNumberType: false }
-				? operand.Unwrap()
-				: operand.UnwrapValue();
+			// One of the operands, as it is stored.
+			if (node.NodeType is ExpressionType.Coalesce)
+				return true;
+
+			// The server calculates with what a column stores, the client with what the converter of the column reads. What a
+			// duration of a declared unit stores is a number of these units.
+			if (IsConverted(left) || IsConverted(right))
+				return false;
+
+			// An operator that a type declares itself can be any function of its operands.
+			if (node.Method is not { IsSpecialName: true, DeclaringType: { IsNumberType: false } declaringType })
+				return true;
+
+			var isLeftDuration  = node.Left .Type.UnwrapNullableType() == typeof(TimeSpan);
+			var isRightDuration = node.Right.Type.UnwrapNullableType() == typeof(TimeSpan);
+
+			if (!isLeftDuration && !isRightDuration)
+				return IsDateOrTime(declaringType);
+
+			var leftType  = QueryHelper.GetDbDataType(left,  MappingSchema).DataType;
+			var rightType = QueryHelper.GetDbDataType(right, MappingSchema).DataType;
+
+			// Durations of one storage are added as numbers are, times of a day are not.
+			if (isLeftDuration && isRightDuration && node.NodeType is ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked)
+				return leftType != DataType.Time && rightType != DataType.Time;
+
+			return (!isLeftDuration || IsInterval(leftType)) && (!isRightDuration || IsInterval(rightType));
+
+			static bool IsConverted(ISqlExpression expression)
+			{
+				return QueryHelper.GetColumnDescriptor(expression) is { ValueConverter: not null, DurationUnit: null };
+			}
+
+			static bool IsDateOrTime(Type type)
+			{
+				return type == typeof(DateTime)
+					|| type == typeof(DateTimeOffset)
+#if SUPPORTS_DATEONLY
+					|| type == typeof(DateOnly)
+					|| type == typeof(TimeOnly)
+#endif
+					;
+			}
+
+			static bool IsInterval(DataType type) => type is DataType.Interval or (>= DataType.IntervalSecond and <= DataType.IntervalYear);
 		}
 
 		bool HandleBinaryMath(BinaryExpression node, out Expression translated)
@@ -4142,12 +4206,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (shouldCheckColumn)
 			{
-				right = UnwrapOperand(node, right);
+				right = right.Unwrap();
 			}
 			else
 			{
-				left  = UnwrapOperand(node, left);
-				right = UnwrapOperand(node, right);
+				left  = left.Unwrap();
+				right = right.Unwrap();
 			}
 
 			SuggestedDescriptor columnDescriptor = default;
@@ -4235,6 +4299,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				translated = new SqlErrorExpression(node, divergent, node.Type);
 				return true;
+			}
+
+			if (!IsServerCalculation(node, l, r))
+			{
+				_hasClientCalculation = true;
+
+				if (_buildFlags.HasFlag(BuildFlags.ClientCanCalculate))
+					return true;
 			}
 
 			if (!leftKeepsNull)
@@ -4487,6 +4559,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			ISqlPredicate? predicate = null;
+
+			// The row holds the predicate, not its operands: one that reads no column is translated too.
+			using var operandFlags = UsingBuildFlags(_buildFlags & ~BuildFlags.RowReadLater);
 
 			if (node is { Method.Name: "Equals", Object: { }, Arguments.Count: 1 })
 			{
@@ -6534,8 +6609,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			    or BinaryExpression)
 			{
 				// A function of a set is given its values as the rows have them: NULL is how it learns that a row has none.
-				using var saveFlags = UsingBuildFlags(_buildFlags.HasFlag(BuildFlags.ValueOfProjection) && IsSetFunctionCall(memberExpression)
-					? _buildFlags & ~BuildFlags.ValueOfProjection
+				using var saveFlags = UsingBuildFlags((_buildFlags & (BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate)) != 0 && IsSetFunctionCall(memberExpression)
+					? _buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate)
 					: _buildFlags);
 
 				if (context?.SelectQuery != null)
@@ -6967,26 +7042,33 @@ namespace LinqToDB.Internal.Linq.Builder
 		[DebuggerDisplay("S: {SelectQuery?.SourceID} F: {Flags}, E: {Expression}, C: {Context}, CD: {ColumnDescriptor}, R: {ReadsAsTheReader}")]
 		readonly struct ExprCacheKey
 		{
-			public ExprCacheKey(Expression expression, IBuildContext? context, ColumnDescriptor? columnDescriptor, SelectQuery? selectQuery, ProjectFlags flags, bool readsAsTheReader = false)
+			public ExprCacheKey(Expression expression, IBuildContext? context, ColumnDescriptor? columnDescriptor, SelectQuery? selectQuery, ProjectFlags flags, bool readsAsTheReader = false, bool clientCanCalculate = false)
 			{
-				Expression       = expression;
-				Context          = context;
-				ColumnDescriptor = columnDescriptor;
-				SelectQuery      = selectQuery;
-				Flags            = flags;
-				ReadsAsTheReader = readsAsTheReader;
+				Expression         = expression;
+				Context            = context;
+				ColumnDescriptor   = columnDescriptor;
+				SelectQuery        = selectQuery;
+				Flags              = flags;
+				ReadsAsTheReader   = readsAsTheReader;
+				ClientCanCalculate = clientCanCalculate;
 			}
 
-			public Expression        Expression       { get; }
-			public IBuildContext?    Context          { get; }
-			public ColumnDescriptor? ColumnDescriptor { get; }
-			public SelectQuery?      SelectQuery      { get; }
-			public ProjectFlags      Flags            { get; }
-			public bool              ReadsAsTheReader { get; }
+			public Expression        Expression         { get; }
+			public IBuildContext?    Context            { get; }
+			public ColumnDescriptor? ColumnDescriptor   { get; }
+			public SelectQuery?      SelectQuery        { get; }
+			public ProjectFlags      Flags              { get; }
+			public bool              ReadsAsTheReader   { get; }
+			public bool              ClientCanCalculate { get; }
 
 			public ExprCacheKey WithReadsAsTheReader(bool readsAsTheReader)
 			{
-				return new ExprCacheKey(Expression, Context, ColumnDescriptor, SelectQuery, Flags, readsAsTheReader);
+				return new ExprCacheKey(Expression, Context, ColumnDescriptor, SelectQuery, Flags, readsAsTheReader, ClientCanCalculate);
+			}
+
+			public ExprCacheKey WithClientCanCalculate(bool clientCanCalculate)
+			{
+				return new ExprCacheKey(Expression, Context, ColumnDescriptor, SelectQuery, Flags, ReadsAsTheReader, clientCanCalculate);
 			}
 
 			sealed class ExprCacheKeyEqualityComparer : IEqualityComparer<ExprCacheKey>
@@ -6998,7 +7080,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					       Equals(x.SelectQuery,      y.SelectQuery)                              &&
 					       Equals(x.ColumnDescriptor, y.ColumnDescriptor)                         &&
 					       x.Flags            == y.Flags                                          &&
-					       x.ReadsAsTheReader == y.ReadsAsTheReader;
+					       x.ReadsAsTheReader   == y.ReadsAsTheReader                             &&
+					       x.ClientCanCalculate == y.ClientCanCalculate;
 				}
 
 				public int GetHashCode(ExprCacheKey obj)
@@ -7009,7 +7092,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						obj.SelectQuery,
 						obj.ColumnDescriptor,
 						obj.Flags,
-						obj.ReadsAsTheReader
+						obj.ReadsAsTheReader,
+						obj.ClientCanCalculate
 					);
 				}
 			}

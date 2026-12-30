@@ -876,6 +876,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					return new TransformInfo(nullCheck);
 				}
 
+				// The mapper gets the array the parameter is read from.
+				if (e is CompiledParameterExpression parameter)
+					return new TransformInfo(parameter.Reduce());
+
 				if (e == RowCounterParam)
 				{
 					if (rowCounter == null)

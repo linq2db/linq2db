@@ -184,13 +184,16 @@ namespace Tests.Linq
 		[Table]
 		sealed class DurationRow
 		{
-			[PrimaryKey]                        public int      Id    { get; set; }
-			[Column(DataType = DataType.Int64)] public TimeSpan Ticks { get; set; }
+			[PrimaryKey]                                  public int       Id     { get; set; }
+			[Column(DataType = DataType.Int64)]           public TimeSpan  Ticks  { get; set; }
+			[Column(DataType = DataType.Int64), Nullable] public TimeSpan? Rest   { get; set; }
+			[Column]                                      public double    Factor { get; set; }
+			[Column]                                      public DateTime  Date   { get; set; }
 
 			public static readonly DurationRow[] Data =
 			[
-				new() { Id = 1, Ticks = new TimeSpan(1, 2, 3) },
-				new() { Id = 2, Ticks = new TimeSpan(2, 3, 4, 5) },
+				new() { Id = 1, Ticks = new TimeSpan(1, 2, 3),    Rest = null,                   Factor = 1.5, Date = new DateTime(2026, 5, 4, 10, 0, 0) },
+				new() { Id = 2, Ticks = new TimeSpan(2, 3, 4, 5), Rest = TimeSpan.FromHours(3), Factor = 2.5, Date = new DateTime(2026, 5, 5, 11, 0, 0) },
 			];
 		}
 
@@ -244,8 +247,197 @@ namespace Tests.Linq
 			AreEqual(
 				DurationRow.Data.Select(r => new { r.Id, Left = r.Ticks * 2.5, Right = 2.5 * r.Ticks, Quotient = r.Ticks / 2.5 }),
 				product(db, 2.5));
+
+			var nested = CompiledQuery.Compile((ITestDataContext dc, double f) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Value = r.Ticks * (r.Factor * f) }));
+
+			AreEqual(
+				DurationRow.Data.Select(r => new { r.Id, Value = r.Ticks * (r.Factor * 2.0) }),
+				nested(db, 2.0));
 		}
 #endif
+
+		// The parameter is an operand of the operand. Access has no 64-bit integer.
+		[Test]
+		public void CompiledDateShiftedByCoalescedParameter([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, TimeSpan ts) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Value = r.Date + (r.Rest ?? ts) }));
+
+			var ts = new TimeSpan(1, 2, 3);
+
+			AreEqual(
+				DurationRow.Data.Select(r => new { r.Id, Value = r.Date + (r.Rest ?? ts) }),
+				query(db, ts));
+		}
+
+		// The client shifts the date: DATEADD of SQL Server drops the fraction.
+		[Test]
+		public void CompiledDateShiftedByFraction([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, double part) => db.Types
+				.Select(t => new { t.ID, Days = t.DateTimeValue.AddDays(t.ID * part), Hours = t.DateTimeValue.AddHours(t.ID * part) }));
+
+			using var db = GetDataContext(context);
+
+			// Read back, not taken from the seed: a provider's column can hold less of a second than the seed has.
+			var rows = db.Types
+				.Select(t => new { t.ID, t.DateTimeValue })
+				.ToList();
+
+			AreEqual(
+				rows.Select(t => new { t.ID, Days = t.DateTimeValue.AddDays(t.ID * 0.5), Hours = t.DateTimeValue.AddHours(t.ID * 0.5) }),
+				query(db, 0.5));
+
+			var captured = 0.5;
+
+			AreEqual(
+				rows.Select(t => new { t.ID, Days = t.DateTimeValue.AddDays(t.ID * captured), Hours = t.DateTimeValue.AddHours(captured) }),
+				db.Types.Select(t => new { t.ID, Days = t.DateTimeValue.AddDays(t.ID * captured), Hours = t.DateTimeValue.AddHours(captured) }));
+		}
+
+		// The shifted date is a DISTINCT column, as it is with a captured count. Access has no 64-bit integer.
+		[Test]
+		public void CompiledDateShiftedByCountUnderDistinct([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, int count) => dc.GetTable<DurationRow>()
+				.Select(r => new { Days = r.Date.AddDays(count), Months = r.Date.AddMonths(count), Added = Sql.DateAdd(Sql.DateParts.Day, count, r.Date) })
+				.Distinct());
+
+			// The count is the call's, not the first call's.
+			foreach (var count in new[] { 2, 3 })
+			{
+				AreEqual(
+					DurationRow.Data.Select(r => new { Days = r.Date.AddDays(count), Months = r.Date.AddMonths(count), Added = (DateTime?)r.Date.AddDays(count) }),
+					query(db, count));
+			}
+		}
+
+		[Table]
+		sealed class NumberRow
+		{
+			[PrimaryKey] public int    Id     { get; set; }
+			[Column]     public long   Long   { get; set; }
+			[Column]     public int    Int    { get; set; }
+			[Column]     public short  Short  { get; set; }
+			[Column]     public double Double { get; set; }
+
+			public static readonly NumberRow[] Data =
+			[
+				new() { Id = 1, Long = 50, Int = 7, Short = 3, Double = 1.5 },
+				new() { Id = 2, Long = 60, Int = 8, Short = 4, Double = 2.5 },
+				new() { Id = 3, Long = 60, Int = 8, Short = 4, Double = 2.5 },
+			];
+		}
+
+		// C# widens the parameter to the type of the column. Access has no 64-bit integer.
+		[Test]
+		public void CompiledArithmeticOverWidenedParameter([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NumberRow.Data);
+
+			var rows = CompiledQuery.Compile((ITestDataContext dc, int n, short s) => dc.GetTable<NumberRow>()
+				.Select(r => new { r.Id, Long = r.Long * n, Rest = r.Long % n, Int = r.Int + s, Short = r.Short + s, Double = r.Double * n }));
+
+			AreEqual(
+				NumberRow.Data.Select(r => new { r.Id, Long = r.Long * 4, Rest = r.Long % 4, Int = r.Int + 2, Short = r.Short + 2, Double = r.Double * 4 }),
+				rows(db, 4, 2));
+
+			var distinct = CompiledQuery.Compile((ITestDataContext dc, int n, short s) => dc.GetTable<NumberRow>()
+				.Select(r => new { Long = r.Long * n, Rest = r.Long % n, Int = r.Int + s, Short = r.Short + s, Double = r.Double * n })
+				.Distinct());
+
+			AreEqual(
+				NumberRow.Data
+					.Select(r => new { Long = r.Long * 4, Rest = r.Long % 4, Int = r.Int + 2, Short = r.Short + 2, Double = r.Double * 4 })
+					.Distinct(),
+				distinct(db, 4, 2));
+		}
+
+		sealed class OffsetConverter() : ValueConverter<int, int>(v => v + 100, v => v - 100, false);
+
+		sealed class YesNoConverter() : ValueConverter<bool, string>(v => v ? "Y" : "N", v => v == "Y", false);
+
+		[Table]
+		sealed class OffsetRow
+		{
+			[PrimaryKey]                                                                                              public int  Id    { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(OffsetConverter))]                                         public int  Value { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 1), ValueConverter(ConverterType = typeof(YesNoConverter))] public bool Flag  { get; set; }
+
+			public static readonly OffsetRow[] Data =
+			[
+				new() { Id = 1, Value = 5, Flag = true },
+				new() { Id = 2, Value = 6, Flag = false },
+			];
+		}
+
+		// The column stores 105 for 5, so the client calculates.
+		[Test]
+		public void CompiledArithmeticOverConvertedColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OffsetRow.Data);
+
+			var rows = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<OffsetRow>()
+				.Select(r => new { r.Id, Sum = r.Value + n, Product = r.Value * n, Nested = r.Id + r.Value * n }));
+
+			AreEqual(
+				OffsetRow.Data.Select(r => new { r.Id, Sum = r.Value + 4, Product = r.Value * 4, Nested = r.Id + r.Value * 4 }),
+				rows(db, 4));
+
+			// A captured value is calculated with as a parameter is.
+			var captured = 4;
+
+			AreEqual(
+				OffsetRow.Data.Select(r => new { r.Id, Sum = r.Value + captured, Product = r.Value * captured, Nested = r.Id + r.Value * captured }),
+				table.Select(r => new { r.Id, Sum = r.Value + captured, Product = r.Value * captured, Nested = r.Id + r.Value * captured }));
+
+			var concat = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<OffsetRow>()
+				.Where(r => r.Id == 1)
+				.Select(r => new { r.Id, Sum = r.Value + n })
+				.Concat(dc.GetTable<OffsetRow>()
+					.Where(r => r.Id == 2)
+					.Select(r => new { r.Id, Sum = r.Value + n })));
+
+			AreEqual(
+				OffsetRow.Data.Select(r => new { r.Id, Sum = r.Value + 4 }),
+				concat(db, 4));
+
+			var held = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<OffsetRow>()
+				.Select(r => new { r.Value, Sum = r.Value + n })
+				.Distinct());
+
+			AreEqual(
+				OffsetRow.Data.Select(r => new { r.Value, Sum = r.Value + 4 }),
+				held(db, 4));
+
+			// A condition is not a calculation: SQL compares the column with the stored form of the value.
+			var condition = CompiledQuery.Compile((ITestDataContext dc, bool flag) => dc.GetTable<OffsetRow>()
+				.Select(r => new { Both = r.Flag & flag, Any = r.Flag | flag })
+				.Distinct());
+
+			AreEqual(
+				OffsetRow.Data.Select(r => new { Both = r.Flag, Any = true }),
+				condition(db, true));
+
+			// The row does not hold the column the client reads.
+			var refused = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<OffsetRow>()
+				.Select(r => new { Sum = r.Value + n })
+				.Distinct());
+
+			Assert.That(
+				() => refused(db, 4)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("compute the value after Distinct()"));
+		}
 
 		[Table]
 		sealed class TimeRow
@@ -1575,8 +1767,6 @@ namespace Tests.Linq
 		}
 
 #if NET9_0_OR_GREATER
-		[ActiveIssue(6139, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}.CountBy(",
-			Details = "A captured array element evaluated at build time reads the compiled-query argument array instead; measured on every local provider.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6139")]
 		public void CapturedArrayElementInCompiledQueryBuildTimeEvaluation([DataSources] string context)
 		{

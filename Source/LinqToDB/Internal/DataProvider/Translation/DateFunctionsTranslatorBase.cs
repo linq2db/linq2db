@@ -2532,9 +2532,26 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, converted, methodCall);
 		}
 
+		// A server that counts whole units drops a fraction of one. The value of a projection can be calculated on the client, which
+		// adds it.
+		static bool IsLeftToClient(Expression amount, TranslationFlags translationFlags)
+		{
+			if (translationFlags != TranslationFlags.Expression)
+				return false;
+
+			amount = amount.UnwrapConvert();
+
+			return amount is ConstantExpression { Value: double constant }
+				? constant != Math.Truncate(constant)
+				: !amount.Type.IsIntegerType;
+		}
+
 		Expression? TranslateDateTimeAddMember(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, Sql.DateParts datepart)
 		{
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
+				return null;
+
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
 				return null;
 
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Object, translationFlags, false);
@@ -2561,6 +2578,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		Expression? TranslateDateTimeOffsetAddMember(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, Sql.DateParts datepart)
 		{
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
+				return null;
+
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
 				return null;
 
 			var framed = FrameFromZonedOperand(translationContext, methodCall.Object, out var zone, out var zoned);

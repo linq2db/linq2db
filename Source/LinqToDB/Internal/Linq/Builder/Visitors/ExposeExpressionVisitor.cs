@@ -473,9 +473,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		{
 			materialized.Visit(this, static (visitor, e) =>
 			{
-				if (e is BinaryExpression { NodeType: ExpressionType.ArrayIndex } arrayIndex
-					&& arrayIndex.Left == ExpressionBuilder.ParametersParam
-					&& arrayIndex.Right is ConstantExpression { Value: int idx })
+				if (e is CompiledParameterExpression { Index: var idx })
 				{
 					visitor._materializedArgumentSlots ??= new List<int>();
 
@@ -493,28 +491,19 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				return expression;
 
 			return expression.Transform(_parameterValues, static (values, e) =>
-				e == ExpressionBuilder.ParametersParam ? Expression.Constant(values, e.Type) : e)!;
+				e is CompiledParameterExpression parameter ? parameter.ReadFrom(Expression.Constant(values)) : e)!;
 		}
 
-		// Recognises the shape CompileQuery leaves for a compiled query's own parameters - Convert(ps[i], T) -
-		// and resolves it only when that slot actually holds the data context.
+		// Resolves a compiled query's own parameter, but only when that slot actually holds the data context.
 		IDataContext? GetCompiledQueryRootContext(Expression expression)
 		{
 			if (_parameterValues == null)
 				return null;
 
-			var expr = expression;
+			var expr = expression is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : expression;
 
-			if (expr is UnaryExpression { NodeType: ExpressionType.Convert } convert)
-				expr = convert.Operand;
-
-			if (expr is BinaryExpression { NodeType: ExpressionType.ArrayIndex } arrayIndex
-				&& arrayIndex.Left == ExpressionBuilder.ParametersParam
-				&& arrayIndex.Right is ConstantExpression { Value: int idx }
-				&& idx >= 0 && idx < _parameterValues.Length)
-			{
+			if (expr is CompiledParameterExpression { Index: var idx } && idx < _parameterValues.Length)
 				return _parameterValues[idx] as IDataContext;
-			}
 
 			return null;
 		}
@@ -544,11 +533,10 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 					{
 						return Expression.Constant(DataContext, e.Type);
 					}
-
-					if (e == ExpressionBuilder.ParametersParam && _parameterValues != null)
-					{
-						return Expression.Constant(_parameterValues, e.Type);
-					}
+				}
+				else if (e is CompiledParameterExpression parameter && _parameterValues != null)
+				{
+					return parameter.ReadFrom(Expression.Constant(_parameterValues));
 				}
 
 				return e;
@@ -812,10 +800,9 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 					// Handling case when CompiledQuery replaced DataContext with ParameterValues access.
 
 					var unwrapped = node.Expression.UnwrapConvert();
-					if (unwrapped.NodeType == ExpressionType.ArrayIndex)
+					if (unwrapped is CompiledParameterExpression)
 					{
-						var arrayIndex = (BinaryExpression)unwrapped;
-						if (arrayIndex.Left == ExpressionBuilder.ParametersParam && _parameterValues != null)
+						if (_parameterValues != null)
 						{
 							var evaluated = EvaluateExpression(node);
 							if (evaluated is IQueryable query)
@@ -1215,15 +1202,10 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				return CanBeEvaluated;
 			}
 
-			protected override Expression VisitParameter(ParameterExpression node)
+			internal override Expression VisitCompiledParameterExpression(CompiledParameterExpression node)
 			{
-				if (node == ExpressionBuilder.ParametersParam)
-				{
-					CanBeEvaluated = false;
-					return node;
-				}
-
-				return base.VisitParameter(node);
+				CanBeEvaluated = false;
+				return node;
 			}
 		}
 

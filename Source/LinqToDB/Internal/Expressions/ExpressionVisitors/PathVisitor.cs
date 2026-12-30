@@ -260,7 +260,8 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 						}
 						else
 						{
-							if (expr.CanReduce)
+							// What a parameter of a compiled query reduces to is not in the expression the path leads through.
+							if (expr.CanReduce && expr is not CompiledParameterExpression)
 								Path(expr.Reduce());
 						}
 

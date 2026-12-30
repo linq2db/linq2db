@@ -2531,6 +2531,46 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		// The row holds the predicate. Its other operand reads no column and is not told apart by the row, but SQL needs it.
+		[Test]
+		public void DistinctOfStringPredicate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var letter = "o";
+
+			AssertQuery(
+				db.Person
+					.Select(p => new { X = p.FirstName.Contains(letter) })
+					.Distinct());
+
+			AssertQuery(
+				db.Person
+					.Select(p => new { X = p.FirstName.Contains("o") })
+					.Distinct());
+
+			AssertQuery(
+				db.Person
+					.Select(p => new { Starts = p.FirstName.StartsWith("J"), Ends = p.FirstName.EndsWith("er") })
+					.Distinct());
+
+			db.Person
+				.Select(p => new { X = p.FirstName.Contains(letter) })
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+
+			var equals = CompiledQuery.Compile((ITestDataContext dc, string name) => dc.Person
+				.Select(p => new { X = p.FirstName.Equals(name) })
+				.Distinct());
+
+			AreEqual(
+				Person
+					.Select(p => new { X = p.FirstName.Equals("John") })
+					.Distinct(),
+				equals(db, "John"));
+		}
+
 		[Test]
 		public void DistinctCountOfMemberAndEagerLoad([DataSources] string context)
 		{

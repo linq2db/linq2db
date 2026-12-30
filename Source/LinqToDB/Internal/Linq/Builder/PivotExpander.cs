@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
@@ -227,7 +227,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			return argument.Find(declared, static (d, e) =>
 				e is ParameterExpression parameter
 				&& !d.Contains(parameter)
-				&& parameter != ExpressionBuilder.ParametersParam
 				&& parameter != ExpressionConstants.DataContextParam) != null;
 		}
 	}

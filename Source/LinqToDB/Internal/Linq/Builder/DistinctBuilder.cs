@@ -59,7 +59,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				// A scalar that translates is its own DISTINCT column. Built as a projection, a comparison such as
 				// `x == 1` would stay on the client and leave its operand as the column instead.
 				var sqlExpr = builder.MappingSchema.IsScalarType(elementType)
-					? builder.BuildSqlExpression(outerSubqueryContext, elementRef)
+					? builder.BuildSqlExpression(outerSubqueryContext, elementRef, BuildPurpose.Sql, BuildFlags.ForSetProjection | BuildFlags.ClientCanCalculate)
 					: null;
 
 				if (sqlExpr is not SqlPlaceholderExpression)

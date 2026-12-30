@@ -156,7 +156,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			protected override Expression VisitParameter(ParameterExpression node)
 			{
-				if (node == ExpressionBuilder.ParametersParam || node == ExpressionBuilder.QueryExpressionContainerParam || node == ExpressionBuilder.ExecutionContextParam)
+				if (node == ExpressionBuilder.QueryExpressionContainerParam || node == ExpressionBuilder.ExecutionContextParam)
 					return node;
 
 				if (node == ExpressionConstants.DataContextParam)
@@ -482,7 +482,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			protected override Expression VisitParameter(ParameterExpression node)
 			{
-				if (node == ExpressionBuilder.ParametersParam || node == ExpressionBuilder.QueryExpressionContainerParam || node == ExpressionBuilder.ExecutionContextParam)
+				if (node == ExpressionBuilder.QueryExpressionContainerParam || node == ExpressionBuilder.ExecutionContextParam)
 				{
 					IsImmutable = false;
 					return node;
@@ -491,6 +491,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node;
 			}
 
+			internal override Expression VisitCompiledParameterExpression(CompiledParameterExpression node)
+			{
+				IsImmutable = false;
+				return node;
+			}
 		}
 
 		public bool IsImmutable(Expression expr)

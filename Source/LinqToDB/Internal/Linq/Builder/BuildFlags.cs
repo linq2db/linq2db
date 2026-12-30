@@ -33,5 +33,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while the projection of a joined collection is extracted: the join condition filters its rows, so a window
 		// function or an aggregate must reach the caller as a column of the query that computes it
 		ForJoinedProjection = 1 << 14,
+		// set while a value of a row is tried in SQL and the client can calculate it otherwise: a calculation the server does
+		// another way is left to the client. Cleared where the value has to be in SQL
+		ClientCanCalculate  = 1 << 15,
 	}
 }

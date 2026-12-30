@@ -40,8 +40,8 @@ namespace LinqToDB.Internal.Expressions
 					IsSimpleEvaluatable(mc.Object) && mc.Arguments.All(IsSimpleEvaluatable),
 
 				// A quote evaluates to its operand, so it needs no compiled lambda - which also cannot handle
-				// an operand referencing a free parameter, as a compiled-query tree does after CompileQuery
-				// rewrites its parameters to ArrayIndex(ps, i).
+				// an operand referencing a free parameter, as a compiled-query tree does through its
+				// CompiledParameterExpression nodes.
 				UnaryExpression { NodeType: ExpressionType.Quote } => true,
 
 				_ => false,
