@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 
 using LinqToDB.Extensions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Mapping;
 
@@ -10,7 +11,7 @@ namespace LinqToDB.Internal.Expressions
 {
 	static class SqlQueryDependentAttributeHelper
 	{
-		static readonly ConcurrentDictionary<MethodInfo,IList<SqlQueryDependentAttribute?>?> _queryDependentMethods = new ();
+		static readonly ReflectionCache<MethodInfo,IList<SqlQueryDependentAttribute?>?> _queryDependentMethods = new ();
 
 		public static IList<SqlQueryDependentAttribute?>? GetQueryDependentAttributes(MethodInfo method)
 		{

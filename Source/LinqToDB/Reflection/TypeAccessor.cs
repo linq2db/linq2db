@@ -8,7 +8,6 @@ using System.Threading;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
-using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Reflection
@@ -117,17 +116,7 @@ namespace LinqToDB.Reflection
 
 		#region Static Members
 
-		static readonly ConcurrentDictionary<Type,TypeAccessor> _accessors = new();
-
-		static TypeAccessor()
-		{
-			Query.CacheCleaners.Enqueue(ClearCache);
-		}
-
-		static void ClearCache()
-		{
-			_accessors.Clear();
-		}
+		static readonly ReflectionCache<Type,TypeAccessor> _accessors = new();
 
 		public static TypeAccessor GetAccessor(Type type)
 		{

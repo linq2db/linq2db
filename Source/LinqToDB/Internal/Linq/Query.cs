@@ -196,24 +196,38 @@ namespace LinqToDB.Internal.Linq
 
 		internal static readonly ConcurrentQueue<Action> CacheCleaners = new ();
 
-		// Cleaners of caches that are static members of a generic type closed over an arbitrary type: an entity, an attribute type.
-		// That type can come from a collectible assembly, and a strong reference to the cleaner, a method of the closed generic type,
-		// would keep that assembly loaded. So the cleaner is referenced here weakly, and strongly only from a static field of the
-		// generic type itself: the entry dies with the type.
+		// Cleaners of caches that can be static members of a generic type closed over an arbitrary type: an entity, an attribute type.
+		// That type can come from a collectible assembly, and a strong reference to the cleaner, a method of the closed generic type
+		// or a delegate bound to its cache, would keep that assembly loaded. So the cleaner is referenced here weakly, and strongly only
+		// by the cache's owner: the entry dies with it.
 		static readonly List<WeakReference<Action>> _weakCacheCleaners = new ();
+		static          int                         _weakCacheCleanersPruneCount = 16;
 
 		/// <summary>
-		/// Registers a cleaner of a cache that a closed generic type keeps. The caller must keep <paramref name="cleaner"/>
-		/// in a static field of that type: it is referenced here only weakly.
+		/// Registers a cleaner of a cache that can belong to a closed generic type. The caller must keep <paramref name="cleaner"/>
+		/// alive for as long as the cache lives: it is referenced here only weakly.
 		/// </summary>
 		internal static void AddWeakCacheCleaner(Action cleaner)
 		{
 			lock (_weakCacheCleaners)
+			{
+				if (_weakCacheCleaners.Count >= _weakCacheCleanersPruneCount)
+				{
+					_weakCacheCleaners.RemoveAll(static reference => !reference.TryGetTarget(out _));
+					_weakCacheCleanersPruneCount = Math.Max(16, _weakCacheCleaners.Count * 2);
+				}
+
 				_weakCacheCleaners.Add(new WeakReference<Action>(cleaner));
+			}
 		}
 
 		/// <summary>
-		/// Clears query caches for all typed queries.
+		/// Clears the query caches of all typed queries and the caches linq2db builds from reflection: attributes, accessors, members,
+		/// conversions, default values.
+		/// Call it after dropping types from a collectible assembly, together with <see cref="MappingSchema.ClearCache"/>
+		/// (<see cref="LinqToDB.Linq.Tools.ClearAllCaches"/> calls both), so that linq2db no longer keeps the assembly loaded.
+		/// Values the application configured itself, such as <see cref="DefaultValue.SetValue{T}(T)"/> or
+		/// <see cref="LinqToDB.Common.Converter.SetConverter{TFrom,TTo}"/>, are kept.
 		/// </summary>
 		public static void ClearCaches()
 		{
@@ -226,15 +240,14 @@ namespace LinqToDB.Internal.Linq
 
 			lock (_weakCacheCleaners)
 			{
-				_weakCacheCleaners.RemoveAll(reference =>
+				foreach (var reference in _weakCacheCleaners)
 				{
-					if (!reference.TryGetTarget(out var cleaner))
-						return true;
+					if (reference.TryGetTarget(out var cleaner))
+						cleaners.Add(cleaner);
+				}
 
-					cleaners.Add(cleaner);
-
-					return false;
-				});
+				_weakCacheCleaners.RemoveAll(static reference => !reference.TryGetTarget(out _));
+				_weakCacheCleanersPruneCount = Math.Max(16, _weakCacheCleaners.Count * 2);
 			}
 
 			foreach (var cleaner in cleaners)

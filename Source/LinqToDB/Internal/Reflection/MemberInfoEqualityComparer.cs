@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Mapping;
 
 namespace LinqToDB.Internal.Reflection
@@ -14,7 +15,7 @@ namespace LinqToDB.Internal.Reflection
 		// Native AOT emits synthetic MemberInfo subclasses (e.g. RuntimeSyntheticConstructorInfo
 		// for lambda closures) whose MetadataToken accessor throws InvalidOperationException.
 		// Cache per concrete Type so the exception cost is paid at most once per unsupported type.
-		static readonly ConcurrentDictionary<Type, bool> _supportsMetadataToken = new();
+		static readonly ReflectionCache<Type, bool> _supportsMetadataToken = new();
 
 		static bool SupportsMetadataToken(MemberInfo obj)
 		{

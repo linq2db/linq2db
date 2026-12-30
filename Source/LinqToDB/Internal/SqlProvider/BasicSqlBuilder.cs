@@ -2281,7 +2281,7 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 		}
 
-		static readonly ConcurrentDictionary<Type,ISqlExtensionBuilder> _extensionBuilders = new()
+		static readonly ReflectionCache<Type,ISqlExtensionBuilder> _extensionBuilders = new()
 		{
 			[typeof(NoneExtensionBuilder)]               = new NoneExtensionBuilder(),
 			[typeof(HintExtensionBuilder)]               = new HintExtensionBuilder(),

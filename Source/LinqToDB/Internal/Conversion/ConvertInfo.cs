@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
@@ -8,6 +9,7 @@ using System.Threading;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Conversion
@@ -15,6 +17,11 @@ namespace LinqToDB.Internal.Conversion
 	sealed class ConvertInfo
 	{
 		public static ConvertInfo Default = new ();
+
+		static ConvertInfo()
+		{
+			Query.CacheCleaners.Enqueue(static () => Default.ClearCreated());
+		}
 
 		public sealed class LambdaInfo : IEquatable<LambdaInfo>
 		{
@@ -97,6 +104,35 @@ namespace LinqToDB.Internal.Conversion
 
 		readonly Lock _sync = new();
 
+		// The conversions Create built, as opposed to the ones set from outside (Convert<TFrom,TTo>, mapping schema configuration).
+		readonly ConcurrentDictionary<(DbDataType From, DbDataType To, ConversionType ConversionType),LambdaInfo> _created = new ();
+
+		/// <summary>
+		/// Removes the conversions <see cref="Create(MappingSchema?, DbDataType, DbDataType, ConversionType)"/> built and nothing
+		/// else: a conversion that was set from outside, even over a built one, stays.
+		/// </summary>
+		public void ClearCreated()
+		{
+			lock (_sync)
+			{
+				foreach (var entry in _created)
+				{
+					_created.TryRemove(entry.Key, out _);
+
+					var (from, to, conversionType) = entry.Key;
+					var expressions = GetForSetExpressions(conversionType);
+
+					if (expressions.TryGetValue(from, out var conversions))
+					{
+						((ICollection<KeyValuePair<DbDataType,LambdaInfo>>)conversions).Remove(new(to, entry.Value));
+
+						if (conversions.IsEmpty)
+							expressions.TryRemove(from, out _);
+					}
+				}
+			}
+		}
+
 		ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> GetForSetExpressions(ConversionType conversionType)
 		{
 			switch (conversionType)
@@ -124,9 +160,11 @@ namespace LinqToDB.Internal.Conversion
 			Set(GetForSetExpressions(conversionType), from, to, expr);
 		}
 
-		static void Set(ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> expressions, DbDataType from, DbDataType to, LambdaInfo expr)
+		void Set(ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> expressions, DbDataType from, DbDataType to, LambdaInfo expr)
 		{
-			(expressions.GetOrAdd(from, _ => new()))[to] = expr;
+			// Under the lock, so that ClearCreated never drops an inner dictionary that a conversion is being added to.
+			lock (_sync)
+				(expressions.GetOrAdd(from, _ => new()))[to] = expr;
 		}
 
 		public LambdaInfo? Get(DbDataType from, DbDataType to, ConversionType conversionType)
@@ -170,7 +208,12 @@ namespace LinqToDB.Internal.Conversion
 			var lm  = ex.CheckNullLambda.CompileExpression();
 			var ret = new LambdaInfo(ex.CheckNullLambda, ex.Lambda, lm, ex.IsSchemaSpecific);
 
-			Set(GetForSetExpressions(conversionType), from, to , ret);
+			lock (_sync)
+			{
+				Set(GetForSetExpressions(conversionType), from, to , ret);
+
+				_created[(from, to, conversionType)] = ret;
+			}
 
 			return ret;
 		}
