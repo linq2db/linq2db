@@ -625,10 +625,15 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
+			// the values the comparison checks one by one, read where the query's tree holds them
+			List<(object? value, Expression expression)>? capturedValues = null;
+
 			if (_byValueCompare != null)
 			{
 				foreach (var (value, accessor) in _byValueCompare)
 				{
+					(capturedValues ??= []).Add((value, accessor));
+
 					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
 
 					comparisionFunctions ??= [];
@@ -643,17 +648,21 @@ namespace LinqToDB.Internal.Linq
 					if (!sqlValues.Contains(value))
 						continue;
 
+					var builtValue     = evaluator.Evaluate(accessor);
 					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
 
+					(capturedValues ??= []).Add((builtValue, accessor));
+
 					comparisionFunctions ??= [];
-					comparisionFunctions.Add(BuildValueComparison(ValueConstant(evaluator.Evaluate(accessor), otherValueExpr.Type), otherValueExpr));
+					comparisionFunctions.Add(BuildValueComparison(ValueConstant(builtValue, otherValueExpr.Type), otherValueExpr));
 				}
 			}
 
 			AddDependentValueChecks(dc, MainExpression, nonComparable, ref dependentValueChecks);
 
 			var mainExpression = ReplaceParameterizedAndClosures(MainExpression, nonComparable, replacements, dc.MappingSchema);
-			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions, dependentValueChecks);
+			var fingerprint       = QueryFingerprint.Create(mainExpression, MainExpression, capturedValues);
+			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions, dependentValueChecks, fingerprint);
 
 			return (compareInfo, parameterAccessors, parameterExpressions);
 		}

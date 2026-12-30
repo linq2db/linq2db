@@ -7,6 +7,8 @@ using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
+using LinqToDB.Internal.Expressions;
+
 namespace LinqToDB.Internal.Linq
 {
 	/// <summary>
@@ -27,7 +29,11 @@ namespace LinqToDB.Internal.Linq
 	/// - Sweeps never shorten an already-earned deadline.
 	///
 	/// Capacity:
-	/// - Each bucket is capped by <see cref="BucketCap"/>.
+	/// - A lookup compares in full at most <see cref="BucketCap"/> entries of a bucket. Each entry
+	///   carries a <see cref="QueryFingerprint"/> of the tree it was built for (its shape, the constants
+	///   its cached tree keeps, the captured values inlined into its SQL), and a lookup passes over the
+	///   entries whose fingerprint differs from that of the tree it looks up without comparing them. The
+	///   cap counts the entries with one fingerprint; a bucket holds up to <see cref="BucketEntryCap"/>.
 	/// - Full buckets evict the entry with the earliest expiration deadline, then oldest access time,
 	///   then lowest hit rate.
 	/// - The whole cache is also approximately capped by <see cref="DefaultMaxEntries"/>, overridable
@@ -55,8 +61,12 @@ namespace LinqToDB.Internal.Linq
 		}
 
 		const int  BucketCap              = 16;
+		const int  BucketEntryCap         = 1024;
 		const int  DefaultMaxEntries      = 10_000;
 		const long DefaultSweepIntervalMs = 5L * 60 * 1000; // 5 minutes
+
+		// A lookup in a bucket with more entries than this computes the fingerprint of the tree it looks up first.
+		const int FingerprintLookupMinEntries = 4;
 
 		// Avoid promoting entries based on a tiny, noisy sample like "1 hit in 1 ms".
 		const int PendingHitPromotionMinHits = 5;
@@ -168,6 +178,9 @@ namespace LinqToDB.Internal.Linq
 		{
 			// The cached query.
 			public Query      Query      = null!;
+
+			// The fingerprint of the tree the query was built for; null when it could not be used.
+			public QueryFingerprint? Fingerprint;
 
 			// Stopwatch.GetTimestamp() of the last RecordAccess that ran the
 			// heavyweight deadline-extension path. Sampling-aware — not every hit
@@ -347,6 +360,11 @@ namespace LinqToDB.Internal.Linq
 
 			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: entries.Length > 1);
 
+			// A fingerprint costs about one comparison of the tree, while comparisons with other trees mostly stop
+			// early: a small bucket is cheaper to compare entry by entry.
+			var useFingerprints = entries.Length > FingerprintLookupMinEntries;
+			var lookupHashes    = new QueryFingerprint.LookupHashes(expressions.MainExpression);
+
 			for (var i = 0; i < entries.Length; i++)
 			{
 				var entry = entries[i];
@@ -358,6 +376,9 @@ namespace LinqToDB.Internal.Linq
 				// check — it's tens of ns stale at most, far below the idle-timeout granularity,
 				// and avoids a Stopwatch.GetTimestamp() per candidate in the hot loop.
 				if (IsExpired(entry, now))
+					continue;
+
+				if (useFingerprints && entry.Fingerprint is { } fingerprint && lookupHashes.Get(fingerprint.Positions) != fingerprint.Hash)
 					continue;
 
 				if (entry.Query.Compare(dataContext, expressions, ref dynamicAccessorResults, out var matched))
@@ -410,6 +431,13 @@ namespace LinqToDB.Internal.Linq
 
 			var key = BuildKey(resultType, dataContext, expressions, queryFlags);
 
+			// The fingerprint is built from the cached tree. If the tree the query was built from had another one,
+			// every lookup of that tree would pass over the entry, so the entry is kept without a fingerprint.
+			var fingerprint = query.CompareInfo?.Fingerprint;
+
+			if (fingerprint != null && fingerprint.Positions.ComputeHash(expressions.MainExpression) != fingerprint.Hash)
+				fingerprint = null;
+
 			while (true)
 			{
 				var version = Volatile.Read(ref _version);
@@ -435,6 +463,7 @@ namespace LinqToDB.Internal.Linq
 					Entry? duplicate = null;
 
 					var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: current.Length > 1);
+					var lookupHashes           = new QueryFingerprint.LookupHashes(expressions.MainExpression);
 
 					for (var i = 0; i < current.Length; i++)
 					{
@@ -444,6 +473,18 @@ namespace LinqToDB.Internal.Linq
 
 						if (IsExpired(existing, now))
 							continue;
+
+						// The queries of one shape share one instance of their value positions.
+						if (fingerprint != null && existing.Fingerprint is { } shared
+							&& !ReferenceEquals(fingerprint.Positions, shared.Positions) && fingerprint.Positions.SameAs(shared.Positions))
+							fingerprint = fingerprint.WithPositions(shared.Positions);
+
+						// An entry built for another tree is no duplicate.
+						if (existing.Fingerprint is { } existingFingerprint && lookupHashes.Get(existingFingerprint.Positions) != existingFingerprint.Hash)
+						{
+							survivors.Add(existing);
+							continue;
+						}
 
 						// No QueryFlags check: flags are pinned by the bucket key, so every
 						// surviving entry already shares this add's QueryFlags.
@@ -472,7 +513,14 @@ namespace LinqToDB.Internal.Linq
 
 					var removedEntries = current.Length - survivors.Count;
 
-					while (survivors.Count >= BucketCap)
+					while (CountIndistinguishable(survivors, fingerprint) >= BucketCap)
+					{
+						var victimIndex = FindBucketVictimIndex(survivors, fingerprint);
+						survivors.RemoveAt(victimIndex);
+						removedEntries++;
+					}
+
+					while (survivors.Count >= BucketEntryCap)
 					{
 						var victimIndex = FindBucketVictimIndex(survivors);
 						survivors.RemoveAt(victimIndex);
@@ -482,6 +530,7 @@ namespace LinqToDB.Internal.Linq
 					survivors.Add(new Entry
 					{
 						Query            = query,
+						Fingerprint      = fingerprint,
 						LastAccessTicks  = now,
 						LastSweepTicks   = now,
 						BaseTimeoutTicks = baseTimeoutTicks,
@@ -535,6 +584,18 @@ namespace LinqToDB.Internal.Linq
 			{
 				switch (current)
 				{
+					// A call on the query root, such as db.Select(() => ...), has no source chain: its second
+					// argument is the query, so the walk goes on into it (into a selector's body).
+					case MethodCallExpression { Arguments: [SqlQueryRootExpression root, var argument] } mc:
+						hash.Add(mc.Method);
+						hash.Add(root.Type);
+
+						if (argument is UnaryExpression { NodeType: ExpressionType.Quote } quote)
+							argument = quote.Operand;
+
+						current = argument is LambdaExpression lambda ? lambda.Body : argument;
+						break;
+
 					case MethodCallExpression mc:
 						hash.Add(mc.Method);
 						current = mc.Arguments.Count > 0 ? mc.Arguments[0] : null;
@@ -1049,6 +1110,36 @@ namespace LinqToDB.Internal.Linq
 			}
 
 			return victimIndex;
+		}
+
+		// The entry to evict among those with the fingerprint of the entry being added.
+		static int FindBucketVictimIndex(List<Entry> entries, QueryFingerprint? fingerprint)
+		{
+			var victimIndex = -1;
+
+			for (var i = 0; i < entries.Count; i++)
+			{
+				if (!QueryFingerprint.AreIndistinguishable(entries[i].Fingerprint, fingerprint))
+					continue;
+
+				if (victimIndex < 0 || CompareForEviction(entries[i], entries[victimIndex]) < 0)
+					victimIndex = i;
+			}
+
+			return victimIndex;
+		}
+
+		static int CountIndistinguishable(List<Entry> entries, QueryFingerprint? fingerprint)
+		{
+			var count = 0;
+
+			foreach (var entry in entries)
+			{
+				if (QueryFingerprint.AreIndistinguishable(entry.Fingerprint, fingerprint))
+					count++;
+			}
+
+			return count;
 		}
 
 		static int CompareForEviction(Entry left, Entry right)
