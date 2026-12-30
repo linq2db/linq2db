@@ -96,7 +96,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				collectionDefaultIfEmptyContext.IsNullValidationDisabled = true;
 			}
-			else if (outerJoin != null && collectionInfo is { IsOuterJoinRequested: true, JoinType: not (JoinType.Left or JoinType.Right or JoinType.Full) })
+			else if (outerJoin != null
+				&& collectionInfo is { IsOuterJoinRequested: true, JoinType: not (JoinType.Left or JoinType.Right or JoinType.Full) }
+				&& !outerJoin.IsDefaultRowDropped(sequence.MappingSchema))
 			{
 				return BuildSequenceResult.Error(
 					methodCall,

@@ -607,6 +607,151 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Test]
+		public void SelectAfterDefaultIfEmptyOverGroupingWithAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				from value in db.Parent
+					.Where(p => p.ParentID == g.Key + 1)
+					.DefaultIfEmpty()
+					.Select(p => p!.Value1)
+				select new { g.Key, Count = g.Count(), Max = g.Max(c => c.ChildID), Value = value };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyOverFilteredGroupingWithAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from g in db.Child
+					.GroupBy(c => c.ParentID)
+					.Where(g => g.Count() > 1)
+				from value in db.Parent
+					.Where(p => p.ParentID == g.Key + 1)
+					.DefaultIfEmpty()
+					.Select(p => p!.Value1)
+				where g.Count() < 4
+				select new { g.Key, Count = g.Count(), Value = value };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void JoinAfterDefaultIfEmptyOverGroupRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				from id in g
+					.DefaultIfEmpty()
+					.Join(db.GrandChild, c => (int?)c!.ChildID, gc => gc.ChildID, (c, gc) => gc.GrandChildID)
+				select new { g.Key, ID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyOverGroupRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				from id in g
+					.DefaultIfEmpty()
+					.Select(c => (int?)c!.ChildID)
+				select new { g.Key, ID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void OrderByAfterFilterThatDropsDefaultRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Where(c => c != null && c.ChildID > 11)
+					.OrderBy(c => c!.ChildID)
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void OrderByAfterProjectedFilterThatDropsDefaultRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in
+				(
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.DefaultIfEmpty()
+					from g in db.GrandChild
+					where g.ChildID == c.ChildID && c.ChildID > 0
+					orderby g.GrandChildID
+					select new { c.ChildID, g.GrandChildID }
+				)
+				select new { p.ParentID, r.ChildID, r.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void DistinctAfterJoinThatDropsDefaultRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in
+				(
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.DefaultIfEmpty()
+					join g in db.GrandChild on (int?)c.ChildID equals g.ChildID
+					select new { c.ParentID, g.ChildID }
+				).Distinct()
+				select new { p.ParentID, r.ChildID };
+
+			AssertQuery(query);
+		}
+
+		// The refusal is made while the query is built, so one provider covers it.
+		[Test]
+		public void TakeAfterFilterThatKeepsDefaultRowIsRefused([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Where(c => c == null || c.ChildID > 30)
+					.Take(1)
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			// the filter can be moved out of the collection, Take is what blocks it
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("'Take'"));
+		}
+
 		// The refusal is made while the query is built, so one provider covers it.
 		[Test]
 		public void TakeAfterSelectAfterDefaultIfEmptyIsRefused([IncludeDataSources(true, TestProvName.AllSQLite)] string context)

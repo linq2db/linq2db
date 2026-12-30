@@ -1,4 +1,6 @@
-﻿using System.Linq.Expressions;
+﻿using System;
+using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
 
@@ -17,7 +19,9 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// query an aggregate is attached to, and short-circuiting it moves a grouping aggregate into a
 	/// correlated subquery while its arguments stay bound to the outer grouped query — invalid SQL for
 	/// ordered-set aggregates (<c>PERCENTILE_DISC ... WITHIN GROUP (ORDER BY &lt;non-grouped column&gt;)</c>).
-	/// Hence the anchor is applied only where a reference to an already-built sequence is handed back, rather than globally.
+	/// Hence the anchor is applied only where a reference to an already-built sequence is handed back, rather than globally,
+	/// and stops only that reference. A reference to the element has to reach the inner context: for a grouping it is what
+	/// attaches an aggregate to the grouped query and reads the rows of the group.
 	/// </para>
 	/// </summary>
 	sealed class SourceAnchorContext : PassThroughContext
@@ -28,11 +32,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		public override Expression MakeExpression(Expression path, ProjectFlags flags)
 		{
-			if ((flags.IsSubquery() || flags.IsAggregationRoot()) && SequenceHelper.IsSameContext(path, this))
+			if ((flags.IsSubquery() || flags.IsAggregationRoot()) && SequenceHelper.IsSameContext(path, this) && IsSequence(path.Type))
 				return path;
 
 			return base.MakeExpression(path, flags);
 		}
+
+		bool IsSequence(Type type)
+			=> type.IsGenericType
+				&& type.GetGenericTypeDefinition() == typeof(IQueryable<>)
+				&& type.GetGenericArguments()[0].IsAssignableFrom(ElementType);
 
 		public override IBuildContext Clone(CloningContext context)
 		{

@@ -145,6 +145,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (i < first ? !KeepsRootVisible(_operators[i]) : !IsLiftable(_operators[i]))
 				{
+					// a filter can be moved, unless the operator above it stays
+					while (i < first && IsLiftableWhere(_operators[i]))
+						i++;
+
 					_unsupported = _operators[i];
 					return null;
 				}
@@ -155,7 +159,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var item        = Expression.Parameter(elementType, GetElementName(_operators[first]));
 
 			// an inner join is enough for a default row that the next join drops, and Access rejects LEFT JOIN followed by such INNER JOIN
-			var collection  = first == 0 && IsDefaultRowDropped(mappingSchema) ? _root.Arguments[0] : _operators[first].Arguments[0];
+			var collection  = first == 0 && IsDefaultRowDroppedByJoin(mappingSchema) ? _root.Arguments[0] : _operators[first].Arguments[0];
 
 			var result = (Expression)Expression.Call(
 				Methods.Queryable.SelectManyProjection.MakeGenericMethod(parameter.Type, elementType, GetPairType(parameter.Type, elementType)),
@@ -179,22 +183,21 @@ namespace LinqToDB.Internal.Linq.Builder
 			return MakeSelect(result, pair, body, resultType);
 		}
 
-		/// <summary>
-		/// The operator next to <c>DefaultIfEmpty()</c> is a join on a member of the row: the key of the default row is null and matches nothing.
-		/// </summary>
-		bool IsDefaultRowDropped(MappingSchema mappingSchema)
+		/// <summary>The operators are certain to drop the default row, so the query needs no outer join.</summary>
+		public bool IsDefaultRowDropped(MappingSchema mappingSchema) => IsDefaultRowDropped(mappingSchema, _operators);
+
+		bool IsDefaultRowDroppedByJoin(MappingSchema mappingSchema)
+			=> _root.Method.Name is nameof(Queryable.DefaultIfEmpty)
+				&& _operators[0].Method.Name is nameof(Queryable.Join)
+				&& IsDefaultRowDropped(mappingSchema, _operators.Take(1));
+
+		bool IsDefaultRowDropped(MappingSchema mappingSchema, IEnumerable<MethodCallExpression> operators)
 		{
-			if (_root is not { Method.Name: nameof(Queryable.DefaultIfEmpty), Arguments.Count: 1 } || _operators[0].Method.Name is not nameof(Queryable.Join))
+			// with a default value the row is not null, and a right or full join has rows without a match on the other side
+			if (_isRightOrFull || _root is { Method.Name: nameof(Queryable.DefaultIfEmpty), Arguments.Count: > 1 })
 				return false;
 
-			var key = _operators[0].Arguments[2].UnwrapLambda();
-			var row = key.Parameters[0];
-
-			// the members of a default struct are not null, and null members of a composite key match
-			return !row.Type.IsValueType
-				&& mappingSchema.IsScalarType(key.Body.Type)
-				&& key.Body.UnwrapConvert() is MemberExpression member
-				&& member.Expression == row;
+			return OuterJoinDefaultRow.IsDropped(mappingSchema, _root.Method.GetGenericArguments()[0], operators);
 		}
 
 		Expression LiftOperator(MappingSchema mappingSchema, Expression source, MethodCallExpression call)

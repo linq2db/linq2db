@@ -193,7 +193,7 @@
 
 		public const string Error_OuterJoin_HiddenByOperator =
 			"The outer join of '{0}' cannot be kept when '{1}' follows it inside a SelectMany collection. "
-			+ "Move '{1}' out of the collection, so that it is applied to the result of the join.";
+			+ "Apply '{1}' before '{0}', or to the result of the join, if that is what the query has to return.";
 
 		public const string Error_Cte_OuterReference =
 			"A common table expression cannot reference the query it is used in. "
