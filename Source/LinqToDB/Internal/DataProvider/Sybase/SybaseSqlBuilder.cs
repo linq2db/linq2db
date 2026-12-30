@@ -6,7 +6,6 @@ using System.Text;
 
 using LinqToDB.DataProvider;
 using LinqToDB.Internal.Common;
-using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -422,14 +421,8 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		{
 			if (value is SqlValue { Value: decimal val })
 				dataType = CorrectDecimalFacets(dataType, val);
-			// only a decimal target takes its facets from the value, so only then is the value read
-			else if (value is SqlParameter param && dataType.SystemType.UnwrapNullableType() == typeof(decimal))
-			{
-				var paramValue = GetRenderValue(param);
-
-				if (paramValue.ProviderValue is decimal decValue)
-					dataType = CorrectDecimalFacets(dataType, decValue);
-			}
+			else if (value is SqlParameter param && GetDecimalCastValue(dataType, param) is decimal decValue)
+				dataType = CorrectDecimalFacets(dataType, decValue);
 
 			base.BuildTypedExpression(dataType, value);
 		}

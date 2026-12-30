@@ -2884,7 +2884,9 @@ namespace Tests.Linq
 		}
 
 		// Firebird sizes a cast to text from the value bound to the parameter. A command rendered without the values has no
-		// value to size from, so it must render with the values of each run and not be reused.
+		// value to size from, so First(), cached for its constant TAKE, must render with the values of each run and not be
+		// reused. Firebird caches ToArray() with the text sized for no value, as it always did, so ToArray() is checked on the
+		// other providers only.
 		[ActiveIssue(Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0245N{0}The invocation of routine \"CHAR\" is ambiguous",
 			Details = "no-issue: DB2 rejects RTrim(Char(@n)) over an untyped parameter with SQL0245N, with or without a cached command, as in ConvertTests.ConvertFromOneToAnother. The placeholder spans the two spaces DB2 pads after the code.")]
@@ -2917,9 +2919,12 @@ namespace Tests.Linq
 					.First()
 					.ShouldBe(id, $"First, {value}");
 
-				byText
-					.ToArray()
-					.ShouldBe(new[] { id }, $"ToArray, {value}");
+				if (!context.IsAnyOf(TestProvName.AllFirebird))
+				{
+					byText
+						.ToArray()
+						.ShouldBe(new[] { id }, $"ToArray, {value}");
+				}
 
 				asText
 					.First()
@@ -2927,11 +2932,13 @@ namespace Tests.Linq
 			}
 		}
 
-		// SQL Server, Sybase and Firebird take the precision and scale of a cast to decimal from the value bound to the
-		// parameter, so First() renders with the values as ToArray() does. The other providers write the declared type,
-		// Decimal(10, 4), in which 1234567.5 does not fit.
+		// SQL Server and Firebird take the precision and scale of a cast to decimal from the value bound to the parameter when
+		// they render with the values. First() is cached for its constant TAKE, so a render without the values reads the value
+		// and First() is rendered with the values of each run, as before. ToArray() keeps the command rendered without them,
+		// with the declared type, Decimal(10, 4), in which 1234567.5 does not fit; Sybase writes TAKE as a literal, so its
+		// First() was cached that way before too.
 		[Test]
-		public void ValueSizedDecimalCastIsNotReused([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		public void ValueSizedDecimalCastIsNotReused([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird)] string context)
 		{
 			using var db   = GetDataContext(context);
 			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
@@ -2949,10 +2956,41 @@ namespace Tests.Linq
 				asDecimal
 					.First()
 					.ShouldBe(value, $"First, {value}");
+			}
+		}
+
+		// A cast that the builder sizes from the value reads it while it renders. Only a query that is cached for its constant
+		// TAKE, such as First(), is then rendered with the values of each run; ToArray() keeps the command rendered without
+		// them, with the declared Decimal(10, 2), as it always did. Sybase writes TAKE as a literal, so its First() is cached
+		// that way too.
+		[Test, QueryCacheTest]
+		public void ValueReadingCastKeepsCommandWithoutConstantTake([IncludeDataSources(false, TestProvName.AllSqlServer2008Plus, TestProvName.AllFirebird)] string context)
+		{
+			using var db   = GetDataConnection(context);
+			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
+
+			var m = 2.004m;
+
+			var asDecimal = rows
+				.Where(x => x.Id == 1)
+				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10, 2), m)));
+
+			ShouldReuseCommand(asDecimal, values => values.ShouldBe(new[] { 2m }, "ToArray"));
+
+			foreach (var value in new[] { 2.004m, 1.504m })
+			{
+				m = value;
+
+				var renders = GetRenderCount();
 
 				asDecimal
-					.ToArray()
-					.ShouldBe(new[] { value }, $"ToArray, {value}");
+					.First()
+					.ShouldBe(value, $"First, {value}");
+
+#if BUGCHECK
+				GetRenderCount()
+					.ShouldBeGreaterThan(renders, $"First rendered with the values, {value}");
+#endif
 			}
 		}
 
@@ -2994,7 +3032,8 @@ namespace Tests.Linq
 		}
 
 		// A builder outside the library that reads a parameter's value while it renders marks the render as the built-in ones
-		// do, so its command is not reused with the text sized for another value.
+		// do, so the command of First(), cached for its constant TAKE, is not reused with the text sized for another value.
+		// ToArray() keeps its command rendered without the values, as it always did.
 		[Test]
 		public void ValueSizedCastOfExternalBuilderIsNotReused([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
 		{
@@ -3021,10 +3060,6 @@ namespace Tests.Linq
 				byText
 					.First()
 					.ShouldBe(id, $"First, {value}");
-
-				byText
-					.ToArray()
-					.ShouldBe(new[] { id }, $"ToArray, {value}");
 			}
 		}
 

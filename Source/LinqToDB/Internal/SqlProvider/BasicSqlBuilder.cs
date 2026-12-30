@@ -4669,8 +4669,8 @@ namespace LinqToDB.Internal.SqlProvider
 		/// The value bound to <paramref name="parameter"/> for this render. A render whose values are withheld builds a
 		/// command that later runs reuse, so it has no value for a parameter that takes it from the query's arguments: reading
 		/// one marks the render (<see cref="OptimizationContext.NeededWithheldValue"/>), and the caller renders the statement
-		/// with the values instead. A builder whose text depends on a parameter's value reads it through this method, not through
-		/// <see cref="QueryHelper.GetParameterValue"/>.
+		/// with the values instead when the statement is cached only because of a constant TAKE or SKIP. A builder whose text
+		/// depends on a parameter's value reads it through this method, not through <see cref="QueryHelper.GetParameterValue"/>.
 		/// </summary>
 		protected SqlParameterValue GetRenderValue(SqlParameter parameter)
 		{
@@ -4680,6 +4680,23 @@ namespace LinqToDB.Internal.SqlProvider
 				optimizationContext.NeededWithheldValue = true;
 
 			return parameter.GetParameterValue(parameterValues);
+		}
+
+		/// <summary>
+		/// The provider value of <paramref name="parameter"/> for a cast to <paramref name="dataType"/> that takes its precision
+		/// and scale from a decimal value. A render with the values reads it for any target; one without them only for a decimal
+		/// target, by its CLR type or its data type, so that a cast to another type does not need the value.
+		/// </summary>
+		private protected object? GetDecimalCastValue(DbDataType dataType, SqlParameter parameter)
+		{
+			if (RenderContext.EvaluationContext.ParameterValues == null
+				&& dataType.SystemType.UnwrapNullableType() != typeof(decimal)
+				&& dataType.DataType != DataType.Decimal)
+			{
+				return null;
+			}
+
+			return GetRenderValue(parameter).ProviderValue;
 		}
 
 		protected static DbDataType CorrectDecimalFacets(DbDataType dataType, decimal decValue, bool updateNullsOnly = false)
