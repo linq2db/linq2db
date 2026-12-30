@@ -3015,9 +3015,9 @@ namespace Tests.xUpdate
 			}
 		}
 
-		// These run a separate UPDATE command, which can hold the join.
+		// These update with an UPDATE of its own, whose FROM can hold the join.
 		[Test]
-		public void InsertOrUpdateRepeatingSubqueryInUpdateKeepsJoin([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllPostgreSQL93Minus)] string context)
+		public void InsertOrUpdateRepeatingSubqueryInUpdateKeepsJoin([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
 		{
 			var queries = new SaveQueriesInterceptor();
 
@@ -3261,9 +3261,10 @@ namespace Tests.xUpdate
 				t => new InsertFromWithConstantsTable { Value = 8 });
 		}
 
-		// Only these run an UPDATE whose FROM can hold the sub-query. The others refuse it; the native Access driver crashes.
+		// These run an UPDATE whose FROM can hold the sub-query, except MySQL 8, which accepts the target's table name in a scalar one.
+		// The others refuse it, MySQL 5.7 too; the native Access driver crashes.
 		[Test]
-		public void InsertOrUpdateRepeatingSubqueryOverTargetInUpdate([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateRepeatingSubqueryOverTargetInUpdate([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
@@ -3360,9 +3361,47 @@ namespace Tests.xUpdate
 			public RepeatingSubqueryChild? Parent { get; set; }
 		}
 
-		// Without the refusal MySQL reads Parent.Value from the updated row.
+		// Only these accept the target's table name in a sub-query of the update half. MySQL 5.7 answers "Unknown column".
 		[Test]
-		public void InsertOrUpdateAssociationInUpdate([IncludeDataSources(TestProvName.AllMySql, TestProvName.AllMariaDB)] string context)
+		public void InsertOrUpdateAssociationInUpdate([IncludeDataSources(TestProvName.AllMySql8Plus)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new RepeatingSubqueryChild { Id = 1, Value = 10, ParentId = 2 },
+				new RepeatingSubqueryChild { Id = 2, Value = 5 },
+				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
+			]);
+
+			Upsert(3, t => new RepeatingSubqueryChild { Value = t.Parent!.Value });
+			AssertValue(3, 10);
+
+			Upsert(3, t => new RepeatingSubqueryChild { Value = t.Parent!.Value + t.Parent!.Parent!.Value });
+			AssertValue(3, 15);
+
+			// no parent
+			Upsert(2, t => new RepeatingSubqueryChild { Value = t.Parent!.Value });
+			AssertValue(2, null);
+
+			// a new row
+			Upsert(50, t => new RepeatingSubqueryChild { Value = t.Parent!.Value });
+			AssertValue(50, 7);
+
+			void Upsert(int id, Expression<Func<RepeatingSubqueryChild, RepeatingSubqueryChild?>> update)
+				=> target.InsertOrUpdate(() => new RepeatingSubqueryChild { Id = id, Value = 7 }, update);
+
+			void AssertValue(int id, int? expected)
+			{
+				target
+					.Single(r => r.Id == id)
+					.Value
+					.ShouldBe(expected);
+			}
+		}
+
+		// Several rows can have the lowest Value, so a copy per column could read two of them. The join stays, and MySQL cannot write it.
+		[Test]
+		public void InsertOrUpdateJoinInUpdate([IncludeDataSources(TestProvName.AllMySql, TestProvName.AllMariaDB)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var target = db.CreateLocalTable(
@@ -3371,22 +3410,12 @@ namespace Tests.xUpdate
 				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
 			]);
 
+			var lowest = target.OrderBy(r => r.Value);
+
 			Assert.That(
 				() => target.InsertOrUpdate(
 					() => new RepeatingSubqueryChild { Id = 3, Value = 7 },
-					t => new RepeatingSubqueryChild { Value = t.Parent!.Value }),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
-
-			AssertValue(30);
-
-			// the same for a repeated sub-query that reads the updated row
-			Assert.That(
-				() => target.InsertOrUpdate(
-					() => new RepeatingSubqueryChild { Id = 3, Value = 7 },
-					t => new RepeatingSubqueryChild
-					{
-						Value = target.SingleOrDefault(r => r.Id == t.ParentId)!.Value + target.SingleOrDefault(r => r.Id == t.ParentId)!.Value,
-					}),
+					t => new RepeatingSubqueryChild { Value = lowest.FirstOrDefault()!.Id + lowest.FirstOrDefault()!.Value }),
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
 
 			AssertValue(30);
@@ -3395,7 +3424,7 @@ namespace Tests.xUpdate
 			Assert.That(
 				() => target.InsertOrUpdate(
 					() => new RepeatingSubqueryChild { Id = 50, Value = 7 },
-					t => new RepeatingSubqueryChild { Value = t.Parent!.Value }),
+					t => new RepeatingSubqueryChild { Value = lowest.FirstOrDefault()!.Id + lowest.FirstOrDefault()!.Value }),
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
 
 			target
@@ -3412,6 +3441,47 @@ namespace Tests.xUpdate
 			{
 				target
 					.Single(r => r.Id == 3)
+					.Value
+					.ShouldBe(expected);
+			}
+		}
+
+		// A sub-query in ON DUPLICATE KEY UPDATE reads the updated row by the target's table name. MySQL 5.7 answers "Unknown column".
+		[Test]
+		public void InsertOrUpdateSubqueryOverUpdatedRow([IncludeDataSources(TestProvName.AllMySql8Plus)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new RepeatingSubqueryChild { Id = 1, Value = 10 },
+				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
+			]);
+
+			// used once
+			Upsert(3, t => new RepeatingSubqueryChild { Value = target.SingleOrDefault(r => r.Id == t.Id)!.Value + 1 });
+			AssertValue(3, 31);
+
+			Upsert(3, t => new RepeatingSubqueryChild { Value = target.SingleOrDefault(r => r.Id == t.ParentId)!.Value + 1 });
+			AssertValue(3, 11);
+
+			// and twice
+			Upsert(3, t => new RepeatingSubqueryChild
+			{
+				Value = target.SingleOrDefault(r => r.Id == t.ParentId)!.Value + target.SingleOrDefault(r => r.Id == t.ParentId)!.Value,
+			});
+			AssertValue(3, 20);
+
+			// a new row
+			Upsert(50, t => new RepeatingSubqueryChild { Value = target.SingleOrDefault(r => r.Id == t.Id)!.Value + 1 });
+			AssertValue(50, 7);
+
+			void Upsert(int id, Expression<Func<RepeatingSubqueryChild, RepeatingSubqueryChild?>> update)
+				=> target.InsertOrUpdate(() => new RepeatingSubqueryChild { Id = id, Value = 7 }, update);
+
+			void AssertValue(int id, int expected)
+			{
+				target
+					.Single(r => r.Id == id)
 					.Value
 					.ShouldBe(expected);
 			}

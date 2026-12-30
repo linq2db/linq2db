@@ -4672,8 +4672,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return subQuery;
 		}
 
-		// An upsert sent as one command has no FROM that could hold a join, and neither has the INSERT half of an upsert split
-		// in two: a sub-query used there more than once is repeated instead.
+		// The INSERT half of an upsert has no FROM that could hold a join, and the update half has one only when it is an UPDATE
+		// of its own: a sub-query that would need a join where there is none is written at each use instead.
 		bool MoveUpsertJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join)
 		{
 			if (_rootElement is not SqlInsertOrUpdateStatement statement || !ReferenceEquals(statement.SelectQuery, parentQuery))
@@ -4689,25 +4689,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				return false;
 			}
 
-			// left to MoveSingleOuterJoinToSubQuery: a query without a FROM and a column used once
+			// left to MoveSingleOuterJoinToSubQuery: a query without a FROM and a column used once, unless it reads the target row,
+			// which can stay a join there
 			if (joinQuery is { HasNoTables: true, DoNotRemove: false }
-				|| joinQuery.IsSingleColumn && CountUsage(parentQuery, joinQuery.Select.Columns[0]) <= 1)
+				|| joinQuery.IsSingleColumn && CountUsage(parentQuery, joinQuery.Select.Columns[0]) <= 1 && !QueryHelper.IsDependsOnOuterSources(joinQuery))
 			{
 				return false;
 			}
 
-			if (Linq.Builder.UpsertBuilder.WillEmulateInsertOrUpdate(statement, _providerFlags)
+			if ((_providerFlags.IsInsertOrUpdateWithUpdateFrom || Linq.Builder.UpsertBuilder.WillEmulateInsertOrUpdate(statement, _providerFlags))
 				&& !QueryHelper.IsUsedBySetters(parentQuery, statement.Insert.Items, join.Table))
 			{
 				return false;
 			}
 
 			if (!joinQuery.IsSingleColumn && !IsSameRowPerColumn(joinQuery))
-				return false;
-
-			// a sub-query that reads the target row works only in an UPDATE with a FROM, and there SQL Server 2005 and Sybase name
-			// the target by an alias that a scalar sub-query would not use
-			if (QueryHelper.IsDependsOnOuterSources(joinQuery))
 				return false;
 
 			if (!join.Cardinality.HasFlag(SourceCardinality.One) && !IsLimitedToOneRecord(parentQuery, joinQuery, _evaluationContext))

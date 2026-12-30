@@ -845,6 +845,15 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 88), DefaultValue(true)]
 		public bool IsCorrelatedProjectionInApplySupported { get; set; } = true;
 
+		/// <summary>
+		/// Indicates that the provider's native <c>InsertOrUpdate</c> command updates the row with an <c>UPDATE … FROM</c>, so a
+		/// sub-query that no insert setter reads can stay a join there:
+		/// <code>UPDATE … FROM … IF @@ROWCOUNT = 0 INSERT …</code>
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 89), DefaultValue(false)]
+		public bool IsInsertOrUpdateWithUpdateFrom { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -955,6 +964,7 @@ namespace LinqToDB.Internal.SqlProvider
 				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ IsInsertOutputQuerySupported                         .GetHashCode()
 				^ IsCorrelatedProjectionInApplySupported               .GetHashCode()
+				^ IsInsertOrUpdateWithUpdateFrom                       .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1047,6 +1057,7 @@ namespace LinqToDB.Internal.SqlProvider
 				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
 				&& IsCorrelatedProjectionInApplySupported                == other.IsCorrelatedProjectionInApplySupported
+				&& IsInsertOrUpdateWithUpdateFrom                        == other.IsInsertOrUpdateWithUpdateFrom
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion

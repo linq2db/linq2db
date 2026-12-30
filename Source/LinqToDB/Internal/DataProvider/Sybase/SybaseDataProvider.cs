@@ -59,6 +59,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			// which can't honor an extra UPDATE predicate (Upsert.Update.When). Route those
 			// through the alternative UPDATE→INSERT emulation instead.
 			SqlProviderFlags.IsInsertOrUpdateWithPredicateSupported    = false;
+			SqlProviderFlags.IsInsertOrUpdateWithUpdateFrom            = true;
 
 			SetCharField("char",  (r,i) => r.GetString(i).TrimEnd(' '));
 			SetCharField("nchar", (r,i) => r.GetString(i).TrimEnd(' '));
