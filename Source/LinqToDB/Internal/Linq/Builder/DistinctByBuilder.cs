@@ -261,43 +261,6 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Anchors the already-built source sequence for the ROW_NUMBER rewrite. Re-entering
-		/// <c>TryBuildSequence</c> with a bare <see cref="ContextRefExpression"/> resolves it through
-		/// <see cref="ProjectFlags.Subquery"/> first, and <see cref="SubQueryContext.MakeExpression"/> answers
-		/// that with a reference to its own inner context — repeatedly, until the reference names the innermost
-		/// table context. Everything the peeled wrappers carried is then lost (a preceding <c>Where</c> above
-		/// all), and the OVER-clause placeholders captured against them are left dangling, which surfaces as
-		/// "Table not found for '...'" at SQL-build time.
-		/// <para>
-		/// The descend must not be suppressed in <see cref="SubQueryContext"/> itself: it is what decides which
-		/// query an aggregate is attached to, and short-circuiting it moves a grouping aggregate into a
-		/// correlated subquery while its arguments stay bound to the outer grouped query — invalid SQL for
-		/// ordered-set aggregates (<c>PERCENTILE_DISC ... WITHIN GROUP (ORDER BY &lt;non-grouped column&gt;)</c>).
-		/// Hence the anchor is applied here, at the only re-entry site that hands back a reference to an
-		/// already-built sequence, rather than globally.
-		/// </para>
-		/// </summary>
-		sealed class SourceAnchorContext : PassThroughContext
-		{
-			public SourceAnchorContext(IBuildContext context) : base(context)
-			{
-			}
-
-			public override Expression MakeExpression(Expression path, ProjectFlags flags)
-			{
-				if (flags.IsSubquery() && SequenceHelper.IsSameContext(path, this))
-					return path;
-
-				return base.MakeExpression(path, flags);
-			}
-
-			public override IBuildContext Clone(CloningContext context)
-			{
-				return new SourceAnchorContext(context.CloneContext(Context));
-			}
-		}
-
-		/// <summary>
 		/// Wraps a prepared body captured by <see cref="OrderByBuilder"/> as a lambda usable by
 		/// <c>WindowFunctionHelpers.ApplyOrderBy</c>. The body's <see cref="ContextRefExpression"/>s
 		/// are left intact — they resolve through the surrounding build chain at SQL-generation time.

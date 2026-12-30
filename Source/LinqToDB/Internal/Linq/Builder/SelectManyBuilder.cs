@@ -1,6 +1,9 @@
 ﻿using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Linq.Expressions;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.SqlQuery;
 
@@ -25,14 +28,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			var collectionSelector = SequenceHelper.GetArgumentLambda(methodCall, "collectionSelector") ??
 			                         SequenceHelper.GetArgumentLambda(methodCall, "selector");
 
+			var selector       = SequenceHelper.GetArgumentLambda(methodCall, "selector");
+			var resultSelector = SequenceHelper.GetArgumentLambda(methodCall, "resultSelector");
+
+			var outerJoin = collectionSelector == null
+				? null
+				: OuterJoinCollection.Find(builder, sequence, collectionSelector);
+
+			if (outerJoin != null)
+			{
+				var source = new ContextRefExpression(typeof(IQueryable<>).MakeGenericType(genericArguments[0]), new SourceAnchorContext(sequence));
+				var lifted = outerJoin.Lift(sequence.MappingSchema, source, resultSelector, genericArguments[^1]);
+
+				if (lifted != null)
+					return builder.TryBuildSequence(new BuildInfo(buildInfo, lifted));
+			}
+
 			if (collectionSelector == null)
 			{
 				var param            = Expression.Parameter(genericArguments[0], "source");
 				collectionSelector   = Expression.Lambda(Expression.Convert(param, typeof(IEnumerable<>).MakeGenericType(genericArguments[1])), param);
 			}
-
-			var selector       = SequenceHelper.GetArgumentLambda(methodCall, "selector");
-			var resultSelector = SequenceHelper.GetArgumentLambda(methodCall, "resultSelector");
 
 			sequence = new SubQueryContext(sequence);
 
@@ -79,6 +95,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (collectionDefaultIfEmptyContext != null)
 			{
 				collectionDefaultIfEmptyContext.IsNullValidationDisabled = true;
+			}
+			else if (outerJoin != null && collectionInfo is { IsOuterJoinRequested: true, JoinType: not (JoinType.Left or JoinType.Right or JoinType.Full) })
+			{
+				return BuildSequenceResult.Error(
+					methodCall,
+					string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_OuterJoin_HiddenByOperator, outerJoin.RootName, outerJoin.HidingOperatorName));
 			}
 
 			var isLeftJoin =

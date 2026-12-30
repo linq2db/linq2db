@@ -201,5 +201,417 @@ namespace Tests.Linq
 
 			AreEqual(expected, query);
 		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6666")]
+		public void SelectAfterDefaultIfEmptyKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6666")]
+		public void SelectAfterDefaultIfEmptyReturnsObjectForUnmatchedRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => new { ID = (int?)c!.ChildID })
+				select new { p.ParentID, Row = r };
+
+			var result = query
+				.ToList()
+				.Single(r => r.ParentID == 5);
+
+			result.Row.ShouldNotBeNull();
+			result.Row.ID.ShouldBeNull();
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyWithoutResultSelector([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.SelectMany(p => db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => new { p.ParentID, ChildID = (int?)c!.ChildID }));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void WhereThenSelectAfterDefaultIfEmptyFiltersUnmatchedRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Where(c => c == null || c.ChildID > 30)
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectThenWhereAfterDefaultIfEmptyFiltersUnmatchedRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => new { ID = (int?)c!.ChildID })
+					.Where(r => r.ID == null || r.ID > p.ParentID * 10 + 1)
+				select new { p.ParentID, r.ID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void JoinOnOuterKeyAfterDefaultIfEmptyKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(db.Parent, c => p.ParentID, p2 => p2.ParentID, (c, p2) => new { ChildID = (int?)c!.ChildID, p2.Value1 })
+				select new { p.ParentID, r.ChildID, r.Value1 };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void JoinOnInnerKeyAfterDefaultIfEmptyDropsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(db.GrandChild, c => (int?)c!.ChildID, g => g.ChildID, (c, g) => new { ChildID = (int?)c!.ChildID, g.GrandChildID })
+				select new { p.ParentID, r.ChildID, r.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ChainedGroupJoinsInsideCollectionSelectorKeepUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the tree the F# compiler builds for two leftOuterJoin
+			var query = db.Parent
+				.GroupJoin(db.Child, p => p.ParentID, c => c.ParentID, (p, cs) => new { p, cs = cs.DefaultIfEmpty() })
+				.SelectMany(
+					a => a.cs
+						.GroupJoin(db.GrandChild, c => (int?)c!.ChildID, g => g.ChildID, (c, gs) => new { c, gs = gs.DefaultIfEmpty() })
+						.SelectMany(b => b.gs, (b, g) => new { b.c, g }),
+					(a, r) => new { a.p.ParentID, ChildID = (int?)r.c!.ChildID, r.g!.GrandChildID });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectManyAfterDefaultIfEmptyKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.SelectMany(c => db.Parent.Where(p2 => p2.ParentID == p.ParentID), (c, p2) => new { ChildID = (int?)c!.ChildID, p2.Value1 })
+				select new { p.ParentID, r.ChildID, r.Value1 };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyWithValueKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ChildID)
+					.DefaultIfEmpty(-1)
+					.Select(id => id + 100)
+				select new { p.ParentID, ID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectAfterLeftJoinExtensionKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			// not AssertQuery: LeftJoin(predicate) has no LINQ to Objects implementation
+			var expected =
+				from p in Parent
+				from id in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, ChildID = id };
+
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		public void TakeAfterDefaultIfEmptyInSelectManyKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.OrderBy(c => c.ChildID)
+					.DefaultIfEmpty()
+					.Take(1)
+				select new { p.ParentID, ChildID = (int?)c!.ChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void DistinctAfterDefaultIfEmptyInSelectManyKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ParentID)
+					.DefaultIfEmpty()
+					.Distinct()
+				select new { p.ParentID, ID = id };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CorrelatedJoinSourceAfterDefaultIfEmpty([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			// parents 2 and 4 have no Value1, parents 5 and 7 have no children: a null key matches nothing
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(db.Parent.Where(p2 => p2.ParentID <= p.ParentID), c => (int?)c!.ParentID, p2 => p2.Value1, (c, p2) => new { ChildID = (int?)c!.ChildID, ID = p2.ParentID })
+				select new { p.ParentID, r.ChildID, r.ID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CorrelatedJoinKeyAfterDefaultIfEmpty([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(db.Parent, c => (int?)c!.ParentID + p.ParentID, p2 => p2.Value1 + p.ParentID, (c, p2) => new { ChildID = (int?)c!.ChildID, ID = p2.ParentID })
+				select new { p.ParentID, r.ChildID, r.ID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CorrelatedCompositeJoinKeyAfterDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// in a composite key a null member equals a null member
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(
+						db.Parent.Where(p2 => p2.ParentID <= p.ParentID),
+						c  => new { ID = (int?)c!.ParentID, Outer = p.ParentID },
+						p2 => new { ID = p2.Value1, Outer = p.ParentID },
+						(c, p2) => new { ChildID = (int?)c!.ChildID, ID = p2.ParentID })
+				select new { p.ParentID, r.ChildID, r.ID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CorrelatedGroupJoinSourceAfterDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.GroupJoin(db.GrandChild.Where(g => g.ParentID == p.ParentID), c => (int?)c!.ChildID, g => g.ChildID, (c, gs) => new { c, gs })
+					.SelectMany(x => x.gs.DefaultIfEmpty(), (x, g) => new { x.c, g })
+				select new { p.ParentID, ChildID = (int?)r.c!.ChildID, r.g!.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyInsideAny([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				where
+					(
+						from p2 in db.Parent
+						from id in db.Child
+							.Where(c => c.ParentID == p2.ParentID)
+							.DefaultIfEmpty()
+							.Select(c => (int?)c!.ChildID)
+						where p2.ParentID == p.ParentID && id == null
+						select p2
+					).Any()
+				select new { p.ParentID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ChainedGroupJoinsAfterDefaultIfEmptyOverCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { p.ParentID })
+				.AsCte();
+
+			var query =
+				from p in cte
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.GroupJoin(db.GrandChild, c => (int?)c!.ChildID, g => g.ChildID, (c, gs) => new { c, gs })
+					.SelectMany(x => x.gs.DefaultIfEmpty(), (x, g) => new { x.c, g })
+				select new { p.ParentID, ChildID = (int?)r.c!.ChildID, r.g!.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CapturedValueInSelectAfterDefaultIfEmpty([DataSources] string context, [Values(1, 2)] int increment)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => (int?)c!.ChildID + increment)
+				select new { p.ParentID, ID = id };
+
+			AssertQuery(query);
+		}
+
+		// The refusal is made while the query is built, so one provider covers it.
+		[Test]
+		public void TakeAfterSelectAfterDefaultIfEmptyIsRefused([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Select(c => (int?)c!.ChildID)
+					.Take(1)
+				select new { p.ParentID, ChildID = id };
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("Take"));
+		}
+
+		// The refusal is made while the query is built, so one provider covers it.
+		[Test]
+		public void SelectAfterRightJoinExtensionIsRefused([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in db.Child
+					.RightJoin(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c!.ChildID)
+				select new { ParentID = (int?)p.ParentID, ChildID = id };
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("RightJoin"));
+		}
+
+		[Test]
+		public void SelectAfterDefaultIfEmptyOverAssociationKeepsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from id in p.Children
+					.DefaultIfEmpty()
+					.Select(c => (int?)c!.ChildID)
+				select new { p.ParentID, ChildID = id };
+
+			var expected =
+				from p in Parent
+				from id in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, ChildID = id };
+
+			AreEqual(expected, query);
+		}
 	}
 }

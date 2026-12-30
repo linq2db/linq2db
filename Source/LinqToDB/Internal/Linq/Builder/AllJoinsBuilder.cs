@@ -55,6 +55,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			buildInfo.JoinType = joinType;
 
+			if (joinType != JoinType.Inner)
+				buildInfo.RequestOuterJoin();
+
 			sequence = new SubQueryContext(sequence);
 			var result = sequence;
 

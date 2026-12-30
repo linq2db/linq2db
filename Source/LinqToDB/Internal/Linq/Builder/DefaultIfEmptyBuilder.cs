@@ -157,6 +157,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					return buildResult;
 				var sequence = buildResult.BuildContext;
 
+				buildInfo.RequestOuterJoin();
+
 				return BuildSequenceResult.FromContext(new DefaultIfEmptyContext(buildInfo.Parent, sequence, sequence, defaultValue, false));
 			}
 		}

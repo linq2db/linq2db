@@ -61,5 +61,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		public bool IsSubqueryExpression { get; set; }
 
+		/// <summary>
+		/// An operator below asked for an outer join and left it to the <c>SelectMany</c> that builds this sequence.
+		/// </summary>
+		public bool IsOuterJoinRequested { get; private set; }
+
+		public void RequestOuterJoin()
+		{
+			for (var info = this; info != null; info = info.SequenceInfo)
+				info.IsOuterJoinRequested = true;
+		}
+
 	}
 }

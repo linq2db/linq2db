@@ -826,7 +826,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return result;
 		}
 
-		Expression ExpandToRoot(Expression expression, BuildInfo buildInfo)
+		internal Expression ExpandToRoot(Expression expression, BuildInfo buildInfo)
 		{
 			expression = UnwrapSequenceExpression(expression);
 			Expression result;
