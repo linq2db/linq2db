@@ -590,10 +590,6 @@ namespace Tests.Linq
 			FSharp.LeftJoinTests.ThreeChainedGroupJoinsKeepUnmatchedRows(db);
 		}
 
-		// Declared on the expected row set: NUnit renders this assertion's own text as an empty "Assert.That(, )",
-		// so the first line of the message carries nothing to match on.
-		[ActiveIssue(5794, ErrorMessage = "Expected: \"1-1-0-2,1-4-0-2,2-0-2-3,2-0-3-3\"",
-			Details = "the trailing join after chained groupJoins silently drops the unmatched rows, leaving two of the four.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5794")]
 		public void ChainedGroupJoinsFollowedByInnerJoin([DataSources] string context)
 		{
@@ -601,8 +597,6 @@ namespace Tests.Linq
 			FSharp.LeftJoinTests.ChainedGroupJoinsFollowedByInnerJoin(db);
 		}
 
-		[ActiveIssue(5790, ErrorTypeName = "LinqToDB.FSharp.FlattenInvariantException", ErrorMessage = "F# chained group join could not be flattened",
-			Details = "the chained groupJoin's correlated inner sequence defeats the flattener - #5790's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5790")]
 		public void ChainedGroupJoinWithCorrelatedInnerSequence([DataSources] string context)
 		{
@@ -610,12 +604,61 @@ namespace Tests.Linq
 			FSharp.LeftJoinTests.ChainedGroupJoinWithCorrelatedInnerSequence(db);
 		}
 
-		// The refusal is a client-side translation decision, so one provider covers it.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5790")]
-		public void ChainedGroupJoinWithCorrelatedInnerSequenceIsRefused([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void TwoLeftOuterJoins([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			FSharp.LeftJoinTests.ChainedGroupJoinWithCorrelatedInnerSequenceIsRefused(db);
+			FSharp.LeftJoinTests.TwoLeftOuterJoins(db);
+		}
+
+		// The join type is chosen while the query is built, so two providers cover it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void TwoLeftOuterJoinsWithoutUseFSharp([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = new DataConnection(new DataOptions().UseConfiguration(context));
+			FSharp.LeftJoinTests.TwoLeftOuterJoins(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void LeftOuterJoinThenJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.LeftOuterJoinThenJoin(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void ThreeLeftOuterJoins([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.ThreeLeftOuterJoins(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void LeftOuterJoinsAroundJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.LeftOuterJoinsAroundJoin(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void TwoLeftOuterJoinsReadWithDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.TwoLeftOuterJoinsReadWithDefaultIfEmpty(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void SortByBetweenLeftOuterJoins([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.SortByBetweenLeftOuterJoins(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6913")]
+		public void LeftJoinExtensionThenJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.LeftJoinTests.LeftJoinExtensionThenJoin(db);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5428")]
