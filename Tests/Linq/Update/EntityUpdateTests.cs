@@ -135,6 +135,30 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Set_WiderSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { Seed(1), Seed(2) });
+
+			var version = 5L;
+			var big     = 5_000_000_000L;
+
+			table.Update(Seed(1, version: 9), b => b.Set(x => Sql.Property<long>(x, "Version"), () => version));
+			table.Update(Seed(2, version: 4), b => b.Set(x => Sql.Property<long>(x, "Version"), s => (long)s.Version + 1));
+
+			Assert.That(
+				() => table.Update(Seed(1), b => b.Set(x => Sql.Property<long>(x, "Version"), () => big)),
+				Throws.InstanceOf<OverflowException>());
+
+			var versions = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Version)
+				.ToArray();
+
+			versions.ShouldBe([5, 5]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void Ignore_ConvertedSelector([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);

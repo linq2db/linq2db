@@ -1581,6 +1581,81 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfWiderTypeInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new CodedRate { Id = 1, Code = 1, Scaled = 1 }]);
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<long>(x, "Code"), 5L)
+				.Set(x => Sql.Property<double>(x, "Scaled"), 7.5d)
+				.Update();
+
+			var row = tb.Single();
+
+			row.Code.ShouldBe((short)5);
+			row.Scaled.ShouldBe(7);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfWiderTypeInInsertValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<CodedRate>();
+
+			tb
+				.Value(x => x.Id, 1)
+				.Value(x => Sql.Property<long>(x, "Code"), 5L)
+				.Value(x => Sql.Property<double>(x, "Scaled"), 7.5d)
+				.Insert();
+
+			var row = tb.Single();
+
+			row.Code.ShouldBe((short)5);
+			row.Scaled.ShouldBe(7);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void OutOfRangeValueOfWiderTypeInUpdateSetterThrows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new CodedRate { Id = 1, Code = 1, Scaled = 1 }]);
+
+			var code = 100_000L;
+
+			Assert.That(() => tb.Set(x => Sql.Property<long>(x, "Code"), code).Update(), Throws.InstanceOf<OverflowException>());
+			Assert.That(() => tb.Set(x => Sql.Property<long>(x, "Code"), () => 100_000L).Update(), Throws.InstanceOf<OverflowException>());
+			Assert.That(() => tb.Set(x => (long)x.Code, code).Update(), Throws.InstanceOf<OverflowException>());
+
+			tb
+				.Single()
+				.Code
+				.ShouldBe((short)1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfWiderTypeOverEnumInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new GradedRate { Id = 1, Grade = RateGrade.Low }]);
+
+			var grade = (long)RateGrade.High;
+			var big   = grade + 4_294_967_296L;
+
+			tb
+				.Set(x => Sql.Property<long>(x, "Grade"), grade)
+				.Update();
+
+			Assert.That(() => tb.Set(x => Sql.Property<long>(x, "Grade"), big).Update(), Throws.InstanceOf<OverflowException>());
+
+			tb
+				.Single()
+				.Grade
+				.ShouldBe(RateGrade.High);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void SqlPropertyOfNarrowerTypeInUpdateSetterOfColumnType([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

@@ -450,7 +450,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else
 					{
-						valueExpression = ConvertSetterValue(valueExpression, fieldExpression.Type);
+						valueExpression = ResolveNumberConversions(builder, ConvertSetterValue(valueExpression, fieldExpression.Type));
 					}
 
 					var sql = ApplyConversions(column, valueExpression, envelope.ForceParameter);
@@ -584,13 +584,36 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Converts a setter's value to <paramref name="type"/>.
+		/// Converts a setter's value to <paramref name="type"/>. <see cref="ResolveNumberConversions"/> gives a value that SQL
+		/// computes the plain conversion back.
 		/// </summary>
 		internal static Expression ConvertSetterValue(Expression value, Type type)
 		{
 			if (value.Type == type)
 				return value;
 
+			var from     = value.Type.UnwrappedNullableType;
+			var to       = type.UnwrappedNullableType;
+
+			// Through a conversion without a method the parameter would keep the type of the value, and YDB rejects a long
+			// for an int column. A number that is out of range would wrap.
+			if (from != to && IsNumber(from))
+			{
+				if (IsNumber(to))
+					return Expression.Convert(value, type, _convertNumberMethodInfo.MakeGenericMethod(from, to));
+
+				if (to.IsEnum)
+				{
+					var number = Enum.GetUnderlyingType(to);
+					return Expression.Convert(ConvertSetterValue(value, value.Type.IsNullableType ? number.AsNullable() : number), type);
+				}
+			}
+
+			return ConvertUnchecked(value, type);
+		}
+
+		static Expression ConvertUnchecked(Expression value, Type type)
+		{
 			// Expression.Convert has no conversion between decimal and an enum.
 			var from     = value.Type.UnwrappedNullableType;
 			var to       = type.UnwrappedNullableType;
@@ -607,24 +630,38 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		static readonly MethodInfo _convertNumberMethodInfo = MemberHelper.MethodOfGeneric(() => ConvertNumber<int, int>(0));
 
-		/// <summary>
-		/// Converts a number computed on the client to <paramref name="type"/>, and throws when it is out of range. Through a
-		/// conversion without a method the parameter would keep the type of <paramref name="value"/>, and YDB rejects a long
-		/// for an int column.
-		/// </summary>
-		static Expression ConvertNumberValue(Expression value, Type type)
-		{
-			var from = value.Type.UnwrappedNullableType;
-			var to   = type.UnwrappedNullableType;
-
-			return from == to
-				? ConvertSetterValue(value, type)
-				: Expression.Convert(value, type, _convertNumberMethodInfo.MakeGenericMethod(from, to));
-		}
-
 		static TTo ConvertNumber<TFrom, TTo>(TFrom value)
 		{
 			return Convert<TFrom, TTo>.From(value);
+		}
+
+		static bool IsNumber(Type type)
+		{
+			return type.IsNumberType && !type.UnwrappedNullableType.IsEnum;
+		}
+
+		/// <summary>
+		/// Gives a value that SQL computes plain number conversions back. Needs the setter's parameters bound: until then an
+		/// entity builder's value over its source item does not look computable on the client.
+		/// </summary>
+		static Expression ResolveNumberConversions(ExpressionBuilder builder, Expression value)
+		{
+			if (value is not UnaryExpression { NodeType: ExpressionType.Convert } convert || builder.CanBeEvaluatedOnClient(value))
+				return value;
+
+			// An enum's number conversion is the operand of the conversion to the enum.
+			var number = IsNumberConversion(convert)
+				? convert
+				: convert.Type.UnwrappedNullableType.IsEnum && convert.Operand is UnaryExpression operand && IsNumberConversion(operand) ? operand : null;
+
+			return number != null
+				? ConvertUnchecked(ResolveNumberConversions(builder, number.Operand), convert.Type)
+				: convert.Update(ResolveNumberConversions(builder, convert.Operand));
+
+			static bool IsNumberConversion(UnaryExpression convert)
+			{
+				return convert.Method is { IsGenericMethod: true } method && method.GetGenericMethodDefinition() == _convertNumberMethodInfo;
+			}
 		}
 
 		static void ParseSet(
@@ -653,11 +690,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			while (EntityBuilderParser.TryUnwrapFieldSelector(fieldExpression, out var inner))
 			{
 				if (inner.Type != fieldExpression.Type)
-				{
-					valueExpression = IsNumber(fieldExpression.Type) && IsNumber(inner.Type) && builder.CanBeEvaluatedOnClient(valueExpression)
-						? ConvertNumberValue(valueExpression, inner.Type)
-						: ConvertSetterValue(valueExpression, inner.Type);
-				}
+					valueExpression = ConvertSetterValue(valueExpression, inner.Type);
 
 				fieldExpression = inner;
 			}
@@ -684,11 +717,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			else
 			{
 				envelopes.Add(new SetExpressionEnvelope(correctedField.UnwrapConvert(), valueExpression, forceParameters));
-			}
-
-			static bool IsNumber(Type type)
-			{
-				return type.IsNumberType && !type.UnwrappedNullableType.IsEnum;
 			}
 		}
 
