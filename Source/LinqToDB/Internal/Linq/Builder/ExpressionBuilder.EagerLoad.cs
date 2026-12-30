@@ -64,6 +64,17 @@ namespace LinqToDB.Internal.Linq.Builder
 						ctx.dependencies.Add(binary.Right);
 						return false;
 					}
+
+					// The NULL of a row that is not there is read as the default of the type, which can be a key of another
+					// row. So a key that the load tests is read as a nullable one too. The primary key is taken for a value
+					// that tells the row apart.
+					if (GetTestedForNull(binary) is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsNullableType: true, Operand: MemberExpression { Type.IsNullableType: false } key } tested
+						&& ctx.builder.BuildSqlExpression(ctx.context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression keyPlaceholder
+						&& QueryHelper.GetUnderlyingField(keyPlaceholder.Sql) is { IsPrimaryKey: false })
+					{
+						ctx.dependencies.Add(tested);
+						return false;
+					}
 				}
 				else if (e is SqlPlaceholderExpression placeholder)
 				{
@@ -110,12 +121,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			sequence.Visit((read, dependencies), static (ctx, e) =>
 			{
-				if (e is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
-					&& (test.Right.IsNullValue ? test.Left : test.Left.IsNullValue ? test.Right : null) is { } tested
-					&& ctx.dependencies.Contains(tested.UnwrapConvert()))
-				{
+				if (GetTestedForNull(e) is { } tested && (ctx.dependencies.Contains(tested) || ctx.dependencies.Contains(tested.UnwrapConvert())))
 					return false;
-				}
 
 				if (!ctx.dependencies.Contains(e))
 					return true;
@@ -126,6 +133,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 
 			return read;
+		}
+
+		static Expression? GetTestedForNull(Expression expression)
+		{
+			return expression is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
+				? test.Right.IsNullValue ? test.Left : test.Left.IsNullValue ? test.Right : null
+				: null;
 		}
 
 		private static readonly Type[] ValueTupleTypes =

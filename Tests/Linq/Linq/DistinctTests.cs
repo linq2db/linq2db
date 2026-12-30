@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Numerics;
 
 using LinqToDB;
 using LinqToDB.Interceptors;
@@ -2652,12 +2653,16 @@ namespace Tests.Linq
 					.Distinct()
 					.Count());
 
-			// The filter of the collection reads a column that the row does not hold.
-			AssertNotConverted(
-				() => db.Parent
-					.Select(p => new { p.ParentID, N = CountParity(p.Children.Where(c => c.ChildID > p.Value1).ToList()) })
-					.Distinct()
-					.ToList());
+			// The filter of the collection reads a column that the row does not hold. On YDB it holds the declared key of the parent,
+			// which decides the column.
+			if (!context.IsAnyOf(ProviderName.Ydb))
+			{
+				AssertNotConverted(
+					() => db.Parent
+						.Select(p => new { p.ParentID, N = CountParity(p.Children.Where(c => c.ChildID > p.Value1).ToList()) })
+						.Distinct()
+						.ToList());
+			}
 		}
 
 		[Test]
@@ -3465,7 +3470,8 @@ namespace Tests.Linq
 
 			var tests = sql.Split(["IS NULL"], StringSplitOptions.None).Length - 1;
 
-			tests.ShouldBe(1, sql);
+			// The key of the row decides the test. Only YDB declares it, and there the count selects no test at all.
+			tests.ShouldBe(context.IsAnyOf(ProviderName.Ydb) ? 0 : 1, sql);
 		}
 
 		// An operator between the Select and the Distinct only wraps the query the expression is computed in.
@@ -4121,8 +4127,9 @@ namespace Tests.Linq
 			Check(children.Select(c => new KeyValueRow<DateTime>    { Key = c.Date,   N = Describe(CountOf(c.ParentByDate!.ByDate)) }));
 			Check(children.Select(c => new KeyValueRow<JoinKeyKind> { Key = c.Kind,   N = Describe(CountOf(c.ParentByKind!.ByKind)) }));
 
-			// A key that can be NULL does not tell whether the parent is there.
-			Check(children.Select(c => new KeyValueRow<int?>        { Key = c.Number, N = Describe(CountOf(c.ParentByNumber!.ByNumber)) }));
+			// A key that can be NULL does not tell whether the parent is there. YDB joins by equalities only.
+			if (!context.IsAnyOf(ProviderName.Ydb))
+				Check(children.Select(c => new KeyValueRow<int?>    { Key = c.Number, N = Describe(CountOf(c.ParentByNumber!.ByNumber)) }));
 
 			// Neither does the value of a guard say more than the row does.
 			Check(children.Select(c => new KeyValueRow<Guid?>       { Key = c.Guid,   N = c.Parent == null ? "<0>" : Describe(CountOf(c.Parent.ByGuid)) }));
@@ -4147,6 +4154,120 @@ namespace Tests.Linq
 					.Count()
 					.ShouldBe(3);
 			}
+		}
+
+		[Table]
+		sealed class CodedParent
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Code { get; set; }
+
+			[Association(ThisKey = nameof(Code), OtherKey = nameof(CodedChild.ParentCode))]
+			public List<CodedChild> Children { get; set; } = null!;
+
+			public static readonly CodedParent[] Data =
+			[
+				new() { Id = 1, Code = 10 },
+				new() { Id = 2, Code = 20 },
+				new() { Id = 3, Code = 0 },
+			];
+		}
+
+		[Table]
+		sealed class CodedChild
+		{
+			[PrimaryKey] public int  Id         { get; set; }
+			[Column]     public int? ParentCode { get; set; }
+
+			[Association(ThisKey = nameof(ParentCode), OtherKey = nameof(CodedParent.Code), CanBeNull = true)]
+			public CodedParent? Parent { get; set; }
+
+			public static readonly CodedChild[] Data =
+			[
+				new() { Id = 1, ParentCode = 10 },
+				new() { Id = 2, ParentCode = 10 },
+				new() { Id = 3, ParentCode = 20 },
+				new() { Id = 4, ParentCode = null },
+				new() { Id = 5, ParentCode = 90 },
+				new() { Id = 6, ParentCode = 0 },
+			];
+
+			public static int[] SiblingsOf(int? code)
+			{
+				if (code == null || !CodedParent.Data.Any(p => p.Code == code))
+					return [];
+
+				return Data
+					.Where(c => c.ParentCode == code)
+					.Select(c => c.Id)
+					.ToArray();
+			}
+		}
+
+		// The key of a parent that is not there is NULL, not the default of its type, which another parent has for a key.
+		[Test]
+		public void CollectionOfMissingParentWithDefaultKeyOfAnother([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var parents  = db.CreateLocalTable(CodedParent.Data);
+			using var children = db.CreateLocalTable(CodedChild.Data);
+
+			var rows = children
+				.Select(c => new
+				{
+					c.Id,
+					c.ParentCode,
+					Siblings = c.Parent!.Children
+						.Select(s => s.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			rows.Count.ShouldBe(CodedChild.Data.Length);
+
+			foreach (var row in rows)
+				row.Siblings.ShouldBe(CodedChild.SiblingsOf(row.ParentCode), ignoreOrder: true, customMessage: $"child {row.Id}");
+
+			var distinct = children
+				.Select(c => new
+				{
+					c.ParentCode,
+					Siblings = c.Parent!.Children
+						.Select(s => s.Id)
+						.ToList(),
+				})
+				.Distinct()
+				.ToList();
+
+			distinct.Count.ShouldBe(5);
+
+			foreach (var row in distinct)
+				row.Siblings.ShouldBe(CodedChild.SiblingsOf(row.ParentCode), ignoreOrder: true, customMessage: $"code {row.ParentCode}");
+		}
+
+		static string DescribeObject(object? value) => "<" + value + ">";
+
+		// The conversion asks for the NULL of a row that is not there, also where the value is boxed after it.
+		[Test]
+		public void DistinctOfClientValueOverBoxedKeyOfMissingRow([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(CodedParent.Data);
+			using var children = db.CreateLocalTable(CodedChild.Data);
+
+			var rows =
+				from p in parents
+				from c in children
+					.Where(c => c.ParentCode == p.Code && c.Id > 2)
+					.DefaultIfEmpty()
+				select new { p.Code, c.ParentCode, N = DescribeObject((int?)c.Parent!.Code) };
+
+			rows
+				.Distinct()
+				.ToList()
+				.OrderBy(r => r.Code)
+				.Select(r => (r.Code, r.ParentCode, r.N))
+				.ShouldBe([(0, 0, "<0>"), (10, null, "<>"), (20, 20, "<20>")]);
 		}
 
 		// The row says whether the left-joined child is there, and with it whether the association of that child is.
@@ -4263,6 +4384,151 @@ namespace Tests.Linq
 				sql
 					.ShouldNotContain("JOIN", customMessage: sql);
 			}
+		}
+
+		[Table]
+		sealed class BigNumberRow
+		{
+			[PrimaryKey] public int        Id    { get; set; }
+			[Column]     public BigInteger Left  { get; set; }
+			[Column]     public BigInteger Right { get; set; }
+		}
+
+		// Though the operators are methods of the type, the server has the same ones for its numbers.
+		[Test]
+		public void DistinctOfBigNumbers([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new BigNumberRow { Id = 1, Left = BigInteger.Pow(10, 30), Right = 3 },
+				new BigNumberRow { Id = 2, Left = BigInteger.Pow(10, 30), Right = 3 },
+				new BigNumberRow { Id = 3, Left = 7, Right = -2 },
+			};
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			AreEqual(
+				data
+					.Select(r => new { Sum = r.Left + r.Right, Difference = r.Left - r.Right })
+					.Distinct(),
+				table
+					.Select(r => new { Sum = r.Left + r.Right, Difference = r.Left - r.Right })
+					.Distinct());
+		}
+
+		// The parent is joined only to a child with a number. The row does not hold the number, so the parent tells two rows with
+		// equal keys apart. YDB joins by equalities only, Access finds the parent whatever the test says.
+		[Test]
+		public void DistinctCountKeepsJoinWithTestOfNullableColumn([DataSources(ProviderName.Ydb, TestProvName.AllNativeAccess)] string context)
+		{
+			var date = new DateTime(2026, 5, 4);
+
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(
+			[
+				new KeyedChild { Id = 1, Guid = TestData.Guid1, Number = 5, Name = "a", Date = date },
+				new KeyedChild { Id = 2, Guid = TestData.Guid1, Name = "b", Date = date },
+				new KeyedChild { Id = 3, Guid = TestData.Guid2, Number = 7, Name = "c", Date = date },
+			]);
+
+			var rows =
+				from c in children
+				from p in parents.LeftJoin(p => p.Guid == c.Guid && c.Number != null)
+				select new { c.Guid, Key = (Guid?)p.Guid };
+
+			rows
+				.Distinct()
+				.Count()
+				.ShouldBe(3);
+
+			rows
+				.Distinct()
+				.Where(r => r.Guid != TestData.Guid2)
+				.Select(r => r.Guid)
+				.ToList()
+				.ShouldBe([TestData.Guid1, TestData.Guid1]);
+
+			// The key itself is another matter: the equality says that it is not NULL.
+			var keyed =
+				from c in children
+				from p in parents.LeftJoin(p => p.Guid == c.Guid && c.Guid != null)
+				select new { c.Guid, Key = (Guid?)p.Guid };
+
+			keyed
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+		}
+
+		// A row of a set that leaves a key out holds NULL for it, whatever the query below the grouping makes that key equal to.
+		[Test]
+		public void DistinctCountKeepsKeysOfRollup([IncludeDataSources(
+			true,
+			TestProvName.AllSqlServer2008Plus,
+			TestProvName.AllPostgreSQL95Plus,
+			TestProvName.AllOracle,
+			TestProvName.AllSapHana,
+			TestProvName.AllDuckDB)]
+			string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			var groups =
+				from p in parents
+				join c in children on p.Date equals c.Date
+				group c by Sql.GroupBy.Rollup(new { Parent = p.Date, Child = c.Date }) into g
+				select new { g.Key.Parent, g.Key.Child, Count = g.Count() };
+
+			var rows =
+				from g in groups
+				from p in parents
+				where p.Id == 1
+				select new { Parent = (DateTime?)g.Parent, Child = (DateTime?)g.Child };
+
+			rows
+				.Distinct()
+				.Count()
+				.ShouldBe(5);
+
+			rows
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(5);
+		}
+
+		sealed class JoinChain
+		{
+			public KeyedChild First { get; set; } = null!;
+			public KeyedChild Last  { get; set; } = null!;
+		}
+
+		// Each join tests the one before it twice. Were each test answered anew, the time would double with every join.
+		[Test, MaxTime(60000)]
+		public void DistinctCountOverJoinChain([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			var chain = children.Select(c => new JoinChain { First = c, Last = c });
+
+			for (var i = 0; i < 24; i++)
+			{
+				chain =
+					from r in chain
+					from c in children.LeftJoin(c => c.Id == r.Last.Id && Sql.ToNullable(r.Last.Id) != null && Sql.ToNullable(r.Last.Date) != null)
+					select new JoinChain { First = r.First, Last = c };
+			}
+
+			chain
+				.Select(r => new { r.First.Id, Key = (int?)r.Last.Id })
+				.Distinct()
+				.Count()
+				.ShouldBe(KeyedChild.Data.Length);
 		}
 
 		// Two texts and two decimals can be equal for the server and still be written differently.

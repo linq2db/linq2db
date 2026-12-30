@@ -20,6 +20,11 @@ namespace LinqToDB.Internal.SqlQuery
 		// What the query says about its columns, whatever the row holds.
 		List<(ISqlExpression Left, ISqlExpression Right)>? _equalities;
 		readonly List<OuterJoin>                           _outerJoins = [];
+
+		// Whether the row decides if a join finds a row. A join asks it of the joins it reads, so without the answers a chain of
+		// joins is walked once for each way through it.
+		readonly Dictionary<OuterJoin, bool> _matches = [];
+
 		NullabilityContext?                                _nullability;
 
 		bool _hasRightJoin;
@@ -43,8 +48,9 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </summary>
 		public void Clear()
 		{
-			_added.Clear();
-			_held .Clear();
+			_added  .Clear();
+			_held   .Clear();
+			_matches.Clear();
 
 			_isCompleted = false;
 		}
@@ -57,9 +63,19 @@ namespace LinqToDB.Internal.SqlQuery
 			var source = GetReadSource(expression);
 
 			_added.Add(source);
-			_held .Add(source);
+			Hold(source);
 
 			_isCompleted = false;
+		}
+
+		bool Hold(ISqlExpression source)
+		{
+			if (!_held.Add(source))
+				return false;
+
+			_matches.Clear();
+
+			return true;
 		}
 
 		/// <summary>
@@ -138,9 +154,9 @@ namespace LinqToDB.Internal.SqlQuery
 				foreach (var (left, right) in _equalities!)
 				{
 					if (IsHeld(left))
-						added |= _held.Add(right);
+						added |= Hold(right);
 					else if (IsHeld(right))
-						added |= _held.Add(left);
+						added |= Hold(left);
 				}
 
 				foreach (var outerJoin in _outerJoins)
@@ -152,7 +168,7 @@ namespace LinqToDB.Internal.SqlQuery
 					foreach (var (inside, outside) in outerJoin.Equalities)
 					{
 						if (IsHeld(outside))
-							added |= _held.Add(inside);
+							added |= Hold(inside);
 					}
 				}
 			}
@@ -233,15 +249,16 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 		}
 
-		// A filter that makes a column of an outer row equal to a column that is never NULL holds for no missing row. A test
-		// beside it whether that row is there adds nothing.
+		// A filter that makes a column of an outer row equal to a column that is never NULL holds for no missing row, nor where the
+		// outer column is NULL. A test beside it of that column adds nothing, nor does one whether the row is there.
 		void AddImpliedTests(SqlSearchCondition filter, SqlJoinedTable join, HashSet<ISqlTableSource> inside, HashSet<IQueryElement> implied)
 		{
 			foreach (var predicate in GetPredicates(filter))
 			{
 				if (predicate is SqlPredicate.IsNull { IsNot: true } or SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.NotEqual }
 					&& GetTested(predicate) is { } tested
-					&& GetSource(GetReadSource(QueryHelper.UnwrapNullablity(tested))) is { } source
+					&& GetReadSource(QueryHelper.UnwrapNullablity(tested)) is { } column
+					&& GetSource(column) is { } source
 					&& !inside.Contains(source)
 					&& GetEqualities(filter).Any(e => IsRejectingNull(e.Expr1, e.Expr2) || IsRejectingNull(e.Expr2, e.Expr1)))
 				{
@@ -250,7 +267,9 @@ namespace LinqToDB.Internal.SqlQuery
 
 				bool IsRejectingNull(ISqlExpression outer, ISqlExpression inner)
 				{
-					return GetSource(GetReadSource(QueryHelper.UnwrapNullablity(outer))) == source
+					var compared = GetReadSource(QueryHelper.UnwrapNullablity(outer));
+
+					return (compared.Equals(column) || (column is SqlField { CanBeNull: false } && GetSource(compared) == source))
 						&& IsNeverNullIn(join, inner);
 				}
 			}
@@ -319,6 +338,17 @@ namespace LinqToDB.Internal.SqlQuery
 
 		bool IsMatchHeld(OuterJoin outerJoin)
 		{
+			if (!_matches.TryGetValue(outerJoin, out var isHeld))
+			{
+				isHeld = FindMatchHeld(outerJoin);
+				_matches[outerJoin] = isHeld;
+			}
+
+			return isHeld;
+		}
+
+		bool FindMatchHeld(OuterJoin outerJoin)
+		{
 			for (var current = outerJoin; current != null; current = current.Parent)
 			{
 				if (!IsJoinMatchHeld(current.Join))
@@ -383,7 +413,7 @@ namespace LinqToDB.Internal.SqlQuery
 
 		void CollectEqualities(SelectQuery selectQuery, OuterJoin? outerJoin)
 		{
-			if (selectQuery.HasSetOperators)
+			if (HasRowsOfAnotherKind(selectQuery))
 				return;
 
 			AddEqualities(selectQuery.Where.SearchCondition, outerJoin);
@@ -502,14 +532,20 @@ namespace LinqToDB.Internal.SqlQuery
 				TypeCode.Int64   or TypeCode.UInt64;
 		}
 
-		// The field of a table that a column reads, or the column where it reads none. A column of a set operation reads another
-		// field in each of its queries.
+		// The field of a table that a column reads, or the column where it reads none.
 		static ISqlExpression GetReadSource(ISqlExpression expression)
 		{
-			while (expression is SqlColumn { Expression: SqlColumn or SqlFieldBase, Parent.HasSetOperators: false } column)
+			while (expression is SqlColumn { Expression: SqlColumn or SqlFieldBase, Parent: { } parent } column && !HasRowsOfAnotherKind(parent))
 				expression = column.Expression;
 
 			return expression;
+		}
+
+		// A column of a set operation reads another field in each of its queries. One of grouping sets is NULL in the rows of the
+		// sets that leave its key out.
+		static bool HasRowsOfAnotherKind(SelectQuery selectQuery)
+		{
+			return selectQuery.HasSetOperators || selectQuery.GroupBy.GroupingType != GroupingType.Default;
 		}
 
 		static HashSet<ISqlTableSource> GetInside(SqlJoinedTable join) => [.. QueryHelper.EnumerateAccessibleSources(join.Table)];

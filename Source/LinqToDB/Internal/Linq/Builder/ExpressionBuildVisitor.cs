@@ -3131,6 +3131,13 @@ namespace LinqToDB.Internal.Linq.Builder
 								return base.VisitUnary(node);
 							}
 
+							// The client boxes the value it reads. Read as an object, a column has no type to say that its NULL
+							// is asked for.
+							if (node.Type == typeof(object) && operandExpr.Type.IsNullableType && _buildFlags.HasFlag(BuildFlags.RowReadLater) && _buildPurpose is BuildPurpose.Expression)
+							{
+								return node.Update(operandExpr);
+							}
+
 							if (node.Type                         == typeof(object)
 							    || node.Type.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType()
 							    || node.Type.UnwrapNullableType() == placeholder.Sql.SystemType?.UnwrapNullableType()

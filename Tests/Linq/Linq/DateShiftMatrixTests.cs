@@ -563,7 +563,8 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(rows);
 
-			db.InlineParameters = inlineParameters;
+			// MySQL 5.7 compares an aggregate of a calculated date with a literal as text, with all digits of the fraction.
+			db.InlineParameters = inlineParameters && !context.IsAnyOf(TestProvName.AllMySql57);
 
 			t
 				.GroupBy(r => r.Id)
@@ -766,11 +767,17 @@ namespace Tests.Linq
 
 			Check("==",      r => r.Plain + ts == bound);
 			Check("== sum",  r => bound == r.Plain + ts);
-			Check("literal", r => r.Plain + ts == new DateTime(2026, 5, 4, 10, 11, 12, 250));
+
+			// Written into the query, the date is built by a function that PostgreSQL has since 9.4.
+			if (!context.IsAnyOf(TestProvName.AllPostgreSQL93Minus))
+				Check("literal", r => r.Plain + ts == new DateTime(2026, 5, 4, 10, 11, 12, 250));
+
 			Check("list",    r => bounds.Contains(r.Plain + ts));
 			Check("array",   r => new[] { bound, bound.AddYears(1) }.Contains(r.Plain + ts));
 
-			CheckKeys("Max", t.GroupBy(r => r.Id).Where(g => g.Max(r => r.Plain + ts) == bound).Select(g => g.Key));
+			// MySQL 5.7 compares an aggregate of a calculated date with a literal as text, with all digits of the fraction.
+			if (!inlineParameters || !context.IsAnyOf(TestProvName.AllMySql57))
+				CheckKeys("Max", t.GroupBy(r => r.Id).Where(g => g.Max(r => r.Plain + ts) == bound).Select(g => g.Key));
 
 			void Check(string name, Expression<Func<PrecisePlainRow, bool>> predicate)
 			{
