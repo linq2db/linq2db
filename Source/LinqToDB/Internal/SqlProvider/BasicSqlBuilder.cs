@@ -4684,12 +4684,14 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// The provider value of <paramref name="parameter"/> for a cast to <paramref name="dataType"/> that takes its precision
-		/// and scale from a decimal value. A render with the values reads it for any target; one without them only for a decimal
-		/// target, by its CLR type or its data type, so that a cast to another type does not need the value.
+		/// and scale from a decimal value. A render with the values reads it for any target, as does a parameter that holds a
+		/// fixed value; a render without the values reads a parameter that takes its value from the query's arguments only for a
+		/// decimal target, by its CLR type or its data type, so that a cast to another type does not need the value.
 		/// </summary>
 		private protected object? GetDecimalCastValue(DbDataType dataType, SqlParameter parameter)
 		{
 			if (RenderContext.EvaluationContext.ParameterValues == null
+				&& parameter.AccessorId != null
 				&& dataType.SystemType.UnwrapNullableType() != typeof(decimal)
 				&& dataType.DataType != DataType.Decimal)
 			{

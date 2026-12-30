@@ -2885,7 +2885,8 @@ namespace Tests.Linq
 
 		// Firebird sizes a cast to text from the value bound to the parameter. A command rendered without the values has no
 		// value to size from, so First(), cached for its constant TAKE, must render with the values of each run and not be
-		// reused. Firebird caches ToArray() with the text sized for no value, as it always did, so ToArray() is checked on the
+		// reused. Firebird caches ToArray() with the text sized for no value, so ToArray() fails there with "string right
+		// truncation" for a longer value, as it does on master; that defect is not fixed here, and ToArray() is checked on the
 		// other providers only.
 		[ActiveIssue(Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0245N{0}The invocation of routine \"CHAR\" is ambiguous",
@@ -2962,7 +2963,8 @@ namespace Tests.Linq
 		// A cast that the builder sizes from the value reads it while it renders. Only a query that is cached for its constant
 		// TAKE, such as First(), is then rendered with the values of each run; ToArray() keeps the command rendered without
 		// them, with the declared Decimal(10, 2), as it always did. Sybase writes TAKE as a literal, so its First() is cached
-		// that way too.
+		// that way too. That First() takes the precision and scale of the value instead of the declared ones, and so returns
+		// 2.004 where ToArray() returns 2, is master's behaviour, which this test keeps; it is a defect not fixed here.
 		[Test, QueryCacheTest]
 		public void ValueReadingCastKeepsCommandWithoutConstantTake([IncludeDataSources(false, TestProvName.AllSqlServer2008Plus, TestProvName.AllFirebird)] string context)
 		{
@@ -2990,6 +2992,57 @@ namespace Tests.Linq
 #if BUGCHECK
 				GetRenderCount()
 					.ShouldBeGreaterThan(renders, $"First rendered with the values, {value}");
+#endif
+			}
+		}
+
+		[Table]
+		sealed class SkipTakeAmountRow
+		{
+			[PrimaryKey]                                                     public int     Id     { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public decimal Amount { get; set; }
+		}
+
+		sealed class SkipTakeAmount
+		{
+			public int     Id    { get; set; }
+			public decimal Value { get; set; }
+		}
+
+		// A provider that cannot skip rows, such as Sybase, takes SKIP + TAKE rows and skips on the client. For a constant SKIP
+		// and TAKE that sum is a constant, so the query is cached; a cast that the builder sizes from the value then renders
+		// with the values of each run, as before, and the parameter keeps its places beside the Decimal(18, 2) column. SQL
+		// Server skips rows itself and takes TAKE and SKIP as parameters; it is the control.
+		[Test, QueryCacheTest]
+		public void ValueReadingCastWithConstantSkipTakeRendersWithValues([IncludeDataSources(false, TestProvName.AllSybase, TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db   = GetDataConnection(context);
+			using var rows = db.CreateLocalTable(new[] { new SkipTakeAmountRow { Id = 1, Amount = 1.5m } });
+
+			var d = 0m;
+
+			var query = rows
+				.Select(r => new SkipTakeAmount { Id = r.Id, Value = r.Amount })
+				.Concat(rows
+					.Select(r => new SkipTakeAmount { Id = r.Id + 1, Value = d }))
+				.OrderBy(r => r.Id)
+				.Skip(() => 1)
+				.Take(() => 1)
+				.Select(r => r.Value);
+
+			foreach (var value in new[] { 1.555m, 1234.5678m, 1.555m })
+			{
+				d = value;
+
+				var renders = GetRenderCount();
+
+				query
+					.ToArray()
+					.ShouldBe(new[] { value }, $"ToArray, {value}");
+
+#if BUGCHECK
+				GetRenderCount()
+					.ShouldBeGreaterThan(renders, $"rendered with the values, {value}");
 #endif
 			}
 		}

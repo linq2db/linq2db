@@ -453,11 +453,9 @@ namespace LinqToDB.Internal.Linq
 				var newTakeValue = select.SkipValue;
 				if (select.TakeValue != null)
 				{
-					// constants add up to a constant, so the query stays cacheable: a binary expression is rendered per execution
-					if (newTakeValue is SqlValue { Value: int skipCount } && select.TakeValue is SqlValue { Value: int takeCount } && (long)skipCount + takeCount <= int.MaxValue)
-						newTakeValue = new SqlValue(typeof(int), skipCount + takeCount);
-					else
-						newTakeValue = new SqlBinaryExpression(typeof(int), newTakeValue, "+", select.TakeValue);
+					// a sum of two constants is a constant TAKE (BasicSqlOptimizer.IsParameterDependedQuery), so the query
+					// stays cacheable
+					newTakeValue = new SqlBinaryExpression(typeof(int), newTakeValue, "+", select.TakeValue);
 				}
 				else
 				{

@@ -332,7 +332,7 @@ namespace LinqToDB.Data
 							// of its constant TAKE or SKIP renders with the values then; one cached for another reason keeps
 							// the command rendered without them.
 							needsValues = contextWithoutValues.NeededWithheldValue
-								&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, flags);
+								&& BasicSqlOptimizer.IsCachedForConstantTakeSkip(statement, flags);
 
 							if (!needsValues)
 							{
@@ -597,7 +597,7 @@ namespace LinqToDB.Data
 						// because of its constant TAKE or SKIP.
 						if (valueIndependent
 							&& optimizationContext.NeededWithheldValue
-							&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, dataConnection.DataProvider.SqlProviderFlags))
+							&& BasicSqlOptimizer.IsCachedForConstantTakeSkip(statement, dataConnection.DataProvider.SqlProviderFlags))
 						{
 							statements[i].IsParameterDependent = true;
 

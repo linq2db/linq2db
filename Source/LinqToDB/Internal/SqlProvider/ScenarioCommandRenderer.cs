@@ -529,7 +529,7 @@ namespace LinqToDB.Internal.SqlProvider
 					// the statement is cached because of its constant TAKE or SKIP.
 					if (valueIndependent
 						&& optimizationContext.NeededWithheldValue
-						&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, dataConnection.DataProvider.SqlProviderFlags))
+						&& BasicSqlOptimizer.IsCachedForConstantTakeSkip(statement, dataConnection.DataProvider.SqlProviderFlags))
 					{
 						statement.IsParameterDependent = true;
 						valueIndependent               = false;
