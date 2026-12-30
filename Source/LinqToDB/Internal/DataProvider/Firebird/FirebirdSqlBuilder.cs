@@ -7,6 +7,7 @@ using System.Text;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Firebird;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -669,37 +670,18 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			else
 			{
 				if (value is SqlValue { Value: decimal val })
-					dataType = LimitDecimalPrecision(CorrectDecimalFacets(dataType, val), MaxDecimalPrecision);
-				// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
-				// is read only then
-				else if (value is SqlParameter param
-					&& IsDecimalCastType(dataType)
-					&& (dataType.Precision == null || dataType.Scale == null))
+					dataType = CorrectDecimalFacets(dataType, val);
+				// only a decimal target takes its facets from the value, so only then is the value read
+				else if (value is SqlParameter param && dataType.SystemType.UnwrapNullableType() == typeof(decimal))
 				{
-					var providerValue = GetRenderValue(param).ProviderValue;
+					var paramValue = GetRenderValue(param);
 
-					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression
-					if (providerValue is not decimal && dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
-						dataType = dataType.WithPrecisionScale(18, 10);
-					else
-						dataType = SizeDecimalFacetsToValue(dataType, providerValue, MaxDecimalPrecision);
+					if (paramValue.ProviderValue is decimal decValue)
+						dataType = CorrectDecimalFacets(dataType, decValue);
 				}
 
 				base.BuildTypedExpression(dataType, value);
 			}
-		}
-
-		// BuildDataTypeFromDataType writes a larger precision as 10, which can leave the scale above the precision
-		private protected override int MaxDecimalPrecision => 18;
-
-		// a client collection with parameters casts each of them to the type of its member, whose default Decimal(18, 10) may not
-		// hold the value, so a decimal one is sized from the value
-		private protected override DbDataType GetSqlValuesTableValueType(DbDataType columnType, ISqlExpression value)
-		{
-			if (value is SqlParameter param && IsDecimalCastType(columnType) && GetRenderValue(param).ProviderValue is decimal decValue)
-				return LimitDecimalPrecision(CorrectDecimalFacets(columnType, decValue), MaxDecimalPrecision);
-
-			return columnType;
 		}
 	}
 }

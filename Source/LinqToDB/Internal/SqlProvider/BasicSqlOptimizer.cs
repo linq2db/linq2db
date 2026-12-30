@@ -35,14 +35,6 @@ namespace LinqToDB.Internal.SqlProvider
 		public virtual bool RequiresCastingParametersForSetOperations => true;
 		public virtual bool RequiresCastingNullValueForSetOperations => false;
 
-		/// <summary>
-		/// Whether the provider's SQL builder takes a missing precision or scale of a cast to decimal over a parameter from the value
-		/// bound to it. If so, a set operation casts a decimal parameter to the decimal type of the other side with a cast that the
-		/// builder widens to hold the value (<see cref="SqlCastExpression.WidensToValue"/>): that type may not hold the value. The
-		/// body of a recursive CTE keeps the type of the other side, as its parts must have the same types.
-		/// </summary>
-		private protected virtual bool SizesDecimalParameterCastFromValue => false;
-
 		#endregion
 
 		#region ISqlOptimizer Members
@@ -562,13 +554,13 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 		}
 
-		static void CorrelateValueTypes(bool castParameters, bool castNulls, bool sizeDecimalParameters, ref ISqlExpression toCorrect, ISqlExpression reference)
+		static void CorrelateValueTypes(bool castParameters, bool castNulls, ref ISqlExpression toCorrect, ISqlExpression reference)
 		{
 			if (toCorrect.ElementType == QueryElementType.Column)
 			{
 				var column     = (SqlColumn)toCorrect;
 				var columnExpr = column.Expression;
-				CorrelateValueTypes(castParameters, castNulls, sizeDecimalParameters, ref columnExpr, reference);
+				CorrelateValueTypes(castParameters, castNulls, ref columnExpr, reference);
 				column.Expression = columnExpr;
 			}
 			else
@@ -601,42 +593,20 @@ namespace LinqToDB.Internal.SqlProvider
 					var suggested = QueryHelper.SuggestDbDataType(reference);
 					if (suggested == null)
 						suggested = parameter.Type;
-
-					// the builder widens the type of the other side when the value does not fit it, so the result keeps that type
-					// for a NULL and for every value that fits; a type other than decimal is kept
-					toCorrect = new SqlCastExpression(parameter, suggested.Value, null, true)
-					{
-						WidensToValue = sizeDecimalParameters
-							&& parameter.Type.SystemType.UnwrapNullableType() == typeof(decimal)
-							&& BasicSqlBuilder.IsDecimalCastType(suggested.Value),
-					};
+					toCorrect = new SqlCastExpression(parameter, suggested.Value, null, true);
 				}
 			}
 		}
 
 		protected virtual SqlStatement FixSetOperationValues(MappingSchema mappingSchema, SqlStatement statement)
 		{
-			// the parts of a recursive CTE must have the same types, so a parameter there is not sized from its value
-			HashSet<SelectQuery>? recursiveBodies = null;
-
-			if (SizesDecimalParameterCastFromValue && statement is SqlStatementWithQueryBase { With: { } with })
-			{
-				foreach (var clause in with.Clauses)
-				{
-					if (clause is { IsRecursive: true, Body: { } body })
-						(recursiveBodies ??= []).Add(body);
-				}
-			}
-
-			statement.VisitParentFirst((optimizer: this, recursiveBodies), static (ctx, e) =>
+			statement.VisitParentFirst(this, static (ctx, e) =>
 			{
 				if (e.ElementType == QueryElementType.SqlQuery)
 				{
 					var query = (SelectQuery)e;
 					if (query.HasSetOperators)
 					{
-						var sizeDecimalParameters = ctx.optimizer.SizesDecimalParameterCastFromValue && ctx.recursiveBodies?.Contains(query) != true;
-
 						for (var i = 0; i < query.Select.Columns.Count; i++)
 						{
 							var column     = query.Select.Columns[i];
@@ -647,8 +617,8 @@ namespace LinqToDB.Internal.SqlProvider
 								var otherColumn = setOperator.SelectQuery.Select.Columns[i];
 								var otherExpr   = otherColumn.Expression;
 
-								CorrelateValueTypes(ctx.optimizer.RequiresCastingParametersForSetOperations, ctx.optimizer.RequiresCastingNullValueForSetOperations, sizeDecimalParameters, ref columnExpr, otherExpr);
-								CorrelateValueTypes(ctx.optimizer.RequiresCastingParametersForSetOperations, ctx.optimizer.RequiresCastingNullValueForSetOperations, sizeDecimalParameters, ref otherExpr, columnExpr);
+								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ref columnExpr, otherExpr);
+								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ref otherExpr, columnExpr);
 
 								otherColumn.Expression = otherExpr;
 							}
@@ -2354,6 +2324,24 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			return false;
+		}
+
+		/// <summary>
+		/// Whether a query of <paramref name="statement"/> has a constant TAKE or SKIP that the provider takes as a parameter.
+		/// <see cref="IsParameterDependedQuery"/> lets such a statement be cached, as its text cannot change, where it was
+		/// rendered with the values of each run before. A render of such a statement that reads a value it does not have renders
+		/// with the values again; a statement cached for another reason keeps the command rendered without them.
+		/// </summary>
+		internal static bool HasConstantTakeSkipAsParameter(SqlStatement statement, SqlProviderFlags flags)
+		{
+			return null != statement.Find(flags, static (flags, e) =>
+				e is SelectQuery query
+				&& (
+					query.Select.TakeValue is { ElementType: QueryElementType.SqlValue } && flags.GetAcceptsTakeAsParameterFlag(query)
+					|| query.Select.SkipValue is { ElementType: QueryElementType.SqlValue }
+						&& flags.GetIsSkipSupportedFlag(query.Select.TakeValue)
+						&& flags.AcceptsTakeAsParameter
+				));
 		}
 
 		public virtual bool IsParameterDependedElement(NullabilityContext nullability, IQueryElement element, DataOptions dataOptions, MappingSchema mappingSchema)

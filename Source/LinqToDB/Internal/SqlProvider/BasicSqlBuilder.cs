@@ -3732,10 +3732,7 @@ namespace LinqToDB.Internal.SqlProvider
 				? parameterCast.Parameter
 				: castExpression.Expression;
 
-			if (castExpression.WidensToValue && expression is SqlParameter parameter)
-				BuildWidenedTypedExpression(WidenDecimalCastToValue(castExpression.ToType, parameter), expression);
-			else
-				BuildTypedExpression(castExpression.ToType, expression);
+			BuildTypedExpression(castExpression.ToType, expression);
 		}
 
 		/// <summary>
@@ -4692,109 +4689,9 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var (precision, scale) = DecimalHelper.GetFacets(decValue);
 
-			if (!updateNullsOnly || dataType is { Precision: null, Scale: null })
-				return dataType.WithPrecision(precision).WithScale(scale);
-
-			// one facet is stated: the missing one is chosen so that the type still holds the integer digits of the value
-			var integerDigits = precision - scale;
-
-			if (dataType.Scale is int statedScale)
-				return dataType.WithPrecision(Math.Max(integerDigits + statedScale, Math.Max(statedScale, 1)));
-
-			return dataType.WithScale(Math.Max(0, Math.Min(scale, dataType.Precision!.Value - integerDigits)));
-		}
-
-		/// <summary>
-		/// Fills in the precision or scale that a cast to decimal over a parameter leaves unset from <paramref name="providerValue"/>,
-		/// the value bound to the parameter (see <see cref="CorrectDecimalFacets"/>), within <paramref name="maxPrecision"/> digits
-		/// (see <see cref="LimitDecimalPrecision"/>). A <see langword="null"/> has no digits, so a cast that states only the scale gets
-		/// the smallest precision for it; any other value that is not a decimal gets the most digits.
-		/// </summary>
-		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue, int maxPrecision)
-		{
-			if (providerValue is decimal decValue)
-				return LimitDecimalPrecision(CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true), maxPrecision);
-
-			if (dataType is { Precision: null, Scale: int scale })
-				return dataType.WithPrecision(providerValue is null or DBNull ? Math.Max(scale, 1) : maxPrecision);
-
-			return dataType;
-		}
-
-		/// <summary>
-		/// The most digits of a decimal type that a builder sizes from a value.
-		/// </summary>
-		private protected virtual int MaxDecimalPrecision => 38;
-
-		/// <summary>
-		/// The most digits of the type of a cast that a set operation adds over a decimal parameter and widens to the value (see
-		/// <see cref="SqlCastExpression.WidensToValue"/>).
-		/// </summary>
-		private protected virtual int MaxWidenedDecimalPrecision => MaxDecimalPrecision;
-
-		/// <summary>
-		/// Renders the cast that a set operation adds over a decimal parameter, with the type <see cref="WidenDecimalCastToValue"/>
-		/// gives it.
-		/// </summary>
-		private protected virtual void BuildWidenedTypedExpression(DbDataType dataType, ISqlExpression value)
-		{
-			BuildTypedExpression(dataType, value);
-		}
-
-		/// <summary>
-		/// The type of a cast over a parameter that a set operation adds to give the parameter the type of its other side (see
-		/// <see cref="SqlCastExpression.WidensToValue"/>). A decimal value that does not fit that type widens it, as the result of the
-		/// set operation has the largest scale of its sides: the integer digits are the larger of those of the type and of the value,
-		/// and the scale is the larger of the two scales. Within <see cref="MaxWidenedDecimalPrecision"/> digits the integer digits
-		/// come first, so the values of the other side still fit the result and the value may lose places. A value that fits, a
-		/// <see langword="null"/> and a value that is not a decimal keep the type; a type without precision and scale is left to the
-		/// provider, which sizes it from the value.
-		/// </summary>
-		DbDataType WidenDecimalCastToValue(DbDataType dataType, SqlParameter parameter)
-		{
-			if (dataType is { Precision: null, Scale: null } || GetRenderValue(parameter).ProviderValue is not decimal decValue)
-				return dataType;
-
-			var (precision, scale) = DecimalHelper.GetFacets(decValue);
-
-			var typeScale     = dataType.Scale ?? 0;
-			var integerDigits = Math.Max((dataType.Precision ?? 0) - typeScale, precision - scale);
-			var widenedScale  = Math.Max(typeScale, scale);
-
-			if (dataType.Precision is int typePrecision && integerDigits + widenedScale <= typePrecision && widenedScale == typeScale)
-				return dataType;
-
-			var maxPrecision = MaxWidenedDecimalPrecision;
-
-			if (integerDigits + widenedScale <= maxPrecision)
-				return dataType.WithPrecisionScale(integerDigits + widenedScale, widenedScale);
-
-			return dataType.WithPrecisionScale(maxPrecision, Math.Max(0, Math.Min(widenedScale, maxPrecision - integerDigits)));
-		}
-
-		/// <summary>
-		/// Limits a decimal type sized from a value to <paramref name="maxPrecision"/> digits, the most the provider holds. The
-		/// integer digits come first: the scale keeps as many places as are left.
-		/// </summary>
-		private protected static DbDataType LimitDecimalPrecision(DbDataType dataType, int maxPrecision)
-		{
-			if (dataType.Precision is not int precision || precision <= maxPrecision)
-				return dataType;
-
-			var scale         = dataType.Scale ?? 0;
-			var integerDigits = precision - scale;
-
-			return dataType.WithPrecisionScale(maxPrecision, Math.Max(0, Math.Min(scale, maxPrecision - integerDigits)));
-		}
-
-		/// <summary>
-		/// Whether a cast to <paramref name="dataType"/> is a cast to decimal whose facets a SQL builder may take from a value: a type
-		/// whose data type is decimal (also a mapped type such as a struct), or a decimal whose data type is not known yet.
-		/// </summary>
-		internal static bool IsDecimalCastType(DbDataType dataType)
-		{
-			return dataType.DataType == DataType.Decimal
-				|| (dataType.DataType == DataType.Undefined && dataType.SystemType.UnwrapNullableType() == typeof(decimal));
+			return updateNullsOnly
+				? dataType.WithPrecision(dataType.Precision ?? precision).WithScale(dataType.Scale ?? scale)
+				: dataType.WithPrecision(precision).WithScale(scale);
 		}
 
 		#endregion

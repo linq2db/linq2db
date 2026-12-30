@@ -308,7 +308,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				}
 
 				if (wrap)
-					expr = new SqlCastExpression(expr, GetValueSizedColumnType(param), null, isMandatory: true);
+					expr = new SqlCastExpression(expr, param.Type, null, isMandatory: true);
 			}
 
 			return base.WrapColumnExpression(expr);

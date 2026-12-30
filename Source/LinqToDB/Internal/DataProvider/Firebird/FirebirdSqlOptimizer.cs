@@ -15,8 +15,6 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 		{
 		}
 
-		private protected override bool SizesDecimalParameterCastFromValue => true;
-
 		public override SqlExpressionConvertVisitor CreateConvertVisitor(bool allowModify)
 		{
 			return new FirebirdSqlExpressionConvertVisitor(allowModify);

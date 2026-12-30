@@ -275,8 +275,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			}
 			else if (cast.ToType.DataType == DataType.Decimal)
 			{
-				// a cast over a parameter takes the missing facets from the value while it is rendered
-				if (cast.ToType.Precision == null && cast.ToType.Scale == null && cast.Expression is not SqlParameter)
+				if (cast.ToType.Precision == null && cast.ToType.Scale == null)
 				{
 					//TODO: check default precision and scale
 					cast = cast.WithToType(cast.ToType.WithPrecisionScale(18, 10));
@@ -334,7 +333,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 					|| paramType == typeof(float)
 					|| paramType == typeof(double)
 					|| paramType == typeof(decimal))
-					expr = new SqlCastExpression(expr, GetValueSizedColumnType(param), null, isMandatory: true);
+					expr = new SqlCastExpression(expr, param.Type, null, isMandatory: true);
 			}
 
 			return base.WrapColumnExpression(expr);

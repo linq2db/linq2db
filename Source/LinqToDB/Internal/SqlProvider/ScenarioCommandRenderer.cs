@@ -525,8 +525,11 @@ namespace LinqToDB.Internal.SqlProvider
 					using (ActivityService.Start(ActivityID.BuildSql))
 						sqlBuilder.BuildSql(converted, sb.Value, optimizationContext, aliases, null, 0);
 
-					// The builder needed a value it did not have, for example to size a cast from the value: the same.
-					if (valueIndependent && optimizationContext.NeededWithheldValue)
+					// The builder needed a value it did not have, for example to size a cast from the value: the same, when
+					// the statement is cached because of its constant TAKE or SKIP.
+					if (valueIndependent
+						&& optimizationContext.NeededWithheldValue
+						&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, dataConnection.DataProvider.SqlProviderFlags))
 					{
 						statement.IsParameterDependent = true;
 						valueIndependent               = false;

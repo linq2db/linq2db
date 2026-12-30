@@ -328,8 +328,11 @@ namespace LinqToDB.Data
 							var commandsWithoutValues = ScenarioCommandRenderer.RenderScenarioGroups(structureWithoutValues.Scenario, structureWithoutValues.Plan, structureWithoutValues.MainStatement, structureWithoutValues.Aliases, sqlBuilder, contextWithoutValues, serviceProvider, sb.Value, startIndent);
 
 							// The builder needed a value it did not have, for example to size a cast from the value
-							// (Firebird text, the facets of a decimal on SQL Server).
-							needsValues = contextWithoutValues.NeededWithheldValue;
+							// (Firebird text, the facets of a decimal on SQL Server). Only a statement that is cached because
+							// of its constant TAKE or SKIP renders with the values then; one cached for another reason keeps
+							// the command rendered without them.
+							needsValues = contextWithoutValues.NeededWithheldValue
+								&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, flags);
 
 							if (!needsValues)
 							{
@@ -590,8 +593,11 @@ namespace LinqToDB.Data
 						ScenarioCommandRenderer.AppendConcatenatedStatement(sb.Value, sqlBuilder, optimizationContext, statement, aliases, count == 0, 0);
 
 						// The builder needed a value it did not have, for example to size a cast from the value: render the
-						// statements again with the values, as for an inlined value above.
-						if (valueIndependent && optimizationContext.NeededWithheldValue)
+						// statements again with the values, as for an inlined value above, when the statement is cached
+						// because of its constant TAKE or SKIP.
+						if (valueIndependent
+							&& optimizationContext.NeededWithheldValue
+							&& BasicSqlOptimizer.HasConstantTakeSkipAsParameter(statement, dataConnection.DataProvider.SqlProviderFlags))
 						{
 							statements[i].IsParameterDependent = true;
 

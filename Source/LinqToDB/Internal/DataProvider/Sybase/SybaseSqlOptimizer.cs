@@ -13,8 +13,6 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		{
 		}
 
-		private protected override bool SizesDecimalParameterCastFromValue => true;
-
 		public override SqlExpressionConvertVisitor CreateConvertVisitor(bool allowModify)
 		{
 			return new SybaseSqlExpressionConvertVisitor(allowModify);

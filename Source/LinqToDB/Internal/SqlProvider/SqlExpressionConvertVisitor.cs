@@ -3008,20 +3008,6 @@ namespace LinqToDB.Internal.SqlProvider
 			protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery) => selectQuery;
 		}
 
-		/// <summary>
-		/// The type of a cast that gives a column over <paramref name="parameter"/> its type, for a provider whose SQL builder takes a
-		/// missing precision or scale of a cast to decimal from the value bound to the parameter. A decimal value leaves both unset, so
-		/// the builder sizes the cast to the value, as it does for a literal; the parameter's own type has the provider's default
-		/// facets, which may not hold the value.
-		/// </summary>
-		private protected DbDataType GetValueSizedColumnType(SqlParameter parameter)
-		{
-			if (parameter.GetParameterValue(EvaluationContext.ParameterValues).ProviderValue is decimal)
-				return parameter.Type.WithPrecisionScale(null, null);
-
-			return parameter.Type;
-		}
-
 		protected virtual ISqlExpression WrapColumnExpression(ISqlExpression expr)
 		{
 			if (!SupportsNullInColumn)
