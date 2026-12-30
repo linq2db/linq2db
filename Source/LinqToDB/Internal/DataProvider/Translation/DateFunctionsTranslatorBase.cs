@@ -2657,13 +2657,20 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, converted, methodCall);
 		}
 
-		// A server that counts whole units drops a fraction of one. The value of a projection can be calculated on the client, which
-		// adds it.
+		// In a projection the client calculates with a parameter of a compiled query itself.
 		static bool IsLeftToClient(Expression amount, TranslationFlags translationFlags)
 		{
-			if (translationFlags != TranslationFlags.Expression)
-				return false;
+			return translationFlags is not TranslationFlags.Sql && amount.Unwrap() is CompiledParameterExpression;
+		}
 
+		/// <summary>
+		/// Whether the provider adds a fraction of a unit to a date. Most count whole units only.
+		/// </summary>
+		protected virtual bool AddsFractionOfUnit => false;
+
+		// Whether the amount can hold a fraction. Of a constant the value says so, of another amount its type.
+		static bool CanBeFraction(Expression amount)
+		{
 			amount = amount.UnwrapConvert();
 
 			return amount is ConstantExpression { Value: double constant }
@@ -2671,19 +2678,71 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				: !amount.Type.IsIntegerType;
 		}
 
+		/// <summary>
+		/// A date shifted by an amount that can hold a fraction, which a provider that counts whole units would drop. It is counted
+		/// in ticks, as a duration is.
+		/// </summary>
+		/// <returns><see langword="null"/> where the provider adds the amount itself, or has no shift by a duration.</returns>
+		ISqlExpression? TranslateFractionShift(
+			ITranslationContext translationContext,
+			ISqlExpression      temporal,
+			Expression          amount,
+			Type                temporalType,
+			TranslationFlags    translationFlags,
+			Sql.DateParts       datepart)
+		{
+			if (AddsFractionOfUnit || !CanBeFraction(amount) || !CanShiftByInterval(translationContext, temporalType))
+				return null;
+
+			double ticksPerUnit;
+
+			switch (datepart)
+			{
+				case Sql.DateParts.Week       : ticksPerUnit = TimeSpan.TicksPerDay * 7;     break;
+				case Sql.DateParts.Day        : ticksPerUnit = TimeSpan.TicksPerDay;         break;
+				case Sql.DateParts.Hour       : ticksPerUnit = TimeSpan.TicksPerHour;        break;
+				case Sql.DateParts.Minute     : ticksPerUnit = TimeSpan.TicksPerMinute;      break;
+				case Sql.DateParts.Second     : ticksPerUnit = TimeSpan.TicksPerSecond;      break;
+				case Sql.DateParts.Millisecond: ticksPerUnit = TimeSpan.TicksPerMillisecond; break;
+				default                       : return null;
+			}
+
+			var ticks = TranslateNoRequiredExpression(
+				translationContext,
+				Expression.Convert(
+					Expression.Multiply(amount, Expression.Constant(ticksPerUnit, amount.Type)),
+					amount.Type.IsNullableType ? typeof(long?) : typeof(long)),
+				translationFlags,
+				false);
+
+			if (ticks == null)
+				return null;
+
+			var factory = translationContext.ExpressionFactory;
+
+			return new SqlTemporalArithmeticExpression(
+				temporal,
+				factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
+				false,
+				factory.GetDbDataType(temporalType));
+		}
+
 		Expression? TranslateDateTimeAddMember(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, Sql.DateParts datepart)
 		{
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
 				return null;
 
-			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
-				return null;
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags) || (translationFlags is not TranslationFlags.Sql && CanBeFraction(methodCall.Arguments[0])))
+				return methodCall;
 
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Object, translationFlags, false);
 			if (datePlaceholder == null)
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
+
+			if (TranslateFractionShift(translationContext, datePlaceholder.Sql, methodCall.Arguments[0], methodCall.Type, translationFlags, datepart) is { } shifted)
+				return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, methodCall);
 
 			var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[0].UnwrapConvert(), translationFlags, false);
 			if (incrementPlaceholder == null)
@@ -2705,8 +2764,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
 				return null;
 
-			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
-				return null;
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags) || (translationFlags is not TranslationFlags.Sql && CanBeFraction(methodCall.Arguments[0])))
+				return methodCall;
 
 			var framed = FrameFromZonedOperand(translationContext, methodCall.Object, out var zone, out var zoned);
 			var original = framed;
@@ -2726,18 +2785,24 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
-			var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[0].UnwrapConvert(), translationFlags, false);
-			if (incrementPlaceholder == null)
-				return null;
-
-			// Can be evaluated on client side - unless the operand is a zone conversion, which is server-side only.
-			if (zoned == null && original is SqlParameter && incrementPlaceholder.Sql is SqlParameter)
-				return null;
-
 			// The shift happens inside the reading frame - .NET adds to the local reading and keeps the offset - and
 			// the result is put back into an offset-carrying frame afterwards, so the zone travels with the value
 			// and a component read later sees it.
-			var converted = TranslateDateTimeOffsetDateAdd(translationContext, translationFlags, framed, incrementPlaceholder.Sql, datepart);
+			var converted = TranslateFractionShift(translationContext, framed, methodCall.Arguments[0], methodCall.Type, translationFlags, datepart);
+
+			if (converted == null)
+			{
+				var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[0].UnwrapConvert(), translationFlags, false);
+				if (incrementPlaceholder == null)
+					return null;
+
+				// Can be evaluated on client side - unless the operand is a zone conversion, which is server-side only.
+				if (zoned == null && original is SqlParameter && incrementPlaceholder.Sql is SqlParameter)
+					return null;
+
+				converted = TranslateDateTimeOffsetDateAdd(translationContext, translationFlags, framed, incrementPlaceholder.Sql, datepart);
+			}
+
 			if (converted == null)
 				return null;
 
@@ -2751,6 +2816,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 #if NET8_0_OR_GREATER
 		Expression? TranslateDateOnlyAddMember(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, Sql.DateParts datepart)
 		{
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
+				return methodCall;
+
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Object, translationFlags, false);
 			if (datePlaceholder == null)
 				return null;
@@ -2778,11 +2846,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!translationContext.TryEvaluate<Sql.DateParts>(methodCall.Arguments[0], out var datepart))
 				return null;
 
+			if (IsLeftToClient(methodCall.Arguments[1], translationFlags))
+				return methodCall;
+
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[2].UnwrapConvert(), translationFlags, false);
 			if (datePlaceholder == null)
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
+
+			if (TranslateFractionShift(translationContext, datePlaceholder.Sql, methodCall.Arguments[1], methodCall.Type, translationFlags, datepart) is { } shifted)
+				return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, methodCall);
 
 			var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[1].UnwrapConvert(), translationFlags, false);
 			if (incrementPlaceholder == null)
@@ -2804,6 +2878,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!translationContext.TryEvaluate<Sql.DateParts>(methodCall.Arguments[0], out var datepart))
 				return null;
 
+			if (IsLeftToClient(methodCall.Arguments[1], translationFlags))
+				return methodCall;
+
 			var framed   = FrameFromZonedOperand(translationContext, methodCall.Arguments[2], out var zone, out var zoned);
 			var original = framed;
 
@@ -2822,15 +2899,21 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
-			var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[1].UnwrapConvert(), translationFlags, false);
-			if (incrementPlaceholder == null)
-				return null;
+			var converted = TranslateFractionShift(translationContext, framed, methodCall.Arguments[1], methodCall.Type, translationFlags, datepart);
 
-			// Can be evaluated on client side - unless the operand is a zone conversion, which is server-side only.
-			if (zoned == null && original is SqlParameter && incrementPlaceholder.Sql is SqlParameter)
-				return null;
+			if (converted == null)
+			{
+				var incrementPlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[1].UnwrapConvert(), translationFlags, false);
+				if (incrementPlaceholder == null)
+					return null;
 
-			var converted = TranslateDateTimeOffsetDateAdd(translationContext, translationFlags, framed, incrementPlaceholder.Sql, datepart);
+				// Can be evaluated on client side - unless the operand is a zone conversion, which is server-side only.
+				if (zoned == null && original is SqlParameter && incrementPlaceholder.Sql is SqlParameter)
+					return null;
+
+				converted = TranslateDateTimeOffsetDateAdd(translationContext, translationFlags, framed, incrementPlaceholder.Sql, datepart);
+			}
+
 			if (converted == null)
 				return null;
 
@@ -2931,6 +3014,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		{
 			if (!translationContext.TryEvaluate<Sql.DateParts>(methodCall.Arguments[0], out var datepart))
 				return null;
+
+			if (IsLeftToClient(methodCall.Arguments[1], translationFlags))
+				return methodCall;
 
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[2].UnwrapConvert(), translationFlags, false);
 			if (datePlaceholder == null)

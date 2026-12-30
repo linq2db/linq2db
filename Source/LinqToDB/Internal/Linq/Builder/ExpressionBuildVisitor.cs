@@ -315,6 +315,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			&& !_buildFlags.HasFlag(BuildFlags.ForSetProjection)
 			&& _buildPurpose is BuildPurpose.Sql or BuildPurpose.Expression;
 
+		// A value of a row that is no value of a set: what is not translated is calculated by the client when the row is read.
+		bool CanBeLeftToClient => _buildFlags.HasFlag(BuildFlags.ClientCanCalculate) && !_buildFlags.HasFlag(BuildFlags.ForSetProjection);
+
+		// The client builds an expression, and the values it reads are built within, each with a purpose of its own.
+		static BuildFlags FlagsOf(BuildPurpose buildPurpose, BuildFlags buildFlags)
+		{
+			return buildPurpose is BuildPurpose.Expression ? buildFlags | BuildFlags.ClientCanCalculate : buildFlags;
+		}
+
 		static BuildFlags CombineFlags(BuildFlags currentFlags, BuildFlags additional)
 		{
 			if (additional.HasFlag(BuildFlags.ResetPrevious))
@@ -329,7 +338,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			using (UsingBuildPurpose(buildPurpose))
 			using (UsingBuildContext(buildContext))
 			using (UsingAlias(alias ?? Alias))
-			using (CombineBuildFlags(buildFlags))
+			using (CombineBuildFlags(FlagsOf(buildPurpose, buildFlags)))
 			{
 				var result = Visit(expression);
 
@@ -356,7 +365,7 @@ namespace LinqToDB.Internal.Linq.Builder
 #pragma warning restore RS0059 // Do not add multiple public overloads with optional parameters
 		{
 			using (UsingBuildPurpose(buildPurpose))
-			using (CombineBuildFlags(buildFlags ?? _buildFlags))
+			using (CombineBuildFlags(FlagsOf(buildPurpose, buildFlags ?? _buildFlags)))
 			{
 				var result = Visit(expression);
 
@@ -367,6 +376,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		public Expression BuildExpression(Expression expression, BuildPurpose buildPurpose)
 		{
 			using (UsingBuildPurpose(buildPurpose))
+			using (UsingBuildFlags(FlagsOf(buildPurpose, _buildFlags)))
 			{
 				var result = Visit(expression);
 
@@ -2597,8 +2607,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Trying to convert whole expression
 			if (_buildPurpose is not BuildPurpose.Sql && node is BinaryExpression or UnaryExpression or ConditionalExpression)
 			{
-				using var saveFlags = UsingBuildFlags(_buildPurpose is BuildPurpose.Expression ? _buildFlags | BuildFlags.ClientCanCalculate : _buildFlags);
-
 				translated = BuildSqlExpression(node);
 				//if (!SequenceHelper.HasError(translated))
 				if (translated is SqlPlaceholderExpression)
@@ -3811,7 +3819,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		protected override Expression VisitBinary(BinaryExpression node)
 		{
-			if (IsSqlOrExpression() && BuildContext != null && !PreferClientCalculation(node))
+			var isClientCalculation = IsClientCalculation(node);
+
+			if (IsSqlOrExpression() && BuildContext != null && !PreferClientCalculation(node) && !isClientCalculation)
 			{
 				// Offered to the translators whether or not the operator is a method: a comparison between numbers
 				// carries none, and a translator can still have something to say about it - a duration's total
@@ -3870,13 +3880,21 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			if (!shouldSkipSqlConversion && TryConvertToSql(node, out var sqlResult))
+			if (!shouldSkipSqlConversion && !isClientCalculation && TryConvertToSql(node, out var sqlResult))
 			{
 				return sqlResult;
 			}
 
 			if (HandleValue(node, out var sqlValue))
 				return Visit(sqlValue);
+
+			if (isClientCalculation)
+			{
+				_hasClientCalculation = true;
+
+				if (_buildPurpose is BuildPurpose.Sql)
+					return node;
+			}
 
 			if (_buildPurpose is BuildPurpose.Expression)
 			{
@@ -4184,18 +4202,35 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (IsConverted(left) || IsConverted(right))
 				return false;
 
+			if (CanBeLeftToClient)
+			{
+				// Many a server has a remainder of whole numbers only, and bitwise operators for numbers only.
+				if (node.NodeType is ExpressionType.Modulo && !node.Left.Type.IsIntegerType)
+					return false;
+
+				if (node.Type.UnwrapNullableType() == typeof(bool))
+					return false;
+
+				// A value written beside a number of units is written as a number of units, which drops the rest.
+				if ((HasUnit(left) && IsClientValue(right)) || (HasUnit(right) && IsClientValue(left)))
+					return false;
+			}
+
 			// An operator that a type declares itself can be any function of its operands.
 			if (node.Method is not { IsSpecialName: true, DeclaringType: { IsNumberType: false } declaringType })
 				return true;
 
+			// The types that every schema maps, dates and big numbers, are types of the server.
 			if (!isLeftDuration && !isRightDuration)
-				return IsDateOrTime(declaringType);
+				return MappingSchema.Default.GetDataType(declaringType).Type.DataType != DataType.Undefined;
 
-			// Durations of one storage are added as numbers are, times of a day are not.
-			if (isLeftDuration && isRightDuration && node.NodeType is ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked)
-				return !hasTimeOfDay;
+			if (isLeftDuration && isRightDuration)
+			{
+				// Durations of one storage are added as numbers are, times of a day are not. Nor is one divided by another.
+				return !hasTimeOfDay && node.NodeType is ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked;
+			}
 
-			return (!isLeftDuration || IsInterval(left)) && (!isRightDuration || IsInterval(right));
+			return IsInterval(isLeftDuration ? left : right);
 
 			// A computed duration is a number of ticks, whatever its type says.
 			bool IsTimeOfDay(ISqlExpression expression)
@@ -4216,21 +4251,84 @@ namespace LinqToDB.Internal.Linq.Builder
 				return QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Interval or (>= DataType.IntervalSecond and <= DataType.IntervalYear);
 			}
 
+			// A conversion of the server converts what is stored.
 			static bool IsConverted(ISqlExpression expression)
 			{
-				return QueryHelper.GetColumnDescriptor(expression) is { ValueConverter: not null, DurationUnit: null };
+				while (true)
+				{
+					switch (QueryHelper.UnwrapNullablity(expression))
+					{
+						case SqlCastExpression cast                                           : expression = cast.Expression;   break;
+						case SqlColumn { Parent.HasSetOperators: false, Expression: var read }: expression = read;              break;
+						case var stored                                                       : return QueryHelper.GetColumnDescriptor(stored) is { ValueConverter: not null, DurationUnit: null };
+					}
+				}
 			}
 
-			static bool IsDateOrTime(Type type)
+			static bool HasUnit(ISqlExpression expression)
 			{
-				return type == typeof(DateTime)
-					|| type == typeof(DateTimeOffset)
-#if SUPPORTS_DATEONLY
-					|| type == typeof(DateOnly)
-					|| type == typeof(TimeOnly)
-#endif
-					;
+				return QueryHelper.GetColumnDescriptor(expression) is { DurationUnit: not (null or DurationUnit.Nanosecond or DurationUnit.Tick) };
 			}
+
+			static bool IsClientValue(ISqlExpression expression)
+			{
+				return QueryHelper.UnwrapNullablity(expression) is SqlParameter or SqlValue;
+			}
+		}
+
+		/// <summary>
+		/// Whether an operator of a projection has a value for an operand that the client reads from an object: a parameter of a
+		/// compiled query or an unboxed variable. The client calculates with such a value itself.
+		/// </summary>
+		bool IsClientCalculation(BinaryExpression node)
+		{
+			if (!CanBeLeftToClient)
+				return false;
+
+			var isCalculation = node.NodeType switch
+			{
+				ExpressionType.Add      or ExpressionType.AddChecked      => true,
+				ExpressionType.Subtract or ExpressionType.SubtractChecked => true,
+				ExpressionType.Multiply or ExpressionType.MultiplyChecked => true,
+				ExpressionType.Divide   or ExpressionType.Modulo          => true,
+				ExpressionType.Power    or ExpressionType.ExclusiveOr     => true,
+				ExpressionType.Coalesce                                   => true,
+
+				// Of booleans they are conditions.
+				ExpressionType.And      or ExpressionType.Or              => node.Type != typeof(bool),
+				_                                                         => false,
+			};
+
+			return isCalculation && (IsReadFromObject(node.Left) || IsReadFromObject(node.Right));
+
+			bool IsReadFromObject(Expression operand)
+			{
+				var value = operand.Unwrap();
+
+				return value is CompiledParameterExpression || IsBoxedValue(value);
+			}
+		}
+
+		// A value that the client holds as an object.
+		bool IsBoxedValue(Expression expression)
+		{
+			return expression.Type == typeof(object) && Builder.CanBeEvaluatedOnClient(expression);
+		}
+
+		/// <summary>
+		/// The operand without its conversions. The one that unboxes a value of the client is kept: it is the type of the value.
+		/// </summary>
+		Expression UnwrapOperand(Expression operand)
+		{
+			var unwrapped = operand.Unwrap();
+
+			if (!IsBoxedValue(unwrapped))
+				return unwrapped;
+
+			while (operand is UnaryExpression { Operand: UnaryExpression conversion })
+				operand = conversion;
+
+			return operand;
 		}
 
 		bool HandleBinaryMath(BinaryExpression node, out Expression translated)
@@ -4260,12 +4358,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (shouldCheckColumn)
 			{
-				right = right.Unwrap();
+				right = UnwrapOperand(right);
 			}
 			else
 			{
-				left  = left.Unwrap();
-				right = right.Unwrap();
+				left  = UnwrapOperand(left);
+				right = UnwrapOperand(right);
 			}
 
 			SuggestedDescriptor columnDescriptor = default;
@@ -6648,6 +6746,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (result == TranslationFlags.None)
 				result = TranslationFlags.Sql;
 
+			if (result == TranslationFlags.Sql && CanBeLeftToClient)
+				result |= TranslationFlags.ClientFallback;
+
 			return result;
 		}
 
@@ -6688,6 +6789,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						RegisterTranslatedSql(context.SelectQuery, translated, memberExpression);
 					return true;
 				}
+
+				// Left to the client by the translator.
+				_hasClientCalculation = true;
 			}
 
 			return false;

@@ -81,6 +81,8 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			protected override bool AddsFractionOfUnit => true;
+
 			protected override bool ShiftsByNativeInterval(ITranslationContext translationContext, Type temporalType)
 			{
 				return true;

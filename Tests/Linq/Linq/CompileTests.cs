@@ -190,10 +190,13 @@ namespace Tests.Linq
 			[Column]                                      public double    Factor { get; set; }
 			[Column]                                      public DateTime  Date   { get; set; }
 
+			[Column(DataType = DataType.Int64), Duration(DurationUnit.Second)]
+			public TimeSpan Elapsed { get; set; }
+
 			public static readonly DurationRow[] Data =
 			[
-				new() { Id = 1, Ticks = new TimeSpan(1, 2, 3),    Rest = null,                   Factor = 1.5, Date = new DateTime(2026, 5, 4, 10, 0, 0) },
-				new() { Id = 2, Ticks = new TimeSpan(2, 3, 4, 5), Rest = TimeSpan.FromHours(3), Factor = 2.5, Date = new DateTime(2026, 5, 5, 11, 0, 0) },
+				new() { Id = 1, Ticks = new TimeSpan(1, 2, 3),    Rest = null,                   Factor = 1.5, Date = new DateTime(2026, 5, 4, 10, 0, 0), Elapsed = new TimeSpan(0, 1, 30) },
+				new() { Id = 2, Ticks = new TimeSpan(2, 3, 4, 5), Rest = TimeSpan.FromHours(3), Factor = 2.5, Date = new DateTime(2026, 5, 5, 11, 0, 0), Elapsed = new TimeSpan(0, 2, 15) },
 			];
 		}
 
@@ -233,7 +236,55 @@ namespace Tests.Linq
 				minus(db, offset));
 		}
 
+		// The column counts whole seconds, the value beside it need not. Access has no 64-bit integer.
+		[Test]
+		public void CompiledDurationBesideColumnOfUnit([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, TimeSpan ts) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Sum = r.Elapsed + ts, Difference = r.Elapsed - ts, Reversed = ts + r.Elapsed }));
+
+			var ts       = TimeSpan.FromSeconds(1.5);
+			var expected = DurationRow.Data
+				.Select(r => new { r.Id, Sum = r.Elapsed + ts, Difference = r.Elapsed - ts, Reversed = ts + r.Elapsed })
+				.ToList();
+
+			AreEqual(
+				expected,
+				query(db, ts));
+
+			AreEqual(
+				expected,
+				table.Select(r => new { r.Id, Sum = r.Elapsed + ts, Difference = r.Elapsed - ts, Reversed = ts + r.Elapsed }));
+		}
+
 #if !NETFRAMEWORK
+		// Access has no 64-bit integer.
+		[Test]
+		public void CompiledRatioOfDurations([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, TimeSpan ts) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Of = r.Ticks / ts, By = ts / r.Ticks }));
+
+			var ts       = TimeSpan.FromMinutes(5);
+			var expected = DurationRow.Data
+				.Select(r => new { r.Id, Of = r.Ticks / ts, By = ts / r.Ticks })
+				.ToList();
+
+			AreEqual(
+				expected,
+				query(db, ts));
+
+			AreEqual(
+				expected,
+				table.Select(r => new { r.Id, Of = r.Ticks / ts, By = ts / r.Ticks }));
+		}
+
 		// Access has no 64-bit integer.
 		[Test]
 		public void CompiledFactorOfDurationColumn([DataSources(TestProvName.AllAccess)] string context)
@@ -299,6 +350,113 @@ namespace Tests.Linq
 				db.Types.Select(t => new { t.ID, Days = t.DateTimeValue.AddDays(t.ID * captured), Hours = t.DateTimeValue.AddHours(captured) }));
 		}
 
+		// The fraction is not lost inside a condition or a comparison either, nor by a member that compares the same date.
+		[Test]
+		public void CompiledDateShiftedByFractionInsideValue([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, double part, DateTime limit) => db.Types
+				.Where(t => t.ID == 1)
+				.Select(t => new
+				{
+					Chosen   = t.ID == 1 ? t.DateTimeValue.AddDays(part) : t.DateTimeValue,
+					IsLater  = t.DateTimeValue.AddDays(part) > limit,
+					Shifted  = t.DateTimeValue.AddDays(part),
+					IsLater2 = t.DateTimeValue.AddHours(part) > limit,
+				}));
+
+			using var db = GetDataContext(context);
+
+			var date = db.Types
+				.Where(t => t.ID == 1)
+				.Select(t => t.DateTimeValue)
+				.Single();
+
+			var expected = new { Chosen = date.AddDays(0.5), IsLater = true, Shifted = date.AddDays(0.5), IsLater2 = false };
+			var limit    = date.AddHours(6);
+
+			query(db, 0.5, limit)
+				.Single()
+				.ShouldBe(expected);
+
+			var captured = 0.5;
+
+			db.Types
+				.Where(t => t.ID == 1)
+				.Select(t => new
+				{
+					Chosen   = t.ID == 1 ? t.DateTimeValue.AddDays(captured) : t.DateTimeValue,
+					IsLater  = t.DateTimeValue.AddDays(captured) > limit,
+					Shifted  = t.DateTimeValue.AddDays(captured),
+					IsLater2 = t.DateTimeValue.AddHours(captured) > limit,
+				})
+				.Single()
+				.ShouldBe(expected);
+		}
+
+		// Where the value has to be in SQL, a provider that counts whole units shifts the date by the duration that the amount
+		// makes. Access, DB2 and SAP HANA have no such shift.
+		[Test]
+		public void CompiledDateShiftedByFractionInSql([DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSapHana)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			var distinct = CompiledQuery.Compile((ITestDataContext dc, double part) => dc.GetTable<ShiftedRow>()
+				.Select(r => new { Days = r.Date.AddDays(part), Hours = r.Date.AddHours(r.Factor * part), Minutes = r.Date.AddMinutes(1.5) })
+				.Distinct());
+
+			var expected = ShiftedRow.Data
+				.Select(r => new { Days = r.Date.AddDays(0.5), Hours = r.Date.AddHours(r.Factor * 0.5), Minutes = r.Date.AddMinutes(1.5) })
+				.ToList();
+
+			AreEqual(
+				expected,
+				distinct(db, 0.5));
+
+			var captured = 0.5;
+
+			AreEqual(
+				expected,
+				table
+					.Select(r => new { Days = r.Date.AddDays(captured), Hours = r.Date.AddHours(r.Factor * captured), Minutes = r.Date.AddMinutes(1.5) })
+					.Distinct());
+
+			var filter = CompiledQuery.Compile((ITestDataContext dc, double part) => dc.GetTable<ShiftedRow>()
+				.Where(r => r.Date.AddDays(part) == r.Later)
+				.Select(r => r.Id));
+
+			filter(db, 0.5)
+				.ToList()
+				.ShouldBe([1]);
+
+			table
+				.Where(r => r.Date.AddDays(captured) == r.Later)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			table
+				.Where(r => Sql.DateAdd(Sql.DateParts.Day, captured, r.Date) == r.Later)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+		}
+
+		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int      Id     { get; set; }
+			[Column]     public double   Factor { get; set; }
+			[Column]     public DateTime Date   { get; set; }
+			[Column]     public DateTime Later  { get; set; }
+
+			public static readonly ShiftedRow[] Data =
+			[
+				new() { Id = 1, Factor = 1.5, Date = new DateTime(2026, 5, 4, 10, 0, 0), Later = new DateTime(2026, 5, 4, 22, 0, 0) },
+				new() { Id = 2, Factor = 2.5, Date = new DateTime(2026, 5, 5, 11, 0, 0), Later = new DateTime(2026, 5, 6, 11, 0, 0) },
+			];
+		}
+
 		// The shifted date is a DISTINCT column, as it is with a captured count. Access has no 64-bit integer.
 		[Test]
 		public void CompiledDateShiftedByCountUnderDistinct([DataSources(TestProvName.AllAccess)] string context)
@@ -361,6 +519,73 @@ namespace Tests.Linq
 				distinct(db, 4, 2));
 		}
 
+		// Many a server has a remainder of whole numbers only. Access has no 64-bit integer.
+		[Test]
+		public void CompiledRemainderOfFraction([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NumberRow.Data);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, int n, double d) => dc.GetTable<NumberRow>()
+				.Select(r => new { r.Id, OfDouble = r.Double % n, ByDouble = r.Int % d, Both = r.Double % d, Reversed = d % r.Int, Inside = Math.Abs(-r.Double % n) }));
+
+			var n        = 4;
+			var d        = 1.25;
+			var expected = NumberRow.Data
+				.Select(r => new { r.Id, OfDouble = r.Double % n, ByDouble = r.Int % d, Both = r.Double % d, Reversed = d % r.Int, Inside = Math.Abs(-r.Double % n) })
+				.ToList();
+
+			AreEqual(
+				expected,
+				query(db, n, d));
+
+			AreEqual(
+				expected,
+				table.Select(r => new { r.Id, OfDouble = r.Double % n, ByDouble = r.Int % d, Both = r.Double % d, Reversed = d % r.Int, Inside = Math.Abs(-r.Double % n) }));
+		}
+
+		[Table]
+		sealed class FlagRow
+		{
+			[PrimaryKey]       public int   Id    { get; set; }
+			[Column, Nullable] public bool? Maybe { get; set; }
+			[Column]           public bool  Flag  { get; set; }
+
+			public static readonly FlagRow[] Data =
+			[
+				new() { Id = 1, Maybe = true,  Flag = true },
+				new() { Id = 2, Maybe = false, Flag = true },
+				new() { Id = 3, Maybe = null,  Flag = false },
+			];
+		}
+
+		// Unlike the bitwise operator of SQL, that of a bool? takes NULL and false for false. The boolean type of Sybase and Access
+		// has no NULL.
+		[Test]
+		public void CompiledOperatorOfNullableFlag([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FlagRow.Data);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, bool? flag) => dc.GetTable<FlagRow>()
+				.Select(r => new { r.Id, And = r.Maybe & flag, Or = r.Maybe | flag, Mixed = r.Flag & flag, Xor = r.Maybe ^ flag }));
+
+			foreach (var flag in new bool?[] { true, false, null })
+			{
+				var expected = FlagRow.Data
+					.Select(r => new { r.Id, And = r.Maybe & flag, Or = r.Maybe | flag, Mixed = r.Flag & flag, Xor = r.Maybe ^ flag })
+					.ToList();
+
+				AreEqual(
+					expected,
+					query(db, flag));
+
+				AreEqual(
+					expected,
+					table.Select(r => new { r.Id, And = r.Maybe & flag, Or = r.Maybe | flag, Mixed = r.Flag & flag, Xor = r.Maybe ^ flag }));
+			}
+		}
+
 		sealed class OffsetConverter() : ValueConverter<int, int>(v => v + 100, v => v - 100, false);
 
 		sealed class YesNoConverter() : ValueConverter<bool, string>(v => v ? "Y" : "N", v => v == "Y", false);
@@ -419,6 +644,46 @@ namespace Tests.Linq
 				OffsetRow.Data.Select(r => new { r.Value, Sum = r.Value + 4 }),
 				held(db, 4));
 
+			// Whatever the sum is made into.
+			var inside = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<OffsetRow>()
+				.Select(r => new
+				{
+					Abs    = Math.Abs(r.Value + n),
+					Max    = Math.Max(r.Value + n, 0) + 0,
+					Text   = $"{r.Value + n}",
+					Joined = "v" + (r.Value + n),
+					Date   = new DateTime(2026, 1, r.Value + n),
+					Wide   = (long)r.Value + n,
+				}));
+
+			var expected = OffsetRow.Data
+				.Select(r => new
+				{
+					Abs    = r.Value + 4,
+					Max    = r.Value + 4,
+					Text   = $"{r.Value + 4}",
+					Joined = $"v{r.Value + 4}",
+					Date   = new DateTime(2026, 1, r.Value + 4),
+					Wide   = r.Value + 4L,
+				})
+				.ToList();
+
+			AreEqual(
+				expected,
+				inside(db, 4));
+
+			AreEqual(
+				expected,
+				table.Select(r => new
+				{
+					Abs    = Math.Abs(r.Value + captured),
+					Max    = Math.Max(r.Value + captured, 0) + 0,
+					Text   = $"{r.Value + captured}",
+					Joined = "v" + (r.Value + captured),
+					Date   = new DateTime(2026, 1, r.Value + captured),
+					Wide   = (long)r.Value + captured,
+				}));
+
 			// A condition is not a calculation: SQL compares the column with the stored form of the value.
 			var condition = CompiledQuery.Compile((ITestDataContext dc, bool flag) => dc.GetTable<OffsetRow>()
 				.Select(r => new { Both = r.Flag & flag, Any = r.Flag | flag })
@@ -468,6 +733,15 @@ namespace Tests.Linq
 			AreEqual(
 				TimeRow.Data.Select(r => new { r.Id, Sum = r.Time + ts, Difference = r.Time - ts }),
 				query(db, ts));
+
+			var dates = CompiledQuery.Compile((ITestDataContext dc, DateTime d) => dc.GetTable<TimeRow>()
+				.Select(r => new { r.Id, Later = d + r.Time, Earlier = d - r.Time }));
+
+			var date = new DateTime(2026, 5, 4, 10, 0, 0);
+
+			AreEqual(
+				TimeRow.Data.Select(r => new { r.Id, Later = date + r.Time, Earlier = date - r.Time }),
+				dates(db, date));
 		}
 
 		[Test]

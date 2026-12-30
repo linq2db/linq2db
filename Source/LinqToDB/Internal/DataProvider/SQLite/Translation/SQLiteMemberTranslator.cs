@@ -43,6 +43,8 @@ namespace LinqToDB.Internal.DataProvider.SQLite.Translation
 			const string DateFormat = "%Y-%m-%d %H:%M:%f";
 			const string TimeFormat = "%H:%M:%f";
 
+			protected override bool AddsFractionOfUnit => true;
+
 			// A DateTimeOffset is not shifted, for the reason SQLiteSqlExpressionConvertVisitor.LowerTemporalArithmetic gives.
 			protected override bool CanShiftByInterval(ITranslationContext translationContext, Type temporalType)
 			{

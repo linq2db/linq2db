@@ -341,3 +341,9 @@ override LinqToDB.Internal.DataProvider.SQLite.Translation.SQLiteMemberTranslato
 static LinqToDB.Internal.Expressions.ExpressionHelpers.RemoveToSql(System.Linq.Expressions.Expression! expression) -> System.Linq.Expressions.Expression!
 override LinqToDB.Internal.DataProvider.Informix.InformixSqlExpressionConvertVisitor.CanLowerIntervalShift.get -> bool
 override LinqToDB.Internal.DataProvider.Informix.InformixSqlExpressionConvertVisitor.LowerTemporalArithmetic(LinqToDB.Internal.SqlQuery.SqlTemporalArithmeticExpression! element) -> LinqToDB.Internal.SqlQuery.ISqlExpression?
+LinqToDB.Linq.Translation.TranslationFlags.ClientFallback = 16 -> LinqToDB.Linq.Translation.TranslationFlags
+virtual LinqToDB.Internal.DataProvider.Translation.DateFunctionsTranslatorBase.AddsFractionOfUnit.get -> bool
+override LinqToDB.Internal.DataProvider.DuckDB.Translation.DuckDBMemberTranslator.DateFunctionsTranslator.AddsFractionOfUnit.get -> bool
+override LinqToDB.Internal.DataProvider.Oracle.Translation.OracleMemberTranslator.DateFunctionsTranslator.AddsFractionOfUnit.get -> bool
+override LinqToDB.Internal.DataProvider.PostgreSQL.Translation.PostgreSQLMemberTranslator.DateFunctionsTranslator.AddsFractionOfUnit.get -> bool
+override LinqToDB.Internal.DataProvider.SQLite.Translation.SQLiteMemberTranslator.DateFunctionsTranslator.AddsFractionOfUnit.get -> bool

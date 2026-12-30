@@ -1624,10 +1624,8 @@ namespace Tests.Linq
 					from t in db.Types select Sql.AsSql(t.DateTimeValue.AddHours(22).Hour));
 		}
 
-		[ActiveIssue(6371, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:54:00{1}but was",
-			Details = "addHours with a fractional count truncates it to a whole number; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
+		// The add* functions of ClickHouse convert a Float64 count to an integer and drop the fraction. SQLite is the control.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6371")]
-		// ClickHouse: the add* functions convert a Float64 count to an integer and drop the fraction; SQLite is the control
 		public void AddFractionalCountKeepsFraction([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1646,6 +1644,7 @@ namespace Tests.Linq
 					Minutes     = Sql.AsSql(r.Value.AddMinutes(minutes)),
 					DateAddHour = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Hour, 0.5, r.Value)),
 					DateAddDay  = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Day, days, r.Value)),
+					DateAddWeek = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Week, days, r.Value)),
 				};
 
 			var result = query.Single();
@@ -1655,6 +1654,7 @@ namespace Tests.Linq
 			result.Minutes.ShouldBe(new DateTime(2020, 1, 1, 11, 1, 30));
 			result.DateAddHour.ShouldBe(new DateTime(2020, 1, 1, 11, 30, 0));
 			result.DateAddDay.ShouldBe(new DateTime(2020, 1, 1, 23, 0, 0));
+			result.DateAddWeek.ShouldBe(new DateTime(2020, 1, 4, 23, 0, 0));
 
 			var now = new DateTime(2020, 1, 1, 11, 30, 0);
 
