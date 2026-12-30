@@ -1138,6 +1138,60 @@ namespace Tests.xUpdate
 			result.ShouldBe(["3", "4"]);
 		}
 
+		[Test]
+		public void MergeBySourceIgnoresQueryFilterOfTarget(
+			[MergeNotMatchedBySourceDataContextSource] string context,
+			[Values] bool mergeInto,
+			[Values("none", "On", "operation")] string condition)
+		{
+			// prepare data before filters applied
+			using (var db1 = GetDataContext(context))
+				PrepareData(db1);
+
+			// the source has row 3, the filter leaves target rows 1 and 3
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<TestMapping1>()
+				.HasQueryFilter((t, _) => t.Id == 1 || t.Id == 3)
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			var table  = GetTarget(db);
+			var source = GetSource1(db);
+
+			var merge = mergeInto
+				? source.MergeInto(table)
+				: table
+					.Merge()
+					.Using(source);
+
+			var on = condition == "On"
+				? merge.On((t, s) => t.Id == s.Id && (t.Id == 1 || t.Id == 3))
+				: merge.OnTargetKey();
+
+			// only a condition of the operation keeps the rows that the filter hides
+			var rows = condition == "operation"
+				? on
+					.DeleteWhenNotMatchedBySourceAnd(t => t.Id == 1 || t.Id == 3)
+					.Merge()
+				: on
+					.DeleteWhenNotMatchedBySource()
+					.Merge();
+
+			var result = table
+				.IgnoreFilters()
+				.OrderBy(t => t.Id)
+				.Select(t => t.Id)
+				.ToArray();
+
+			int[] expected = condition == "operation" ? [2, 3, 4] : [3];
+
+			AssertRowCount(4 - expected.Length, rows, context);
+
+			result.ShouldBe(expected);
+		}
+
 		// merge into CTE supported only by SQL Server
 		[Test]
 		public void MergeCteKeepsQueryFilterOnTarget(

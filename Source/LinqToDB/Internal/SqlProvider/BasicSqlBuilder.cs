@@ -1378,13 +1378,15 @@ namespace LinqToDB.Internal.SqlProvider
 			AliasMode = ColumnAliasMode.None;
 
 			var table       = insertOrUpdate.Insert.Into;
-			var targetAlias = ConvertInline(AliasesContext.GetTableAlias(insertOrUpdate.SelectQuery.From.Tables[0])!, ConvertType.NameToQueryTableAlias);
-			var sourceAlias = ConvertInline(GetTempAliases(1, "s")[0],                        ConvertType.NameToQueryTableAlias);
+			var tableAlias  = AliasesContext.GetTableAlias(insertOrUpdate.SelectQuery.From.Tables[0])!;
+			var targetAlias = ConvertInline(tableAlias,                ConvertType.NameToQueryTableAlias);
+			var sourceAlias = ConvertInline(GetTempAliases(1, "s")[0], ConvertType.NameToQueryTableAlias);
 			var keys        = insertOrUpdate.Update.Keys;
 
 			BuildTag(insertOrUpdate);
 			AppendIndent().Append("MERGE INTO ");
 			BuildPhysicalTable(table!, null);
+			BuildTableExtensions(table!, tableAlias);
 			StringBuilder.Append(' ').AppendLine(targetAlias);
 
 			AppendIndent().Append("USING (SELECT ");

@@ -653,6 +653,46 @@ namespace Tests.Extensions
 			Assert.That(LastQuery, Contains.Substring("OPTION (RECOMPILE, FAST 10)"));
 		}
 
+		[Table]
+		sealed class HintedUpsertTable
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public string? Value { get; set; }
+		}
+
+		// both are built as MERGE since SQL Server 2008
+		[Test]
+		public void InsertOrUpdateTargetHintTest([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool upsert)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedUpsertTable>();
+
+			var target = table
+				.With(SqlServerHints.Table.UpdLock)
+				.With(SqlServerHints.Table.HoldLock);
+
+			Save("inserted");
+			Save("updated");
+
+			void Save(string value)
+			{
+				if (upsert)
+				{
+					target.Upsert(new HintedUpsertTable { Id = 1, Value = value });
+				}
+				else
+				{
+					target.InsertOrUpdate(
+						() => new HintedUpsertTable { Id = 1, Value = value },
+						_  => new HintedUpsertTable { Value = value });
+				}
+
+				LastQuery!.ShouldContain("MERGE INTO [HintedUpsertTable] WITH (UpdLock, HoldLock) [", Case.Sensitive);
+
+				table.Single().Value.ShouldBe(value);
+			}
+		}
+
 		[Test]
 		public void CteTest([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
