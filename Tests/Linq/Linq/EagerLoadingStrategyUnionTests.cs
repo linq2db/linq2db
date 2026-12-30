@@ -6058,10 +6058,7 @@ namespace Tests.Linq
 
 		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
-		// MariaDB, Firebird 3, Informix, Oracle 11 and ClickHouse build KeyedQuery's VALUES key set as a UNION ALL of SELECTs,
-		// and rendering it for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key: a row of the key set
-		// holds more values than the set has fields (linq2db#6690).
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6690")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
@@ -6070,12 +6067,6 @@ namespace Tests.Linq
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
-		[ThrowsForProvider(typeof(IndexOutOfRangeException), TestProvName.AllMariaDB, ProviderName.InformixDB2,
-			ErrorMessage = "Index was outside the bounds of the array",
-			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
-		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3, TestProvName.AllOracle11, TestProvName.AllClickHouse,
-			ErrorMessage = "Index was out of range",
-			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one
 		// table or query".
 		public void KeyedQuery_NullStringParentKeyReadInChild(

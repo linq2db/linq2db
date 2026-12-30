@@ -4880,9 +4880,6 @@ namespace Tests.Linq
 			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
 				TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92, TestProvName.AllYdb],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
-		// YDB: wrong rows under Default, the key set's join condition is refused under KeyedQuery.
-		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
-			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.Oracle12Managed, ErrorMessage = "ORA-01468")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
@@ -4923,9 +4920,6 @@ namespace Tests.Linq
 			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
 				TestProvName.AllInformix, TestProvName.AllOracle11, ProviderName.PostgreSQL92, TestProvName.AllYdb],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
-		// YDB: wrong rows under Default, the key set's join condition is refused under KeyedQuery.
-		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
-			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
