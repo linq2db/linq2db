@@ -196,12 +196,48 @@ namespace LinqToDB.Internal.Linq
 
 		internal static readonly ConcurrentQueue<Action> CacheCleaners = new ();
 
+		// Cleaners of caches that are static members of a generic type closed over an arbitrary type: an entity, an attribute type.
+		// That type can come from a collectible assembly, and a strong reference to the cleaner, a method of the closed generic type,
+		// would keep that assembly loaded. So the cleaner is referenced here weakly, and strongly only from a static field of the
+		// generic type itself: the entry dies with the type.
+		static readonly List<WeakReference<Action>> _weakCacheCleaners = new ();
+
+		/// <summary>
+		/// Registers a cleaner of a cache that a closed generic type keeps. The caller must keep <paramref name="cleaner"/>
+		/// in a static field of that type: it is referenced here only weakly.
+		/// </summary>
+		internal static void AddWeakCacheCleaner(Action cleaner)
+		{
+			lock (_weakCacheCleaners)
+				_weakCacheCleaners.Add(new WeakReference<Action>(cleaner));
+		}
+
 		/// <summary>
 		/// Clears query caches for all typed queries.
 		/// </summary>
 		public static void ClearCaches()
 		{
 			foreach (var cleaner in CacheCleaners)
+			{
+				cleaner();
+			}
+
+			var cleaners = new List<Action>();
+
+			lock (_weakCacheCleaners)
+			{
+				_weakCacheCleaners.RemoveAll(reference =>
+				{
+					if (!reference.TryGetTarget(out var cleaner))
+						return true;
+
+					cleaners.Add(cleaner);
+
+					return false;
+				});
+			}
+
+			foreach (var cleaner in cleaners)
 			{
 				cleaner();
 			}

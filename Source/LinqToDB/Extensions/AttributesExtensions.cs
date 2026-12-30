@@ -6,6 +6,8 @@ using System.Reflection;
 
 using JetBrains.Annotations;
 
+using LinqToDB.Internal.Linq;
+
 namespace LinqToDB.Extensions
 {
 	/*
@@ -21,6 +23,17 @@ namespace LinqToDB.Extensions
 	{
 		static readonly ConcurrentDictionary<ICustomAttributeProvider, Attribute[]> _inheritAttributes   = new ();
 		static readonly ConcurrentDictionary<ICustomAttributeProvider, Attribute[]> _noInheritAttributes = new ();
+
+		static AttributesExtensions()
+		{
+			Query.CacheCleaners.Enqueue(ClearCache);
+		}
+
+		static void ClearCache()
+		{
+			_inheritAttributes.  Clear();
+			_noInheritAttributes.Clear();
+		}
 
 		static T[] GetAttributesInternal<T>(ICustomAttributeProvider source, bool inherit)
 			where T : Attribute
@@ -82,12 +95,30 @@ namespace LinqToDB.Extensions
 			where T: Attribute
 		{
 			public static readonly ConcurrentDictionary<ICustomAttributeProvider, T[]> Cache = new();
+
+			// Referenced from here only: Query holds it weakly, so that the cache of an attribute type from a collectible assembly
+			// does not keep that assembly loaded.
+			static readonly Action _clearCache = Cache.Clear;
+
+			static InheritAttributeCache()
+			{
+				Query.AddWeakCacheCleaner(_clearCache);
+			}
 		}
 
 		static class NoInheritAttributeCache<T>
 			where T : Attribute
 		{
 			public static readonly ConcurrentDictionary<ICustomAttributeProvider, T[]> Cache = new();
+
+			// Referenced from here only: Query holds it weakly, so that the cache of an attribute type from a collectible assembly
+			// does not keep that assembly loaded.
+			static readonly Action _clearCache = Cache.Clear;
+
+			static NoInheritAttributeCache()
+			{
+				Query.AddWeakCacheCleaner(_clearCache);
+			}
 		}
 
 		/// <summary>

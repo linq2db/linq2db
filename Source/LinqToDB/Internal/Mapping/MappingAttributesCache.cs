@@ -29,6 +29,13 @@ namespace LinqToDB.Internal.Mapping
 			_getMappingAttributesTreeInternal = GetMappingAttributesTreeInternal;
 		}
 
+		public void Clear()
+		{
+			_cache.                          Clear();
+			_noInheritMappingAttributes.     Clear();
+			_orderedInheritMappingAttributes.Clear();
+		}
+
 		MappingAttribute[]? GetMappingAttributesInternal(CacheKey key)
 		{
 			List<MappingAttribute>? results = null;

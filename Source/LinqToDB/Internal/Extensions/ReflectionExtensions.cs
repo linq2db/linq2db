@@ -12,12 +12,26 @@ using JetBrains.Annotations;
 
 using LinqToDB.Extensions;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
 
 namespace LinqToDB.Internal.Extensions
 {
 	public static class ReflectionExtensions
 	{
+		static ReflectionExtensions()
+		{
+			Query.CacheCleaners.Enqueue(ClearCache);
+		}
+
+		static void ClearCache()
+		{
+			_getMemberExCache.     Clear();
+			_isSameOrParentOf.     Clear();
+			_getItemTypeCache.     Clear();
+			_methodDefinitionCache.Clear();
+		}
+
 		#region Type extensions
 		public static MemberInfo[] GetPublicInstanceValueMembers(this Type type)
 		{
