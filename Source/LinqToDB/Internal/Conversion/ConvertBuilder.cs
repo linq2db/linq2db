@@ -615,6 +615,11 @@ namespace LinqToDB.Internal.Conversion
 
 				defex = GetCtor(uto, to, defex)!;
 
+				// Nullable to nullable: null maps to null, as in the converter branch above. The default conversion
+				// cannot take a null (Convert.ChangeType throws for a value type).
+				if (from.IsNullableType)
+					defex = Expression.Condition(ExpressionHelper.Property(p, nameof(Nullable<>.HasValue)), defex, Expression.Constant(null, to));
+
 				return new(Expression.Lambda(defex, p), ne, false);
 			}
 			else

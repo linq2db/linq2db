@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -320,6 +321,109 @@ namespace Tests.Linq
 
 			// per plan: top-level Sum keeps current behavior; no COALESCE wrapping at SQL level
 			db.LastQuery!.ToUpperInvariant().ShouldNotContain("COALESCE");
+		}
+
+		#endregion
+
+		#region Min / Max over nullable boolean
+
+		[Table]
+		sealed class NullableBoolTable
+		{
+			[PrimaryKey] public int   Id    { get; set; }
+			[Column]     public int   Group { get; set; }
+			[Column]     public bool? Value { get; set; }
+			[Column]     public bool  Flag  { get; set; }
+
+			public static readonly NullableBoolTable[] Data =
+			{
+				// Group 1: only NULL; group 2: NULL and false; group 3: NULL and true; group 4: false and true.
+				new() { Id = 1, Group = 1, Value = null,  Flag = false },
+				new() { Id = 2, Group = 2, Value = null,  Flag = true  },
+				new() { Id = 3, Group = 2, Value = false, Flag = false },
+				new() { Id = 4, Group = 3, Value = null,  Flag = true  },
+				new() { Id = 5, Group = 3, Value = true,  Flag = false },
+				new() { Id = 6, Group = 4, Value = false, Flag = true  },
+				new() { Id = 7, Group = 4, Value = true,  Flag = false },
+			};
+		}
+
+		[Test]
+		public void MinMaxNullableBoolGroupBy([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value) };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value) };
+
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		public void MinMaxNullableBoolAllNull([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			table.Where(t => t.Group == 1).Max(t => t.Value).ShouldBeNull();
+			table.Where(t => t.Group == 1).Min(t => t.Value).ShouldBeNull();
+			table.Where(t => t.Group == 2).Max(t => t.Value).ShouldBe(false);
+			table.Where(t => t.Group == 3).Min(t => t.Value).ShouldBe(true);
+			table.Where(t => t.Group == 99).Max(t => t.Value).ShouldBeNull();
+		}
+
+		// A NOT NULL column cast to bool? keeps the plain fold: the IS NULL test is dropped.
+		[Test]
+		public void MinMaxBoolCastToNullable([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => (bool?)x.Flag), Max = g.Max(x => (bool?)x.Flag) };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => (bool?)x.Flag), Max = g.Max(x => (bool?)x.Flag) };
+
+			query.ToSqlQuery().Sql.ToUpperInvariant().ShouldNotContain("IS NULL");
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		public void MaxNullableBoolPivot([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var cells = table
+				.GroupBy(t => t.Id > 0)
+				.Select(g => g
+					.Pivot(x => x.Group, new[] { 1, 2, 3, 4, 5 })
+					.Cell(rows => rows.Max(x => x.Value), k => "G" + k.ToString(CultureInfo.InvariantCulture))
+					.AsDictionary())
+				.Single();
+
+			cells["G1"].ShouldBeNull();
+			cells["G2"].ShouldBe(false);
+			cells["G3"].ShouldBe(true);
+			cells["G4"].ShouldBe(true);
+			cells["G5"].ShouldBeNull();
 		}
 
 		#endregion

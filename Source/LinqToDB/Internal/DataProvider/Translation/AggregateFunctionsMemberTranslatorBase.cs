@@ -386,11 +386,25 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 						if (!IsMinMaxOverBooleanSupported && functionName is "MIN" or "MAX" && resultType.SystemType?.ToUnderlying() == typeof(bool))
 						{
-							functionType = factory.GetDbDataType(typeof(int));
+							var isNullable = resultType.SystemType.IsNullableOrReferenceType;
 
-							var predicate = argumentValue as ISqlPredicate ?? new SqlPredicate.Expr(argumentValue);
+							functionType = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
 
-							argumentValue = factory.Condition(predicate, factory.Value(functionType, 1), factory.Value(functionType, 0));
+							if (argumentValue is ISqlPredicate predicate)
+							{
+								argumentValue = factory.Condition(predicate, factory.Value(functionType, 1), factory.Value(functionType, 0));
+							}
+							else
+							{
+								var flag = factory.Condition(new SqlPredicate.Expr(argumentValue), factory.Value(functionType, 1), factory.Value(functionType, 0));
+
+								// A NULL operand must stay NULL, so that MIN/MAX skip it as they do for any other type:
+								// folded into 0 it would win MIN against a true and decide MAX of a group with no value.
+								// The IS NULL test is dropped again when the operand cannot be NULL.
+								argumentValue = isNullable
+									? factory.Condition(factory.IsNull(argumentValue), factory.Null(functionType), flag)
+									: flag;
+							}
 						}
 
 						var fn = factory.Function(functionType, functionName,
