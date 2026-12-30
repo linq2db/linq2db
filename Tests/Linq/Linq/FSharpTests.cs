@@ -597,6 +597,8 @@ namespace Tests.Linq
 			FSharp.LeftJoinTests.ChainedGroupJoinsFollowedByInnerJoin(db);
 		}
 
+		// YDB rejects the null-aware equality in ON (a = b OR a IS NULL AND b IS NULL)
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5790")]
 		public void ChainedGroupJoinWithCorrelatedInnerSequence([DataSources] string context)
 		{

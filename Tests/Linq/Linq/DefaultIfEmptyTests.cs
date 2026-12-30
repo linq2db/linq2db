@@ -320,6 +320,42 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void JoinOnInnerKeyOfDefaultIfEmptyGroupDropsUnmatchedRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the tree the F# compiler builds for leftOuterJoin followed by join
+			var query = db.Parent
+				.GroupJoin(db.Child, p => p.ParentID, c => c.ParentID, (p, cs) => new { p, cs = cs.DefaultIfEmpty() })
+				.SelectMany(
+					a => a.cs.Join(db.GrandChild, c => (int?)c!.ChildID, g => g.ChildID, (c, g) => new { c, g }),
+					(a, r) => new { a.p.ParentID, ChildID = (int?)r.c!.ChildID, r.g.GrandChildID });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		// Native Access rejects LEFT JOIN followed by INNER JOIN on the optional table ("JOIN expression not supported").
+		// YDB 26.2 loses the unmatched row itself when the key of INNER JOIN is Coalesce or CASE over a left-joined column.
+		public void JoinOnReplacedInnerKeyAfterDefaultIfEmptyKeepsUnmatchedRows([DataSources(TestProvName.AllNativeAccess, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the key of the default row is 11, which has a match
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+					.Join(db.GrandChild, c => (int?)c!.ChildID ?? 11, g => g.ChildID, (c, g) => new { ChildID = (int?)c!.ChildID, g.GrandChildID })
+				select new { p.ParentID, r.ChildID, r.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		// YDB rejects the null-aware equality in ON (a = b OR a IS NULL AND b IS NULL)
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
+		[Test]
 		public void ChainedGroupJoinsInsideCollectionSelectorKeepUnmatchedRows([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -393,6 +429,7 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
 		[Test]
 		public void TakeAfterDefaultIfEmptyInSelectManyKeepsUnmatchedRows([DataSources] string context)
 		{
@@ -428,7 +465,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void CorrelatedJoinSourceAfterDefaultIfEmpty([DataSources] string context, [Values] CompareNulls compareNulls)
+		// Native Access rejects a join whose condition reads two of the previous tables, an inner join too ("JOIN expression not supported")
+		public void CorrelatedJoinSourceAfterDefaultIfEmpty([DataSources(TestProvName.AllNativeAccess)] string context, [Values] CompareNulls compareNulls)
 		{
 			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
 
@@ -444,8 +482,12 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// YDB rejects a join key that reads two tables
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input", AlsoWhenParameter = nameof(compareNulls), AlsoWhenValue = CompareNulls.LikeSql)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input", AlsoWhenParameter = nameof(compareNulls), AlsoWhenValue = CompareNulls.LikeSqlExceptParameters)]
 		[Test]
-		public void CorrelatedJoinKeyAfterDefaultIfEmpty([DataSources] string context, [Values] CompareNulls compareNulls)
+		// Native Access rejects a join whose condition reads two of the previous tables, an inner join too ("JOIN expression not supported")
+		public void CorrelatedJoinKeyAfterDefaultIfEmpty([DataSources(TestProvName.AllNativeAccess)] string context, [Values] CompareNulls compareNulls)
 		{
 			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
 
@@ -461,7 +503,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void CorrelatedCompositeJoinKeyAfterDefaultIfEmpty([DataSources] string context)
+		// Native Access rejects a join whose condition reads two of the previous tables, an inner join too ("JOIN expression not supported")
+		public void CorrelatedCompositeJoinKeyAfterDefaultIfEmpty([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -481,8 +524,11 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// YDB rejects the null-aware equality in ON (a = b OR a IS NULL AND b IS NULL)
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		[Test]
-		public void CorrelatedGroupJoinSourceAfterDefaultIfEmpty([DataSources] string context)
+		// Native Access rejects a join whose condition reads two of the previous tables, an inner join too ("JOIN expression not supported")
+		public void CorrelatedGroupJoinSourceAfterDefaultIfEmpty([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -498,6 +544,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
 		public void SelectAfterDefaultIfEmptyInsideAny([DataSources] string context)
 		{
@@ -514,12 +561,15 @@ namespace Tests.Linq
 							.Select(c => (int?)c!.ChildID)
 						where p2.ParentID == p.ParentID && id == null
 						select p2
-					).Any()
+					)
+					.Any()
 				select new { p.ParentID };
 
 			AssertQuery(query);
 		}
 
+		// YDB rejects the null-aware equality in ON (a = b OR a IS NULL AND b IS NULL)
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		[Test]
 		public void ChainedGroupJoinsAfterDefaultIfEmptyOverCte([CteContextSource] string context)
 		{

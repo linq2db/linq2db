@@ -154,12 +154,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			var elementType = _operators[first].Method.GetGenericArguments()[0];
 			var item        = Expression.Parameter(elementType, GetElementName(_operators[first]));
 
+			// an inner join is enough for a default row that the next join drops, and Access rejects LEFT JOIN followed by such INNER JOIN
+			var collection  = first == 0 && IsDefaultRowDropped(mappingSchema) ? _root.Arguments[0] : _operators[first].Arguments[0];
+
 			var result = (Expression)Expression.Call(
 				Methods.Queryable.SelectManyProjection.MakeGenericMethod(parameter.Type, elementType, GetPairType(parameter.Type, elementType)),
 				source,
 				Expression.Quote(Expression.Lambda(
 					typeof(Func<,>).MakeGenericType(parameter.Type, typeof(IEnumerable<>).MakeGenericType(elementType)),
-					_operators[first].Arguments[0],
+					collection,
 					parameter)),
 				Expression.Quote(Expression.Lambda(MakePair(parameter, item), parameter, item)));
 
@@ -174,6 +177,24 @@ namespace LinqToDB.Internal.Linq.Builder
 					.Replace(resultSelector.Parameters[1], Item2(pair));
 
 			return MakeSelect(result, pair, body, resultType);
+		}
+
+		/// <summary>
+		/// The operator next to <c>DefaultIfEmpty()</c> is a join on a member of the row: the key of the default row is null and matches nothing.
+		/// </summary>
+		bool IsDefaultRowDropped(MappingSchema mappingSchema)
+		{
+			if (_root is not { Method.Name: nameof(Queryable.DefaultIfEmpty), Arguments.Count: 1 } || _operators[0].Method.Name is not nameof(Queryable.Join))
+				return false;
+
+			var key = _operators[0].Arguments[2].UnwrapLambda();
+			var row = key.Parameters[0];
+
+			// the members of a default struct are not null, and null members of a composite key match
+			return !row.Type.IsValueType
+				&& mappingSchema.IsScalarType(key.Body.Type)
+				&& key.Body.UnwrapConvert() is MemberExpression member
+				&& member.Expression == row;
 		}
 
 		Expression LiftOperator(MappingSchema mappingSchema, Expression source, MethodCallExpression call)
