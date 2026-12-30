@@ -196,10 +196,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// PostgreSQL types Coalesce('', '') from the first operand. When Distinct() keeps a
-		// computed integer concat operand uncast, ConvertConcat wraps it as Coalesce(int, '')
-		// and PostgreSQL tries to read '' as integer (22P02). The same wrap of a nullable
-		// column already casts to text first; the computed CASE / arithmetic shapes did not.
+		// PostgreSQL types Coalesce from the first operand. When Distinct() keeps a computed
+		// integer concat operand uncast, ConvertConcat wraps it as Coalesce(int, '') and
+		// PostgreSQL tries to read '' as integer (22P02). The same wrap of a nullable column
+		// already casts to text first; the computed CASE shapes did not.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6905")]
 		public void Concat_NullableComputedInt_Distinct([DataSources] string context)
 		{
@@ -207,30 +207,111 @@ namespace Tests.Linq
 
 			var computedCase =
 				from p in db.Parent
-				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				from c in db.Child
+					.Where(ch => ch.ParentID == p.ParentID)
+					.DefaultIfEmpty()
 				select new { S = "c" + (c == null ? -1 : c.ChildID / 10) };
 
 			AssertQuery(
 				computedCase
 					.Distinct());
 
-			var computedArithmetic =
+			var nullBranchCase =
 				from p in db.Parent
-				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				from c in db.Child
+					.Where(ch => ch.ParentID == p.ParentID)
+					.DefaultIfEmpty()
 				select new { S = "c" + (c == null ? (int?)null : c.ChildID / 10) };
 
 			AssertQuery(
-				computedArithmetic
+				nullBranchCase
 					.Distinct());
 
 			var nullableColumn =
 				from p in db.Parent
-				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				from c in db.Child
+					.Where(ch => ch.ParentID == p.ParentID)
+					.DefaultIfEmpty()
 				select new { S = "c" + (int?)c.ChildID };
 
 			AssertQuery(
 				nullableColumn
 					.Distinct());
+		}
+
+		[Table]
+		sealed class ConcatBoolRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public bool B  { get; set; }
+		}
+
+		[Table]
+		sealed class ConcatDoubleRow
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column]     public double D  { get; set; }
+		}
+
+		// Distinct() used to type a computed concat operand from the string projection, so
+		// ToString() skipped the cast and ConvertConcat emitted VARCHAR(display size).
+		// PostgreSQL truncates bool to 't'/'f' and can drop a double's exponent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6905")]
+		public void Concat_NullableComputedBoolAndDouble_Distinct([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new ConcatBoolRow { Id = 1, B = true  },
+				new ConcatBoolRow { Id = 2, B = false },
+			});
+			using var td = db.CreateLocalTable(new[]
+			{
+				new ConcatDoubleRow { Id = 1, D = -1.2345678901234567e-308 },
+				new ConcatDoubleRow { Id = 2, D = 1.5 },
+			});
+
+			var boolQuery =
+				from p in db.Parent
+				from t in tb
+					.Where(row => row.Id == p.ParentID)
+					.DefaultIfEmpty()
+				where p.ParentID <= 2
+				select new { S = "b" + (t == null ? (bool?)null : t.B) };
+
+			// Compare Distinct() with the same projection without Distinct(). Providers
+			// disagree on bool text (PostgreSQL true/false, SQLite 1/0, C# True/False),
+			// so the check is that Distinct() does not change or truncate the value.
+			var boolPlain = boolQuery
+				.ToArray();
+			var boolDistinct = boolQuery
+				.Distinct()
+				.ToArray();
+
+			boolDistinct
+				.Select(x => x.S)
+				.ShouldBe(boolPlain.Select(x => x.S), ignoreOrder: true);
+			boolPlain.ShouldAllBe(x => x.S != "bt" && x.S != "bf");
+
+			var doubleQuery =
+				from p in db.Parent
+				from t in td
+					.Where(row => row.Id == p.ParentID)
+					.DefaultIfEmpty()
+				where p.ParentID <= 2
+				select new { S = "d" + (t == null ? (double?)null : t.D) };
+
+			var doublePlain = doubleQuery
+				.ToArray();
+			var doubleDistinct = doubleQuery
+				.Distinct()
+				.ToArray();
+
+			doubleDistinct
+				.Select(x => x.S)
+				.ShouldBe(doublePlain.Select(x => x.S), ignoreOrder: true);
+			doublePlain.ShouldContain(x =>
+				x.S.Contains("e-308", StringComparison.OrdinalIgnoreCase));
 		}
 
 		[Test]
