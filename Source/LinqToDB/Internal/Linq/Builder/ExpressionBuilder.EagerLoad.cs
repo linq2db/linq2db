@@ -672,7 +672,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							harvesterExpression = strategy switch
 							{
-								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
+								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, expression, queryParameter, localHarvesters, previousKeys, attempt),
 								_                               => ProcessEagerLoadingExpression(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
 							};
 						}

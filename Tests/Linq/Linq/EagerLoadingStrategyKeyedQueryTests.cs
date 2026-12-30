@@ -3214,6 +3214,295 @@ namespace Tests.Linq
 				.ToList()
 				.Select(m => FormatParent(m.Id, FormatIds(m.Details)))
 				.ShouldBe(["1=10", "2=11+12"]);
+
+			// The same column is read as a nullable value too.
+			tM.OrderBy(m => m.Id)
+				.Select(m => new
+				{
+					m.Id,
+					StateOrNull = (KeyState?)m.State,
+					Details     = tD
+						.Where(d => d.State == m.State)
+						.Select(d => d.Id)
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id, FormatIds(m.Details)))
+				.ShouldBe(["1=10", "2=11+12"]);
+		}
+
+		// The collection is filtered by the key of an optional parent and is read whether the parent is there or not.
+		// Detail 21 has no master. Without its key no child matches the first filter, and the second one still finds the
+		// detail itself.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ElementQuery_CollectionFilteredByKeyOfAbsentParent(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values] bool keyed,
+			[Values(10, 21)] int detailId)
+		{
+			using var db = GetDataContext(context);
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			IQueryable<ReqFkDetail> source = tD.Where(d => d.Id == detailId);
+
+			if (keyed)
+				source = source.WithKeyedLoadStrategy();
+
+			var byMaster = source
+				.Select(d => new
+				{
+					Parent = d.Master,
+					Items  = tD
+						.Where(c => c.MasterId == d.Master!.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.First();
+
+			var byMasterOrItself = source
+				.Select(d => new
+				{
+					Parent = d.Master,
+					Items  = tD
+						.Where(c => c.Id == d.Id || c.MasterId == d.Master!.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.First();
+
+			var byMasterResult         = byMaster.Parent?.Id + "/" + FormatIds(byMaster.Items);
+			var byMasterOrItselfResult = byMasterOrItself.Parent?.Id + "/" + FormatIds(byMasterOrItself.Items);
+
+			byMasterResult.ShouldBe(detailId == 10 ? "1/10+11" : "/");
+			byMasterOrItselfResult.ShouldBe(detailId == 10 ? "1/10+11" : "/21");
+		}
+
+		// NULL foreign keys match the key of an absent parent, as NULLs are equal in a comparison of nullable values.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ListQuery_NullableForeignKey_CollectionFilteredByKeyOfAbsentParent(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			tD.OrderBy(d => d.DetailId)
+				.Select(d => new
+				{
+					d.DetailId,
+					d.Master,
+					Items = tD
+						.Where(c => c.MasterId == d.Master!.Id1)
+						.Select(c => c.DetailId)
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.DetailId, FormatIds(d.Items)))
+				.ShouldBe(["20=20", "21=20", "1001=1001+1002", "1002=1001+1002"]);
+
+			tD.OrderBy(d => d.DetailId)
+				.Select(d => new
+				{
+					d.DetailId,
+					Items = tD
+						.Where(c => c.DetailId == d.DetailId || c.MasterId == d.Master!.Id1)
+						.Select(c => c.DetailId)
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.DetailId, FormatIds(d.Items)))
+				.ShouldBe(["20=20", "21=20+21", "1001=1001+1002", "1002=1001+1002"]);
+		}
+
+		// The key of an absent parent is read as default(int), in the parent and in its children, and is unequal to no child.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ListQuery_KeyOfAbsentParentIsRead(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			tD.OrderBy(d => d.Id)
+				.Select(d => new
+				{
+					d.Id,
+					d.Master,
+					MasterId = d.Master!.Id,
+					Items    = tD
+						.Where(c => c.Id == d.Id || c.MasterId == d.Master!.Id)
+						.Select(c => new { c.Id, MasterId = d.Master!.Id })
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.Id, d.MasterId + "/" + FormatList(d.Items, c => c.Id + ":" + c.MasterId)))
+				.ShouldBe(["10=1/10:1,11:1", "11=1/10:1,11:1", "21=0/21:0"]);
+
+			tD.OrderBy(d => d.Id)
+				.Select(d => new
+				{
+					d.Id,
+					d.Master,
+					Items = tD
+						.Where(c => c.MasterId != d.Master!.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.Id, FormatIds(d.Items)))
+				.ShouldBe(["10=21", "11=21", "21="]);
+		}
+
+		// The parent of a loaded collection comes from a left join.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6767")]
+		public void LeftJoin_LoadWithOnAbsentRow(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from c in db.Child
+				from p in db.Parent
+					.LoadWith(p => p.Children)
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.DefaultIfEmpty()
+				select new
+				{
+					c.ChildID,
+					Parent = p,
+				};
+
+			var expected =
+				from c in Child
+				let p = Parent.FirstOrDefault(p => p.ParentID == c.ParentID + 1)
+				orderby c.ChildID
+				select FormatParent(c.ChildID, p == null ? "none" : FormatIds(Child.Where(x => x.ParentID == p.ParentID).Select(x => x.ChildID)));
+
+			query
+				.ToList()
+				.OrderBy(r => r.ChildID)
+				.Select(r => FormatParent(r.ChildID, r.Parent == null ? "none" : FormatIds(r.Parent.Children.Select(x => x.ChildID))))
+				.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class ShortFkMaster
+		{
+			[Column, PrimaryKey] public short Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ShortFkDetail.MasterId))]
+			public List<ShortFkDetail> Details { get; set; } = null!;
+
+			public static readonly ShortFkMaster[] Data =
+			[
+				new ShortFkMaster { Id = 1 },
+				new ShortFkMaster { Id = 2 },
+			];
+		}
+
+		[Table]
+		sealed class ShortFkDetail
+		{
+			[Column, PrimaryKey] public int    Id       { get; set; }
+			[Column]             public short? MasterId { get; set; }
+
+			public static readonly ShortFkDetail[] Data =
+			[
+				new ShortFkDetail { Id = 10, MasterId = 1    },
+				new ShortFkDetail { Id = 11, MasterId = 1    },
+				new ShortFkDetail { Id = 20, MasterId = null },
+			];
+		}
+
+		[Test]
+		public void NullableForeignKey_ShortKey(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ShortFkMaster.Data);
+			using var tD = db.CreateLocalTable(ShortFkDetail.Data);
+
+			tM.LoadWith(m => m.Details)
+				.OrderBy(m => m.Id)
+				.ToList()
+				.Select(m => FormatParent(m.Id, FormatIds(m.Details.Select(d => d.Id))))
+				.ShouldBe(["1=10+11", "2="]);
+
+			var first = tM.LoadWith(m => m.Details)
+				.Where(m => m.Id == 1)
+				.First();
+
+			first.Details
+				.Select(d => d.Id)
+				.ShouldBe(new[] { 10, 11 }, ignoreOrder: true);
+		}
+
+		enum MappedKey
+		{
+			[MapValue(1)] One,
+			[MapValue(2)] Two,
+		}
+
+		[Table]
+		sealed class EnumFkMaster
+		{
+			[Column, PrimaryKey] public MappedKey Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(EnumFkDetail.MasterId))]
+			public List<EnumFkDetail> Details { get; set; } = null!;
+
+			public static readonly EnumFkMaster[] Data =
+			[
+				new EnumFkMaster { Id = MappedKey.One },
+				new EnumFkMaster { Id = MappedKey.Two },
+			];
+		}
+
+		[Table]
+		sealed class EnumFkDetail
+		{
+			[Column, PrimaryKey] public int        Id       { get; set; }
+			[Column]             public MappedKey? MasterId { get; set; }
+
+			public static readonly EnumFkDetail[] Data =
+			[
+				new EnumFkDetail { Id = 10, MasterId = MappedKey.One },
+				new EnumFkDetail { Id = 11, MasterId = MappedKey.One },
+				new EnumFkDetail { Id = 20, MasterId = null          },
+			];
+		}
+
+		[Test]
+		public void NullableForeignKey_MappedEnumKey(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(EnumFkMaster.Data);
+			using var tD = db.CreateLocalTable(EnumFkDetail.Data);
+
+			tM.LoadWith(m => m.Details)
+				.ToList()
+				.OrderBy(m => m.Id)
+				.Select(m => m.Id + "=" + FormatIds(m.Details.Select(d => d.Id)))
+				.ShouldBe(["One=10+11", "Two="]);
+
+			var first = tM.LoadWith(m => m.Details)
+				.Where(m => m.Id == MappedKey.One)
+				.First();
+
+			first.Details
+				.Select(d => d.Id)
+				.ShouldBe(new[] { 10, 11 }, ignoreOrder: true);
 		}
 
 		[Table]
