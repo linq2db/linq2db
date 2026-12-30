@@ -3008,10 +3008,15 @@ namespace Tests.Linq
 				.Select(m => (m.Id1, m.Details.Count))
 				.ShouldBe(new[] { (1, 2), (2, 0) });
 
-			capture.Statements.Count.ShouldBeGreaterThan(1);
+			capture.Statements.Count.ShouldBe(2);
 			capture.Statements
 				.Where(s => s.Contains("IS NULL", StringComparison.OrdinalIgnoreCase))
 				.ShouldBeEmpty();
+
+			// Default reads the masters in the child query again, and it has no IS NULL either. Native Access falls back to it.
+			capture.Statements
+				.Count(s => s.Contains(nameof(OptMaster), StringComparison.OrdinalIgnoreCase))
+				.ShouldBe(context.IsAnyOf(TestProvName.AllNativeAccess) ? 2 : 1);
 		}
 
 		// Both the join and the child projection read the parent key.
@@ -3157,6 +3162,33 @@ namespace Tests.Linq
 				.ToList()
 				.Select(d => FormatParent(d.DetailId, FormatIds(d.SubDetails.Select(s => s.Id))))
 				.ShouldBe(["20=4", "21=", "1001=1+3", "1002=1+3"]);
+		}
+
+		// On Sybase an element query is loaded by key without asking for it: under Default the limit of the parent query would
+		// apply to its children.
+		[Test]
+		public void ElementQuery_NullableForeignKey_ValueOfNullableKey(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(1001, 20)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tD = db.CreateLocalTable(_optDetails);
+			using var tS = db.CreateLocalTable(OptSubDetail.Data);
+
+			var detail = tD.Where(d => d.DetailId == detailId)
+				.Select(d => new
+				{
+					d.DetailId,
+					SubDetails = tS
+						.Where(s => s.MasterId == d.MasterId!.Value)
+						.ToList(),
+				})
+				.First();
+
+			detail.SubDetails
+				.Select(s => s.Id)
+				.ShouldBe(detailId == 1001 ? new[] { 1, 3 } : new[] { 4 }, ignoreOrder: true);
 		}
 
 		enum KeyState

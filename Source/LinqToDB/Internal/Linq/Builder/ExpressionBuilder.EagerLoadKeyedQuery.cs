@@ -468,14 +468,12 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Returns <see langword="true"/> when <paramref name="key"/> reads a column of a parent table that holds no NULL,
-		/// or only NULLs the key type has a value for.
+		/// Returns <see langword="true"/> when <paramref name="key"/> reads a column of a parent table.
 		/// </summary>
 		bool IsKeyColumn(IBuildContext context, Expression key)
 		{
 			return BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression placeholder
-				&& UnwrapColumn(placeholder.Sql) is SqlField field
-				&& (!field.CanBeNull || MappingSchema.GetCanBeNull(key.Type));
+				&& UnwrapColumn(placeholder.Sql) is SqlField;
 		}
 
 		/// <summary>
