@@ -2694,7 +2694,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (AddsFractionOfUnit || !CanBeFraction(amount) || !CanShiftByInterval(translationContext, temporalType))
 				return null;
 
-			double ticksPerUnit;
+			long ticksPerUnit;
 
 			switch (datepart)
 			{
@@ -2710,7 +2710,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			var ticks = TranslateNoRequiredExpression(
 				translationContext,
 				Expression.Convert(
-					Expression.Multiply(amount, Expression.Constant(ticksPerUnit, amount.Type)),
+					Expression.Multiply(amount, Expression.Constant((double)ticksPerUnit, amount.Type)),
 					amount.Type.IsNullableType ? typeof(long?) : typeof(long)),
 				translationFlags,
 				false);
