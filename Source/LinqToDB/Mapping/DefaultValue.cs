@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 
 using JetBrains.Annotations;
 
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Linq;
 
 namespace LinqToDB.Mapping
 {
@@ -35,9 +37,25 @@ namespace LinqToDB.Mapping
 			_values[typeof(DateTimeOffset)] = default(DateTimeOffset);
 			_values[typeof(Guid)]           = default(Guid);
 			_values[typeof(string)]         = default(string);
+
+			Query.CacheCleaners.Enqueue(ClearCache);
 		}
 
-		static readonly ConcurrentDictionary<Type,object?> _values = new ConcurrentDictionary<Type,object?>();
+		// Every known default value, computed or set by the application. The values set by the application are also kept in
+		// _setValues, so that clearing the caches removes only the computed ones.
+		static readonly ConcurrentDictionary<Type,object?> _values    = new ConcurrentDictionary<Type,object?>();
+		static readonly ConcurrentDictionary<Type,object?> _setValues = new ConcurrentDictionary<Type,object?>();
+
+		static void ClearCache()
+		{
+			// Removes an entry only if it still holds the value read here: a value the application sets meanwhile is added to
+			// _setValues first, and stays.
+			foreach (var entry in _values)
+			{
+				if (!_setValues.ContainsKey(entry.Key))
+					((ICollection<KeyValuePair<Type,object?>>)_values).Remove(entry);
+			}
+		}
 
 		/// <summary>
 		/// Returns default value for provided type.
@@ -90,7 +108,8 @@ namespace LinqToDB.Mapping
 		/// <param name="value">Default value for specific type.</param>
 		public static void SetValue<T>(T value)
 		{
-			_values[typeof(T)] = value;
+			_setValues[typeof(T)] = value;
+			_values   [typeof(T)] = value;
 		}
 	}
 

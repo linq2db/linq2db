@@ -3,7 +3,6 @@ using System.Linq;
 using System.Reflection;
 
 using LinqToDB.Extensions;
-using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
 
@@ -18,11 +17,6 @@ namespace LinqToDB.Metadata
 				// API returns object[] for old frameworks and typed array for new
 				return res.Length == 0 ? [] : res is MappingAttribute[] attrRes ? attrRes : res.Cast<MappingAttribute>().ToArray();
 			});
-
-		static AttributeReader()
-		{
-			Query.CacheCleaners.Enqueue(_cache.Clear);
-		}
 
 		public MappingAttribute[] GetAttributes(Type type)
 			=> _cache.GetMappingAttributes<MappingAttribute>(type);

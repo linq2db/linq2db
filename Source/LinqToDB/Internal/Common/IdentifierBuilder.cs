@@ -47,6 +47,7 @@ namespace LinqToDB.Internal.Common
 			_types.      Clear();
 			_identifiers.Clear();
 			_objects.    Clear();
+			_methods.    Clear();
 		}
 
 		public IdentifierBuilder Add(IConfigurationID? data)

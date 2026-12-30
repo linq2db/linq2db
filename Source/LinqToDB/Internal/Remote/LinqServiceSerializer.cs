@@ -569,7 +569,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				}
 			}
 
-			static readonly Dictionary<Type,Func<DeserializerBase,object?>> _arrayDeserializers = new ();
+			static readonly ReflectionCache<Type,Func<DeserializerBase,object?>> _arrayDeserializers = new ();
 
 			protected object? ReadValue(Type? type)
 			{
@@ -587,7 +587,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						if (!_arrayDeserializers.TryGetValue(elem, out deserializer))
 						{
 							var helper = ActivatorExt.CreateInstance<IDeserializerHelper>(typeof(DeserializerHelper<>).MakeGenericType(elem));
-							_arrayDeserializers.Add(elem, deserializer = helper.GetArray);
+							_arrayDeserializers[elem] = deserializer = helper.GetArray;
 						}
 					}
 
@@ -3592,8 +3592,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			}
 		}
 
-		static readonly Dictionary<Type,Type>                _arrayTypes      = new ();
-		static readonly Dictionary<Type,Func<object,object>> _arrayConverters = new ();
+		static readonly ReflectionCache<Type,Type>                _arrayTypes      = new ();
+		static readonly ReflectionCache<Type,Func<object,object>> _arrayConverters = new ();
 
 		static Type GetArrayType(Type elementType)
 		{
@@ -3604,7 +3604,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				if (!_arrayTypes.TryGetValue(elementType, out arrayType))
 				{
 					var helper = ActivatorExt.CreateInstance<IArrayHelper>(typeof(ArrayHelper<>).MakeGenericType(elementType));
-					_arrayTypes.Add(elementType, arrayType = helper.GetArrayType());
+					_arrayTypes[elementType] = arrayType = helper.GetArrayType();
 				}
 			}
 
@@ -3620,7 +3620,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				if (!_arrayConverters.TryGetValue(elementType, out converter))
 				{
 					var helper = ActivatorExt.CreateInstance<IArrayHelper>(typeof(ArrayHelper<>).MakeGenericType(elementType));
-					_arrayConverters.Add(elementType, converter = helper.ConvertToArray);
+					_arrayConverters[elementType] = converter = helper.ConvertToArray;
 				}
 			}
 

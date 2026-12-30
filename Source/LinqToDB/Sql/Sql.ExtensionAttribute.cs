@@ -261,7 +261,7 @@ namespace LinqToDB
 		[AttributeUsage(AttributeTargets.Method | AttributeTargets.Property, AllowMultiple = true)]
 		public class ExtensionAttribute : ExpressionAttribute
 		{
-			private static readonly ConcurrentDictionary<Type, IExtensionCallBuilder> _builders = new ();
+			private static readonly ReflectionCache<Type, IExtensionCallBuilder> _builders = new ();
 
 			public string? TokenName { get; set; }
 

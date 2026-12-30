@@ -391,7 +391,7 @@ namespace LinqToDB
 			return new(options);
 		}
 
-		static readonly ConcurrentDictionary<Type,bool> _createDataConnectionOverrides = new();
+		static readonly ReflectionCache<Type,bool> _createDataConnectionOverrides = new();
 
 		// Whether the connection this context runs on overrides ProcessQuery. A type that does not override
 		// CreateDataConnection runs on a plain DataConnection, so answering for it creates no connection.

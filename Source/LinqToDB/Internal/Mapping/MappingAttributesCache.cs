@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Mapping;
 
@@ -14,10 +15,11 @@ namespace LinqToDB.Internal.Mapping
 		readonly record struct Key(ICustomAttributeProvider Source, Type? SourceOwner);
 
 		private readonly Func<CacheKey, MappingAttribute[]?> _getMappingAttributesInternal;
-		readonly ConcurrentDictionary<CacheKey, MappingAttribute[]?> _cache = new();
+		// Query.ClearCaches empties them: the instance can belong to a schema that lives for the whole process, such as the default one.
+		readonly ReflectionCache<CacheKey, MappingAttribute[]?> _cache = new();
 
-		readonly ConcurrentDictionary<Key, MappingAttribute[]> _noInheritMappingAttributes      = new ();
-		readonly ConcurrentDictionary<Key, MappingAttribute[]> _orderedInheritMappingAttributes = new ();
+		readonly ReflectionCache<Key, MappingAttribute[]> _noInheritMappingAttributes      = new ();
+		readonly ReflectionCache<Key, MappingAttribute[]> _orderedInheritMappingAttributes = new ();
 
 		readonly Func<Type?, ICustomAttributeProvider, MappingAttribute[]> _attributesGetter;
 
@@ -27,13 +29,6 @@ namespace LinqToDB.Internal.Mapping
 			_attributesGetter                 = attributesGetter;
 			_getMappingAttributesInternal     = GetMappingAttributesInternal;
 			_getMappingAttributesTreeInternal = GetMappingAttributesTreeInternal;
-		}
-
-		public void Clear()
-		{
-			_cache.                          Clear();
-			_noInheritMappingAttributes.     Clear();
-			_orderedInheritMappingAttributes.Clear();
 		}
 
 		MappingAttribute[]? GetMappingAttributesInternal(CacheKey key)

@@ -4,6 +4,7 @@ using System.Data.Common;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -19,7 +20,7 @@ namespace LinqToDB.Data
 			return statement;
 		}
 
-		static readonly ConcurrentDictionary<Type,bool> _processQueryOverrides = new();
+		static readonly ReflectionCache<Type,bool> _processQueryOverrides = new();
 
 		/// <summary>
 		/// Whether this instance's type overrides <see cref="ProcessQuery"/>.

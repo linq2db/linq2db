@@ -125,7 +125,7 @@ namespace LinqToDB.Common
 			return l;
 		}
 
-		static readonly ConcurrentDictionary<object,Func<object,object>> _converters = new ();
+		static readonly ReflectionCache<object,Func<object,object>> _converters = new ();
 
 		/// <summary>
 		/// Converts value to <paramref name="toConvertType"/> type.
@@ -186,7 +186,7 @@ namespace LinqToDB.Common
 
 		static class ExprHolder<T>
 		{
-			public static readonly ConcurrentDictionary<Type,Func<object,T>> Converters = new ();
+			public static readonly ReflectionCache<Type,Func<object,T>> Converters = new ();
 		}
 
 		/// <summary>
