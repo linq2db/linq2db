@@ -661,7 +661,7 @@ namespace LinqToDB.Internal.Linq
 			AddDependentValueChecks(dc, MainExpression, nonComparable, ref dependentValueChecks);
 
 			var mainExpression = ReplaceParameterizedAndClosures(MainExpression, nonComparable, replacements, dc.MappingSchema);
-			var fingerprint       = QueryFingerprint.Create(mainExpression, MainExpression, capturedValues);
+			var fingerprint    = QueryFingerprint.Create(mainExpression, MainExpression, capturedValues);
 			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions, dependentValueChecks, fingerprint);
 
 			return (compareInfo, parameterAccessors, parameterExpressions);

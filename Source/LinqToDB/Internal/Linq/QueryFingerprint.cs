@@ -18,28 +18,46 @@ namespace LinqToDB.Internal.Linq
 	/// </summary>
 	/// <remarks>
 	/// The fingerprint is computed by a walk that descends the same way into any two trees the cache comparison finds
-	/// equal and hashes only what the comparison requires to be equal, so such trees have the same <see cref="Hash"/>: a
-	/// query whose hash differs from the one of the tree being looked up cannot match it. A value is found by its
-	/// position, the number of its node in that walk.
+	/// equal and hashes only what the comparison requires to be equal, so such trees have the same hashes: a query whose
+	/// hashes differ from those of the tree being looked up cannot match it. There are two hashes: the
+	/// <see cref="ShapeHash"/> of the tree, the same for the queries of one shape, and the <see cref="ValueHash"/> of the
+	/// values at its <see cref="Positions"/>, a value found by the number of its node in that walk. A lookup compares the
+	/// shape first, so a tree is walked once for all the shapes of a bucket.
+	/// <para>
+	/// The values are hashed by <see cref="object.GetHashCode"/>, where the comparison uses <see cref="object.Equals(object)"/>:
+	/// a value whose type overrides one but not the other can give a query that never matches its own lookups again.
+	/// </para>
 	/// </remarks>
 	sealed class QueryFingerprint
 	{
-		QueryFingerprint(ValuePositions positions, int hash)
+		QueryFingerprint(ValuePositions positions, int shapeHash, int valueHash)
 		{
 			Positions = positions;
-			Hash      = hash;
+			ShapeHash = shapeHash;
+			ValueHash = valueHash;
 		}
 
 		/// <summary>Where the values are, shared by the fingerprints of the queries of one shape.</summary>
 		public readonly ValuePositions Positions;
 
-		/// <summary>The hash of the tree the query was built for.</summary>
-		public readonly int            Hash;
+		/// <summary>The hash of the shape of the tree the query was built for.</summary>
+		public readonly int            ShapeHash;
+
+		/// <summary>The hash of the values the query was built for.</summary>
+		public readonly int            ValueHash;
 
 		/// <summary>The same fingerprint with <paramref name="positions"/>, equal to its own, in place of its own positions.</summary>
 		public QueryFingerprint WithPositions(ValuePositions positions)
 		{
-			return new QueryFingerprint(positions, Hash);
+			return new QueryFingerprint(positions, ShapeHash, ValueHash);
+		}
+
+		/// <summary>Whether <paramref name="expression"/> has this fingerprint.</summary>
+		public bool IsOf(Expression expression)
+		{
+			var valueHash = Positions.ComputeHashes(expression, null, out var shapeHash);
+
+			return shapeHash == ShapeHash && valueHash == ValueHash;
 		}
 
 		/// <summary>Whether no lookup can tell two queries apart by their fingerprints.</summary>
@@ -48,7 +66,9 @@ namespace LinqToDB.Internal.Linq
 			if (fingerprint1 == null || fingerprint2 == null)
 				return fingerprint1 == fingerprint2;
 
-			return fingerprint1.Hash == fingerprint2.Hash && fingerprint1.Positions.SameAs(fingerprint2.Positions);
+			return fingerprint1.ShapeHash == fingerprint2.ShapeHash
+				&& fingerprint1.ValueHash == fingerprint2.ValueHash
+				&& fingerprint1.Positions.SameAs(fingerprint2.Positions);
 		}
 
 		/// <summary>Builds the fingerprint of a query.</summary>
@@ -110,7 +130,9 @@ namespace LinqToDB.Internal.Linq
 
 			// The cached tree holds placeholders where the source tree holds closures: the captured values are taken as
 			// built, the constants from the cached tree, which keeps them as built.
-			return new QueryFingerprint(positions, positions.ComputeHash(cachedExpression, values));
+			var valueHash = positions.ComputeHashes(cachedExpression, values, out var shapeHash);
+
+			return new QueryFingerprint(positions, shapeHash, valueHash);
 		}
 
 		/// <summary>The positions of the values a query's comparison checks one by one.</summary>
@@ -148,14 +170,9 @@ namespace LinqToDB.Internal.Linq
 				return true;
 			}
 
-			/// <summary>The hash of <paramref name="expression"/> with the values it holds at these positions.</summary>
-			public int ComputeHash(Expression expression)
-			{
-				return ComputeHash(expression, null);
-			}
-
+			/// <summary>The hash of the values <paramref name="expression"/> holds at these positions, and of its shape.</summary>
 			/// <param name="values">The values to take in place of those <paramref name="expression"/> holds.</param>
-			internal int ComputeHash(Expression expression, object?[]? values)
+			public int ComputeHashes(Expression expression, object?[]? values, out int shapeHash)
 			{
 				var visitor = new HashingVisitor(_ordinals, _captured, values);
 				var shape   = new HashCode();
@@ -165,54 +182,62 @@ namespace LinqToDB.Internal.Linq
 
 				// A tree too small to reach every position cannot be equal to the query.
 				if (visitor.Next < _ordinals.Length)
-					shape.Add(NotReadable);
+					visitor.Values.Add(NotReadable);
 
-				shape.Add(visitor.Values.ToHashCode());
+				shapeHash = shape.ToHashCode();
 
-				return shape.ToHashCode();
+				return visitor.Values.ToHashCode();
 			}
 		}
 
 		/// <summary>
-		/// The hashes a cache lookup computed for the tree it looks up, one per <see cref="ValuePositions"/>: the queries
-		/// of one shape share their positions, and the tree is walked once for all of them.
+		/// The hashes a cache lookup computes for the tree it looks up: its shape once, its values once per
+		/// <see cref="ValuePositions"/> of the queries of that shape, which share their positions.
 		/// </summary>
 		public struct LookupHashes(Expression expression)
 		{
 			readonly Expression _expression = expression;
 
+			bool                                          _walked;
+			int                                           _shapeHash;
 			ValuePositions?                               _firstPositions;
-			int                                           _firstHash;
+			int                                           _firstValueHash;
 			List<(ValuePositions positions, int hash)>?   _more;
 
-			public int Get(ValuePositions positions)
+			/// <summary>Whether the tree can match the query of <paramref name="fingerprint"/>.</summary>
+			public bool MayMatch(QueryFingerprint fingerprint)
 			{
-				if (_firstPositions != null)
+				// the first walk takes the shape with the values at the positions of the first query asked about
+				if (!_walked)
 				{
-					if (_firstPositions.SameAs(positions))
-						return _firstHash;
+					_walked         = true;
+					_firstPositions = fingerprint.Positions;
+					_firstValueHash = fingerprint.Positions.ComputeHashes(_expression, null, out _shapeHash);
+				}
 
-					if (_more != null)
+				if (fingerprint.ShapeHash != _shapeHash)
+					return false;
+
+				return GetValueHash(fingerprint.Positions) == fingerprint.ValueHash;
+			}
+
+			int GetValueHash(ValuePositions positions)
+			{
+				if (_firstPositions!.SameAs(positions))
+					return _firstValueHash;
+
+				if (_more != null)
+				{
+					foreach (var (known, hash) in _more)
 					{
-						foreach (var (known, hash) in _more)
-						{
-							if (known.SameAs(positions))
-								return hash;
-						}
+						if (known.SameAs(positions))
+							return hash;
 					}
 				}
 
-				var current = positions.ComputeHash(_expression);
+				var current = positions.ComputeHashes(_expression, null, out _);
 
-				if (_firstPositions == null)
-				{
-					_firstPositions = positions;
-					_firstHash      = current;
-				}
-				else
-				{
-					(_more ??= new()).Add((positions, current));
-				}
+				(_more ??= new()).Add((positions, current));
 
 				return current;
 			}

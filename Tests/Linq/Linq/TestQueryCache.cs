@@ -703,8 +703,8 @@ namespace Tests.Linq
 			}
 		}
 
-		// The bucket key follows the source chain of a query, which a root db.Select has none of: its selector is the
-		// query.
+		// The bucket key follows the source chain of a query, which a root db.Select has none of: every root db.Select of one
+		// result type shares one bucket, where only the selector tells the queries apart.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6297")]
 		[QueryCacheTest]
 		public void RootSelectShapesKeepTheirEntries([IncludeDataSources(TestProvName.AllSQLite)] string context)

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -4412,16 +4412,19 @@ namespace Tests.Linq
 				.Select(i => new[] { 2000, 2010, 3000 + i })
 				.ToArray();
 
-			IQueryable<SalesDto> Build(int[] years) => t
-				.GroupBy(x => x.Category)
-				.Select(g => new SalesDto
-				{
-					Category = g.Key,
-					Cells    = g
-						.Pivot(x => x.Year, years)
-						.Cell(rows => rows.Sum(x => x.Amount), Year)
-						.AsDictionary(),
-				});
+			IQueryable<SalesDto> Build(int[] years)
+			{
+				return t
+					.GroupBy(x => x.Category)
+					.Select(g => new SalesDto
+					{
+						Category = g.Key,
+						Cells    = g
+							.Pivot(x => x.Year, years)
+							.Cell(rows => rows.Sum(x => x.Amount), Year)
+							.AsDictionary(),
+					});
+			}
 
 			var probe = Build(sets[0]);
 

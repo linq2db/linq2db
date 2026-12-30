@@ -7,8 +7,6 @@ using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-using LinqToDB.Internal.Expressions;
-
 namespace LinqToDB.Internal.Linq
 {
 	/// <summary>
@@ -358,12 +356,12 @@ namespace LinqToDB.Internal.Linq
 
 			var entries = Volatile.Read(ref bucket.Entries);
 
-			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: entries.Length > 1);
-
 			// A fingerprint costs about one comparison of the tree, while comparisons with other trees mostly stop
-			// early: a small bucket is cheaper to compare entry by entry.
-			var useFingerprints = entries.Length > FingerprintLookupMinEntries;
-			var lookupHashes    = new QueryFingerprint.LookupHashes(expressions.MainExpression);
+			// early: a small bucket is compared entry by entry, on a loop of its own that stays as lean as it was.
+			if (entries.Length > FingerprintLookupMinEntries)
+				return TryFindByFingerprint(entries, now, dataContext, expressions, out query, out matchedExpressions);
+
+			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: entries.Length > 1);
 
 			for (var i = 0; i < entries.Length; i++)
 			{
@@ -376,9 +374,6 @@ namespace LinqToDB.Internal.Linq
 				// check — it's tens of ns stale at most, far below the idle-timeout granularity,
 				// and avoids a Stopwatch.GetTimestamp() per candidate in the hot loop.
 				if (IsExpired(entry, now))
-					continue;
-
-				if (useFingerprints && entry.Fingerprint is { } fingerprint && lookupHashes.Get(fingerprint.Positions) != fingerprint.Hash)
 					continue;
 
 				if (entry.Query.Compare(dataContext, expressions, ref dynamicAccessorResults, out var matched))
@@ -399,6 +394,59 @@ namespace LinqToDB.Internal.Linq
 			}
 
 			return false;
+		}
+
+		// The lookup in a bucket of more than FingerprintLookupMinEntries entries: the entries whose fingerprint differs
+		// from the tree's are passed over without a comparison. Not inlined, so that it adds nothing to the lookup in
+		// a small bucket.
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		bool TryFindByFingerprint(Entry[] entries, long now, IDataContext dataContext, IQueryExpressions expressions,
+			[NotNullWhen(true)] out Query? query, [NotNullWhen(true)] out IQueryExpressions? matchedExpressions)
+		{
+			query              = null;
+			matchedExpressions = null;
+
+			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: true);
+			var lookupHashes           = new QueryFingerprint.LookupHashes(expressions.MainExpression);
+
+			for (var i = 0; i < entries.Length; i++)
+			{
+				var entry = entries[i];
+
+				if (IsExpired(entry, now))
+					continue;
+
+				if (entry.Fingerprint is { } fingerprint && !lookupHashes.MayMatch(fingerprint))
+				{
+					AssertNoMatch(entry, dataContext, expressions);
+					continue;
+				}
+
+				if (entry.Query.Compare(dataContext, expressions, ref dynamicAccessorResults, out var matched))
+				{
+					var hitNow = Stopwatch.GetTimestamp();
+
+					if (IsExpired(entry, hitNow))
+						continue;
+
+					RecordAccess(entry, hitNow, countHit: true);
+
+					query              = entry.Query;
+					matchedExpressions = matched;
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		// The fingerprint walk mirrors the cache comparison: an entry passed over by fingerprint must not match. A
+		// comparison that accepts a tree its fingerprint walk tells apart would make that query miss on every lookup.
+		[Conditional("BUGCHECK")]
+		static void AssertNoMatch(Entry entry, IDataContext dataContext, IQueryExpressions expressions)
+		{
+			if (entry.Query.Compare(dataContext, expressions, out _))
+				throw new InvalidOperationException("A query cache entry passed over by its fingerprint matches the looked-up tree: QueryFingerprint and the cache comparison disagree.");
 		}
 
 		/// <summary>
@@ -435,7 +483,7 @@ namespace LinqToDB.Internal.Linq
 			// every lookup of that tree would pass over the entry, so the entry is kept without a fingerprint.
 			var fingerprint = query.CompareInfo?.Fingerprint;
 
-			if (fingerprint != null && fingerprint.Positions.ComputeHash(expressions.MainExpression) != fingerprint.Hash)
+			if (fingerprint != null && !fingerprint.IsOf(expressions.MainExpression))
 				fingerprint = null;
 
 			while (true)
@@ -480,8 +528,10 @@ namespace LinqToDB.Internal.Linq
 							fingerprint = fingerprint.WithPositions(shared.Positions);
 
 						// An entry built for another tree is no duplicate.
-						if (existing.Fingerprint is { } existingFingerprint && lookupHashes.Get(existingFingerprint.Positions) != existingFingerprint.Hash)
+						if (existing.Fingerprint is { } existingFingerprint && !lookupHashes.MayMatch(existingFingerprint))
 						{
+							AssertNoMatch(existing, dataContext, expressions);
+
 							survivors.Add(existing);
 							continue;
 						}
@@ -584,18 +634,6 @@ namespace LinqToDB.Internal.Linq
 			{
 				switch (current)
 				{
-					// A call on the query root, such as db.Select(() => ...), has no source chain: its second
-					// argument is the query, so the walk goes on into it (into a selector's body).
-					case MethodCallExpression { Arguments: [SqlQueryRootExpression root, var argument] } mc:
-						hash.Add(mc.Method);
-						hash.Add(root.Type);
-
-						if (argument is UnaryExpression { NodeType: ExpressionType.Quote } quote)
-							argument = quote.Operand;
-
-						current = argument is LambdaExpression lambda ? lambda.Body : argument;
-						break;
-
 					case MethodCallExpression mc:
 						hash.Add(mc.Method);
 						current = mc.Arguments.Count > 0 ? mc.Arguments[0] : null;
