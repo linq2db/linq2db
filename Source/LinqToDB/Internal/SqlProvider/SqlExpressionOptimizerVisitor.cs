@@ -44,10 +44,10 @@ namespace LinqToDB.Internal.SqlProvider
 		// DeferPredicateReduce as it was before Visit reset it for the element being visited; read by VisitReplacement.
 		bool _enclosingDeferPredicateReduce;
 
-		// Set for the direct children of a WHERE, a HAVING or a join: a SqlSearchCondition among them selects the rows.
+		// Set for the direct children of a clause that acts on a row only when its condition is TRUE.
 		bool _isFilterChild;
 
-		// Predicates kept beside their opposite by IsUnknownLost. An AND of both is UNKNOWN or FALSE for every row.
+		// Predicates kept beside their opposite by IsUnknownLost. For every row an AND of both is UNKNOWN or FALSE, an OR UNKNOWN or TRUE.
 		Dictionary<ISqlPredicate, ISqlPredicate>? _keptOpposites;
 
 		protected DataOptions       DataOptions       { get; private set; } = default!;
@@ -138,7 +138,14 @@ namespace LinqToDB.Internal.SqlProvider
 			var saveIsFilterChild        = _isFilterChild;
 
 			_enclosingDeferPredicateReduce = saveDeferPredicateReduce;
-			_isFilterChild                 = element is SqlWhereClause or SqlHavingClause or SqlJoinedTable;
+			_isFilterChild                 = element
+				is SqlWhereClause
+				or SqlHavingClause
+				or SqlJoinedTable
+				or SqlMergeStatement
+				or SqlMergeOperationClause
+				or SqlInsertOrUpdateStatement
+				or SqlConditionalInsertClause;
 
 			if (element is not SqlNullabilityExpression and not ISqlPredicate)
 			{
@@ -154,7 +161,10 @@ namespace LinqToDB.Internal.SqlProvider
 			_isFilterChild                 = saveIsFilterChild;
 
 			if (_isFilterChild && _keptOpposites != null && newElement is SqlSearchCondition condition)
-				return FoldOppositesInFilter(condition, _keptOpposites);
+			{
+				return (SqlSearchCondition?)FoldOppositesInFilter(condition, _keptOpposites, isNegated: false)
+					?? new SqlSearchCondition(false, canBeUnknown: null, SqlPredicate.False);
+			}
 
 			return newElement;
 		}
@@ -1001,37 +1011,61 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
-		/// Folds <c>P AND NOT P</c>, which <see cref="IsUnknownLost"/> keeps, to FALSE in a condition that selects rows: UNKNOWN
-		/// drops a row there as FALSE does, also through the AND and OR conditions above the pair.
+		/// Folds the pairs that <see cref="IsUnknownLost"/> keeps in a condition that selects rows. UNKNOWN drops a row there as
+		/// FALSE does, also through the AND and OR conditions above the pair, so <c>P AND NOT P</c> is FALSE. A NOT swaps the
+		/// sides: below an odd number of them UNKNOWN drops a row as TRUE does, so <c>P OR NOT P</c> is TRUE.
 		/// </summary>
-		/// <remarks>
-		/// Returns a changed copy. The same condition instance can be used below a NOT too, where FALSE would select the row.
-		/// </remarks>
-		static SqlSearchCondition FoldOppositesInFilter(SqlSearchCondition condition, Dictionary<ISqlPredicate, ISqlPredicate> opposites)
+		/// <returns>
+		/// The condition itself, a changed copy, or <see langword="null"/> when all of it is FALSE, or TRUE below an odd number of NOTs.
+		/// A copy, because the same instance can be used elsewhere below another number of NOTs, where the constant would select the row.
+		/// </returns>
+		static ISqlPredicate? FoldOppositesInFilter(ISqlPredicate predicate, Dictionary<ISqlPredicate, ISqlPredicate> opposites, bool isNegated)
 		{
-			if (!condition.IsOr && condition.Predicates.Exists(HasOpposite))
-				return new SqlSearchCondition(false, canBeUnknown: null, SqlPredicate.False);
+			if (predicate is SqlPredicate.Not notPredicate)
+			{
+				var operand = FoldOppositesInFilter(notPredicate.Predicate, opposites, !isNegated);
+
+				if (operand == null)
+					return null;
+
+				return ReferenceEquals(operand, notPredicate.Predicate) ? predicate : new SqlPredicate.Not(operand);
+			}
+
+			if (predicate is not SqlSearchCondition condition)
+				return predicate;
+
+			// FALSE decides an AND and TRUE an OR, the other condition ignores it
+			var isDecided = condition.IsOr == isNegated;
+
+			if (isDecided && condition.Predicates.Exists(HasOpposite))
+				return null;
 
 			List<ISqlPredicate>? newPredicates = null;
 
 			for (var i = 0; i < condition.Predicates.Count; i++)
 			{
-				if (condition.Predicates[i] is SqlSearchCondition nested)
-				{
-					var folded = FoldOppositesInFilter(nested, opposites);
+				var folded = FoldOppositesInFilter(condition.Predicates[i], opposites, isNegated);
 
-					if (!ReferenceEquals(folded, nested))
-						(newPredicates ??= [.. condition.Predicates])[i] = folded;
-				}
+				if (folded == null && isDecided)
+					return null;
+
+				if (newPredicates == null && !ReferenceEquals(folded, condition.Predicates[i]))
+					newPredicates = condition.Predicates.GetRange(0, i);
+
+				if (folded != null)
+					newPredicates?.Add(folded);
 			}
 
-			return newPredicates == null
-				? condition
-				: new SqlSearchCondition(condition.IsOr, canBeUnknown: condition.CanReturnUnknown, newPredicates);
-
-			bool HasOpposite(ISqlPredicate predicate)
+			return newPredicates switch
 			{
-				return opposites.TryGetValue(predicate, out var opposite) && condition.Predicates.Exists(p => ReferenceEquals(p, opposite));
+				null         => condition,
+				{ Count: 0 } => null,
+				_            => new SqlSearchCondition(condition.IsOr, canBeUnknown: condition.CanReturnUnknown, newPredicates),
+			};
+
+			bool HasOpposite(ISqlPredicate item)
+			{
+				return opposites.TryGetValue(item, out var opposite) && condition.Predicates.Exists(p => ReferenceEquals(p, opposite));
 			}
 		}
 
@@ -1053,8 +1087,7 @@ namespace LinqToDB.Internal.SqlProvider
 			if (!IsUnknownForNull(nullability, predicate1) && !IsUnknownForNull(nullability, predicate2))
 				return false;
 
-			if (!condition.IsOr)
-				(_keptOpposites ??= new(ObjectReferenceEqualityComparer<ISqlPredicate>.Default))[predicate1] = predicate2;
+			(_keptOpposites ??= new(ObjectReferenceEqualityComparer<ISqlPredicate>.Default))[predicate1] = predicate2;
 
 			return true;
 

@@ -821,6 +821,11 @@ namespace Tests.Linq
 
 			var where = tb
 				.Where(r => r.Id < 5 && !(r.Id > 0 && r.A == 3 && r.A != 3));
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
+			// two NOTs, so the pair isn't TRUE for a row with a NULL
+			var twice = tb
+				.Where(r => !(r.Id > 4 || !(r.A == 3 || r.A != 3)));
+#pragma warning restore MA0213
 			var join =
 				from l in tb
 				from r in tb.LeftJoin(r => r.Id == l.Id && !(r.A == 3 && r.A != 3))
@@ -834,6 +839,8 @@ namespace Tests.Linq
 
 			SelectIds(where)
 				.ShouldBe([2, 4]);
+			SelectIds(twice)
+				.ShouldBe([2, 4]);
 			SelectIds(join)
 				.ShouldBe([2, 4, 5, 6]);
 			having
@@ -841,8 +848,8 @@ namespace Tests.Linq
 				.ShouldBe([2, 4, 5, 6], ignoreOrder: true);
 		}
 
-		// Both reads of Never become the same condition object in the join condition. The optimizer decides this for every provider alike,
-		// so SQLite and PostgreSQL are checked only.
+		// Both reads of Never, and of Always, become the same condition object in the join condition.
+		// The optimizer decides this for every provider alike, so SQLite and PostgreSQL are checked only.
 		[Test]
 		public void OppositeComparisonsReadTwice(
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string       context,
@@ -852,12 +859,14 @@ namespace Tests.Linq
 			using var tb = db.CreateLocalTable(OppositeRows);
 
 			var selected = tb
-				.Select(r => new { r.Id, Never = r.A == 3 && r.A != 3 });
+				.Select(r => new { r.Id, Never = r.A == 3 && r.A != 3, Always = r.A == 3 || r.A != 3 });
 
 			IQueryable<int>[] queries =
 			[
 				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && (r.Never || l.Id > 0) && !r.Never, (l, r) => l.Id),
 				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && !r.Never && (r.Never || l.Id > 0), (l, r) => l.Id),
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && (!r.Always || l.Id > 0) && r.Always, (l, r) => l.Id),
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && r.Always && (!r.Always || l.Id > 0), (l, r) => l.Id),
 				tb
 					.LeftJoin(selected, (l, r) => r.Id == l.Id && (r.Never || l.Id > 0) && !r.Never, (l, r) => new { l.Id, Joined = (int?)r.Id })
 					.Where(r => r.Joined != null)
@@ -1132,6 +1141,10 @@ namespace Tests.Linq
 				(tb.Where(r => r.Id == 2 || (r.A == 3 && r.A != 3)),            [2]),
 				(tb.Where(r => tb.Any(s => s.A == 3 && s.A != 3)),              []),
 				(tb.Where(r => !tb.Any(s => s.A == 3 && s.A != 3)),             [1, 2, 3, 4, 5, 6]),
+				(tb.Where(r => !(r.A == 3 || r.A != 3)),                        []),
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
+				(tb.Where(r => !(r.Id > 4 && !(r.A == 3 && r.A != 3))),         [1, 2, 3, 4]),
+#pragma warning restore MA0213
 				// the pair is complete only in the join condition
 				(
 					from l in tb
@@ -1190,6 +1203,107 @@ namespace Tests.Linq
 			having
 				.ToArray()
 				.ShouldBeEmpty();
+		}
+
+		// The optimizer decides this for every provider alike, so only DuckDB and PostgreSQL are checked, which have a MERGE.
+		[Test]
+		public void OppositeComparisonsFoldInMerge(
+			[IncludeDataSources(TestProvName.AllDuckDB, TestProvName.AllPostgreSQL15Plus)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataConnection(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			tb
+				.Merge()
+				.Using(tb)
+				.On((t, s) => t.Id == s.Id && s.A == 3 && s.A != 3)
+				.UpdateWhenMatched((t, s) => new OppositeRow { B = 0 })
+				.Merge();
+
+			db.LastQuery!.ShouldNotContain("<>");
+
+			tb
+				.Merge()
+				.Using(tb)
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatchedAnd((t, s) => s.A == 3 && s.A != 3, (t, s) => new OppositeRow { B = 0 })
+				.Merge();
+
+			db.LastQuery!.ShouldNotContain("<>");
+
+			SelectIds(tb.Where(r => r.B == 0))
+				.ShouldBeEmpty();
+
+			tb
+				.Merge()
+				.Using(tb)
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatchedAnd((t, s) => !(s.A == 3 && s.A != 3), (t, s) => new OppositeRow { B = 0 })
+				.Merge();
+
+			SelectIds(tb.Where(r => r.B == 0))
+				.ShouldBe([2, 4, 5, 6]);
+		}
+
+		// The optimizer decides this for every provider alike, so only SQLite and PostgreSQL are checked, whose upsert has a condition.
+		[Test]
+		public void OppositeComparisonsFoldInUpsert(
+			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataConnection(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			// this condition is optimized only once, so the fold has to leave no constant beside another condition
+			(Expression<Func<OppositeRow, OppositeRow, bool>> Condition, bool IsFalse)[] conditions =
+			[
+				((t, s) => t.A == 3 && t.A != 3,                 true),
+				((t, s) => !(t.A == 3 || t.A != 3),              true),
+				((t, s) => t.Id == 7 || (t.A == 3 && t.A != 3),  false),
+				((t, s) => t.Id == 7 && !(t.A == 3 || t.A != 3), true),
+			];
+
+			foreach (var (condition, isFalse) in conditions)
+			{
+				tb.Upsert(new OppositeRow { Id = 2 }, u => u
+					.Match((t, s) => t.Id == s.Id)
+					.Update(v => v.When(condition).Set(r => r.B, s => 0)));
+
+				var sql = db.LastQuery!;
+
+				sql.ShouldContain("ON CONFLICT");
+				sql.ShouldNotContain("<>",    customMessage: condition.ToString());
+				sql.ShouldNotContain("1 = 1", customMessage: condition.ToString());
+				sql
+					.Contains("1 = 0")
+					.ShouldBe(isFalse, condition.ToString());
+			}
+
+			SelectIds(tb.Where(r => r.B == 0))
+				.ShouldBeEmpty();
+		}
+
+		// Only Oracle has a conditional insert.
+		[Test]
+		public void OppositeComparisonsFoldInConditionalInsert(
+			[IncludeDataSources(TestProvName.AllOracle)]                         string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db     = GetDataConnection(context, o => o.UseCompareNulls(compareNulls));
+			using var tb     = db.CreateLocalTable(OppositeRows);
+			using var target = db.CreateLocalTable<OppositeRow>("OppositeTarget");
+
+			tb
+				.MultiInsert()
+				.When(r => r.A == 3 && r.A != 3, target, r => new OppositeRow { Id = r.Id })
+				.When(r => r.Id == 2,            target, r => new OppositeRow { Id = r.Id + 10 })
+				.InsertAll();
+
+			db.LastQuery!.ShouldNotContain("<>");
+
+			SelectIds(target)
+				.ShouldBe([12]);
 		}
 
 		// The optimizer decides this for every provider alike, so the SQL text is checked on SQLite only.
