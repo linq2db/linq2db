@@ -541,6 +541,11 @@ namespace LinqToDB.Data
 					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, s, options)
 					&& !QueryHelper.HasNullForNonNullableType(s, parameterValues));
 
+				// The statements share the decision to withhold the values, so a constant TAKE or SKIP in any of them is what
+				// lets the group be cached, also when another statement is the one that reads a value.
+				var cachedForConstantTakeSkip = valueIndependent
+					&& statements.Any(s => BasicSqlOptimizer.IsCachedForConstantTakeSkip(s, dataConnection.DataProvider.SqlProviderFlags));
+
 				using var sb = Pools.StringBuilder.Allocate();
 
 				var i           = 0;
@@ -593,11 +598,11 @@ namespace LinqToDB.Data
 						ScenarioCommandRenderer.AppendConcatenatedStatement(sb.Value, sqlBuilder, optimizationContext, statement, aliases, count == 0, 0);
 
 						// The builder needed a value it did not have, for example to size a cast from the value: render the
-						// statements again with the values, as for an inlined value above, when the statement is cached
-						// because of its constant TAKE or SKIP.
+						// statements again with the values, as for an inlined value above, when the group is cached because
+						// of a constant TAKE or SKIP.
 						if (valueIndependent
 							&& optimizationContext.NeededWithheldValue
-							&& BasicSqlOptimizer.IsCachedForConstantTakeSkip(statement, dataConnection.DataProvider.SqlProviderFlags))
+							&& cachedForConstantTakeSkip)
 						{
 							statements[i].IsParameterDependent = true;
 

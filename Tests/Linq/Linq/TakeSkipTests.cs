@@ -2933,15 +2933,30 @@ namespace Tests.Linq
 			}
 		}
 
+		// a type mapped to a decimal without precision or scale, so a cast to it takes both from the value
+		sealed class CastAmount(decimal value)
+		{
+			public decimal Value { get; } = value;
+		}
+
 		// SQL Server and Firebird take the precision and scale of a cast to decimal from the value bound to the parameter when
 		// they render with the values. First() is cached for its constant TAKE, so a render without the values reads the value
 		// and First() is rendered with the values of each run, as before. ToArray() keeps the command rendered without them,
 		// with the declared type, Decimal(10, 4), in which 1234567.5 does not fit; Sybase writes TAKE as a literal, so its
-		// First() was cached that way before too.
+		// First() was cached that way before too. The target is a decimal by its CLR type or by the data type of a mapped
+		// type; the provider's default facets do not hold 1234567890.5 on Firebird.
 		[Test]
 		public void ValueSizedDecimalCastIsNotReused([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird)] string context)
 		{
-			using var db   = GetDataContext(context);
+			var ms = new MappingSchema();
+
+			ms.AddScalarType(typeof(CastAmount), DataType.Decimal);
+			ms.SetConvertExpression<decimal, CastAmount>(v => new CastAmount(v));
+			ms.SetConvertExpression<CastAmount, decimal>(v => v.Value);
+			ms.SetConvertExpression<string, CastAmount>(v => new CastAmount(decimal.Parse(v, CultureInfo.InvariantCulture)));
+			ms.SetConvertExpression<CastAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
+
+			using var db   = GetDataContext(context, ms);
 			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
 
 			var d = 1.5m;
@@ -2950,6 +2965,10 @@ namespace Tests.Linq
 				.Where(x => x.Id == 1)
 				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10), d)));
 
+			var asAmount = rows
+				.Where(x => x.Id == 1)
+				.Select(x => Sql.AsSql(Sql.Convert<CastAmount, decimal>(d)));
+
 			foreach (var value in new[] { 1.5m, 1234567.5m, 0.00001m })
 			{
 				d = value;
@@ -2957,6 +2976,16 @@ namespace Tests.Linq
 				asDecimal
 					.First()
 					.ShouldBe(value, $"First, {value}");
+			}
+
+			foreach (var value in new[] { 1.5m, 1234567890.5m, 0.00001m })
+			{
+				d = value;
+
+				asAmount
+					.First()
+					.Value
+					.ShouldBe(value, $"mapped type, First, {value}");
 			}
 		}
 
@@ -3047,6 +3076,103 @@ namespace Tests.Linq
 				GetRenderCount()
 					.ShouldBeGreaterThan(renders, $"rendered with the values, {value}");
 #endif
+			}
+		}
+
+		[Table]
+		sealed class EagerAmountParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class EagerAmountChild
+		{
+			[PrimaryKey]                                                     public int     Id     { get; set; }
+			[Column]                                                         public int     RowId  { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public decimal Amount { get; set; }
+		}
+
+		// An eager load whose commands are combined into one concatenated command shares the decision to render with the
+		// values among its statements. The child's constant TAKE lets the command be cached, so the parent's cast, which SQL
+		// Server sizes from the value, renders with the values of each run, as before; the declared Decimal(10, 2) would
+		// round 1.2345 and not hold 1234567890.5.
+		[Test, QueryCacheTest]
+		public void EagerLoadReadsValueBesideConstantTakeOfAnotherStatement([IncludeDataSources(false, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db       = GetDataContext(context, o => o
+				.UseCombinedCommands(true)
+				.UseDbBatch(false));
+			using var parents  = db.CreateLocalTable(new[] { new EagerAmountParent { Id = 1 } });
+			using var children = db.CreateLocalTable(new[] { new EagerAmountChild { Id = 1, RowId = 1, Amount = 1.5m } });
+
+			var v = 0m;
+
+			var query = parents
+				.Select(r => new
+				{
+					r.Id,
+					V     = Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10, 2), v)),
+					Items = children
+						.Where(c => c.RowId == r.Id)
+						.OrderBy(c => c.Id)
+						.Select(c => c.Amount)
+						.Take(() => 1)
+						.ToList(),
+				});
+
+			foreach (var value in new[] { 1.2345m, 1234567890.5m, 1.2345m })
+			{
+				v = value;
+
+				var row = query
+					.ToArray()
+					.Single();
+
+				row.V
+					.ShouldBe(value, $"parent, {value}");
+
+				row.Items
+					.ToArray()
+					.ShouldBe(new[] { 1.5m }, $"children, {value}");
+			}
+		}
+
+		// A child of an eager load that reads a value while it renders, with a constant TAKE, renders with the values of each
+		// run in a DbBatch and in one concatenated command, as before.
+		[Test, QueryCacheTest]
+		public void EagerLoadChildReadsValueWithConstantTake([IncludeDataSources(false, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool useDbBatch)
+		{
+			using var db       = GetDataContext(context, o => o
+				.UseCombinedCommands(true)
+				.UseDbBatch(useDbBatch));
+			using var parents  = db.CreateLocalTable(new[] { new EagerAmountParent { Id = 1 } });
+			using var children = db.CreateLocalTable(new[] { new EagerAmountChild { Id = 1, RowId = 1, Amount = 1.5m } });
+
+			var v = 0m;
+
+			var query = parents
+				.Select(r => new
+				{
+					r.Id,
+					Items = children
+						.Where(c => c.RowId == r.Id)
+						.OrderBy(c => c.Id)
+						.Select(c => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10, 2), v)))
+						.Take(() => 1)
+						.ToList(),
+				});
+
+			foreach (var value in new[] { 1.2345m, 1234567890.5m, 1.2345m })
+			{
+				v = value;
+
+				query
+					.ToArray()
+					.Single()
+					.Items
+					.ToArray()
+					.ShouldBe(new[] { value }, $"children, {value}");
 			}
 		}
 
