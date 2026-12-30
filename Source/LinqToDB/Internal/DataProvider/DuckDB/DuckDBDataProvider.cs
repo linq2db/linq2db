@@ -158,10 +158,20 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 
 			// DuckDB.NET 1.5.6.1 binds DbType.Single/Double by casting the boxed value,
 			// so a numeric member of another CLR type throws InvalidCastException.
-			if (value != null && value is not DBNull && value.GetType().IsNumberType)
+			if (dataType.DataType is DataType.Single or DataType.Double
+				&& value != null && value is not DBNull && value.GetType().IsNumberType)
 			{
 				if (dataType.DataType == DataType.Single && value is not float)
-					value = Convert.ToSingle(value, CultureInfo.InvariantCulture);
+				{
+					var single = Convert.ToSingle(value, CultureInfo.InvariantCulture);
+
+					// Convert.ToSingle turns a finite out-of-range double into Infinity.
+					// DuckDB rejects the same value on the literal path, so fail here too.
+					if (float.IsInfinity(single) && !IsInfinityValue(value))
+						throw new OverflowException("Value was either too large or too small for a Single.");
+
+					value = single;
+				}
 				else if (dataType.DataType == DataType.Double && value is not double)
 					value = Convert.ToDouble(value, CultureInfo.InvariantCulture);
 			}
@@ -178,6 +188,13 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				parameter.Scale     = (byte)(dataType.Scale     ?? 3);
 			}
 		}
+
+		static bool IsInfinityValue(object value) => value switch
+		{
+			double d => double.IsInfinity(d),
+			float  f => float.IsInfinity(f),
+			_        => false,
+		};
 
 		protected override void SetParameterType(DataConnection dataConnection, DbParameter parameter, DbDataType dataType)
 		{

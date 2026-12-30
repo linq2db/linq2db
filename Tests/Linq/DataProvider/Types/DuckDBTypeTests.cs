@@ -289,6 +289,43 @@ namespace Tests.DataProvider
 			rows[1].NullableFloatAsDouble.ShouldBeNull();
 		}
 
+		[Table]
+		sealed class SingleFromDoubleOverflowRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column(DataType = DataType.Single)] public double V { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6908")]
+		public void InsertOutOfRangeDoubleIntoSingleThrows([DuckDBDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<SingleFromDoubleOverflowRow>();
+
+			Assert.That(
+				() => db.Insert(new SingleFromDoubleOverflowRow { Id = 1, V = 1e300 }),
+				Throws.TypeOf<OverflowException>());
+
+			Assert.That(
+				() => db.Insert(new SingleFromDoubleOverflowRow { Id = 2, V = -1e300 }),
+				Throws.TypeOf<OverflowException>());
+
+			table
+				.Count()
+				.ShouldBe(0);
+
+			db.Insert(new SingleFromDoubleOverflowRow { Id = 3, V = float.MaxValue });
+			db.Insert(new SingleFromDoubleOverflowRow { Id = 4, V = double.PositiveInfinity });
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			rows.Count.ShouldBe(2);
+			rows[0].V.ShouldBe((double)float.MaxValue);
+			double.IsPositiveInfinity(rows[1].V).ShouldBeTrue();
+		}
+
 		#endregion
 
 		#region Decimal
