@@ -2011,7 +2011,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				var keys = BuildExpression(forContext, rootContext, BuildPurpose.Sql, BuildFlags.ForKeys);
 				if (forContext != null)
 				{
-					notNullCheck = ExtractNotNullCheck(forContext, keys);
+					notNullCheck = ExtractNotNullCheck(forContext, rootContext, keys, associationDescriptor);
 				}
 			}
 
@@ -2072,7 +2072,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return associationExpression;
 		}
 
-		Expression? ExtractNotNullCheck(IBuildContext context, Expression expr)
+		Expression? ExtractNotNullCheck(IBuildContext context, ContextRefExpression rootContext, Expression expr, AssociationDescriptor association)
 		{
 			Expression? notNullPath = null;
 
@@ -2123,6 +2123,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			// The load of a collection reads the keys of its association. One of them tells whether the row is there as well, and
+			// saves the load another column.
+			if (association.IsList
+				&& !(notNullPath is MemberExpression member && association.ThisKey.Contains(member.Member.Name, StringComparer.Ordinal))
+				&& FindNotNullKey(context, rootContext, association) is { } associationKey)
+			{
+				notNullPath = associationKey;
+			}
+
 			if (!notNullPath.Type.IsNullableOrReferenceType)
 			{
 				notNullPath = Expression.Convert(notNullPath, typeof(Nullable<>).MakeGenericType(notNullPath.Type));
@@ -2131,6 +2140,30 @@ namespace LinqToDB.Internal.Linq.Builder
 			var notNullExpression = Expression.NotEqual(notNullPath, Expression.Constant(null, notNullPath.Type));
 
 			return notNullExpression;
+		}
+
+		Expression? FindNotNullKey(IBuildContext context, ContextRefExpression rootContext, AssociationDescriptor association)
+		{
+			if (association.ThisKey.Length == 0)
+				return null;
+
+			var entity = MappingSchema.GetEntityDescriptor(rootContext.Type);
+
+			foreach (var key in association.ThisKey)
+			{
+				if (entity[key] is not { MemberInfo: { DeclaringType: { } declaringType } member } || !declaringType.IsAssignableFrom(rootContext.Type))
+					continue;
+
+				var path = Expression.MakeMemberAccess(rootContext, member);
+
+				if (BuildExpression(context, path, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression placeholder
+					&& !placeholder.Sql.CanBeNullable(NullabilityContext.NonQuery))
+				{
+					return path;
+				}
+			}
+
+			return null;
 		}
 
 		public override Expression VisitSqlDefaultIfEmptyExpression(SqlDefaultIfEmptyExpression node)

@@ -2697,9 +2697,9 @@ namespace Tests.Linq
 				.Count()
 				.ShouldBe(expected);
 
-			// Another column of the joined table is not decided by the foreign key in SQL.
+			// A column that is not a key does not decide the key.
 			AssertNotConverted(() => db.Child
-				.Select(c => new { c.ParentID, N = LastDigit(c.Parent!.Value1) })
+				.Select(c => new { c.Parent!.Value1, N = CountParity(c.Parent!.Children) })
 				.Distinct()
 				.ToList());
 		}
@@ -3874,6 +3874,17 @@ namespace Tests.Linq
 
 		sealed class JoinKeyIdConverter() : ValueConverter<JoinKeyId, int>(v => v.Value, v => new JoinKeyId(v), false);
 
+		sealed class JoinKeyFlagConverter() : ValueConverter<bool, string>(v => v ? "Y" : "N", v => v == "Y", false);
+
+		[Table]
+		sealed class TextKeyRow
+		{
+			[PrimaryKey]                                                           public int         Id   { get; set; }
+			[Column(Length = 10)]                                                  public JoinKeyText Text { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(JoinKeyFlagConverter))] public bool        Flag { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 36)]                     public Guid        Code { get; set; }
+		}
+
 		[Table]
 		sealed class KeyedParent
 		{
@@ -3883,47 +3894,77 @@ namespace Tests.Linq
 			[Column]                                                              public JoinKeyKind Kind   { get; set; }
 			[Column, ValueConverter(ConverterType = typeof(JoinKeyIdConverter))]  public JoinKeyId   Typed  { get; set; }
 			[Column(Length = 10), NotNull]                                        public string      Name   { get; set; } = null!;
-			[Column(Length = 10)]                                                 public JoinKeyText Text   { get; set; }
 			[Column(Precision = 10, Scale = 2)]                                   public decimal     Amount { get; set; }
+			[Column]                                                              public int?        Number { get; set; }
+			[Column]                                                              public int?        UpId   { get; set; }
+
+			[Association(ThisKey = nameof(UpId), OtherKey = nameof(Id), CanBeNull = true)]
+			public KeyedParent? Up { get; set; }
+
+			[Association(ThisKey = nameof(Guid), OtherKey = nameof(KeyedChild.Guid))]
+			public List<KeyedChild> ByGuid { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Date), OtherKey = nameof(KeyedChild.Date))]
+			public List<KeyedChild> ByDate { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Kind), OtherKey = nameof(KeyedChild.Kind))]
+			public List<KeyedChild> ByKind { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Number), OtherKey = nameof(KeyedChild.Number))]
+			public List<KeyedChild> ByNumber { get; set; } = null!;
 
 			public static KeyedParent[] Data =>
 			[
-				new() { Id = 1, Guid = TestData.Guid1, Date = new DateTime(2026, 5, 4), Kind = JoinKeyKind.First,  Typed = new(1), Name = "a", Text = JoinKeyText.First,  Amount = 1.5m },
-				new() { Id = 2, Guid = TestData.Guid2, Date = new DateTime(2026, 5, 5), Kind = JoinKeyKind.Second, Typed = new(2), Name = "b", Text = JoinKeyText.Second, Amount = 2.5m },
+				new() { Id = 1, Guid = TestData.Guid1, Date = new DateTime(2026, 5, 4), Kind = JoinKeyKind.First,  Typed = new(1), Name = "a", Amount = 1.5m, Number = 11 },
+				new() { Id = 2, Guid = TestData.Guid2, Date = new DateTime(2026, 5, 5), Kind = JoinKeyKind.Second, Typed = new(2), Name = "b", Amount = 2.5m, Number = 12, UpId = 1 },
 			];
 		}
 
 		[Table]
 		sealed class KeyedChild
 		{
-			[PrimaryKey]                                                          public int         Id     { get; set; }
-			[Column]                                                              public Guid?       Guid   { get; set; }
-			[Column]                                                              public DateTime    Date   { get; set; }
-			[Column]                                                              public JoinKeyKind Kind   { get; set; }
-			[Column, ValueConverter(ConverterType = typeof(JoinKeyIdConverter))]  public JoinKeyId   Typed  { get; set; }
-			[Column(Length = 10), NotNull]                                        public string      Name   { get; set; } = null!;
-			[Column(Length = 10)]                                                 public JoinKeyText Text   { get; set; }
-			[Column(Precision = 10, Scale = 2)]                                   public decimal     Amount { get; set; }
+			[PrimaryKey]                                                          public int         Id       { get; set; }
+			[Column]                                                              public Guid?       Guid     { get; set; }
+			[Column]                                                              public DateTime    Date     { get; set; }
+			[Column]                                                              public JoinKeyKind Kind     { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(JoinKeyIdConverter))]  public JoinKeyId   Typed    { get; set; }
+			[Column(Length = 10), NotNull]                                        public string      Name     { get; set; } = null!;
+			[Column(Precision = 10, Scale = 2)]                                   public decimal     Amount   { get; set; }
+			[Column]                                                              public int?        Number   { get; set; }
+			[Column]                                                              public int?        ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(KeyedParent.Id), CanBeNull = true)]
+			public KeyedParent? ParentById { get; set; }
 
 			[Association(ThisKey = nameof(Guid), OtherKey = nameof(KeyedParent.Guid), CanBeNull = true)]
 			public KeyedParent? Parent { get; set; }
+
+			[Association(ThisKey = nameof(Date), OtherKey = nameof(KeyedParent.Date), CanBeNull = true)]
+			public KeyedParent? ParentByDate { get; set; }
+
+			[Association(ThisKey = nameof(Kind), OtherKey = nameof(KeyedParent.Kind), CanBeNull = true)]
+			public KeyedParent? ParentByKind { get; set; }
+
+			[Association(ThisKey = nameof(Number), OtherKey = nameof(KeyedParent.Number), CanBeNull = true)]
+			public KeyedParent? ParentByNumber { get; set; }
 
 			public static KeyedChild[] Data =>
 			[
 				.. KeyedParent.Data.SelectMany(p => new[] { p.Id * 10, p.Id * 10 + 1 }, (p, id) => new KeyedChild
 				{
-					Id     = id,
-					Guid   = p.Guid,
-					Date   = p.Date,
-					Kind   = p.Kind,
-					Typed  = p.Typed,
-					Name   = p.Name,
-					Text   = p.Text,
-					Amount = p.Amount,
-					Parent = p,
+					Id       = id,
+					Guid     = p.Guid,
+					Date     = p.Date,
+					Kind     = p.Kind,
+					Typed    = p.Typed,
+					Name     = p.Name,
+					Amount   = p.Amount,
+					Number   = p.Number,
+					ParentId = p.Id,
+					Parent   = p,
 				}),
 				// Finds no parent by any of the keys.
-				new() { Id = 99, Guid = null, Date = new DateTime(2000, 1, 1), Kind = (JoinKeyKind)3, Typed = new(3), Name = "z", Text = JoinKeyText.First, Amount = 9m },
+				new() { Id = 99, Guid = null, Date = new DateTime(2000, 1, 1), Kind = (JoinKeyKind)3, Typed = new(3), Name = "z", Amount = 9m, Number = 13 },
 			];
 		}
 
@@ -3978,6 +4019,212 @@ namespace Tests.Linq
 			}
 		}
 
+		static int CountOf<T>(IEnumerable<T> items) => items.Count();
+
+		// A row that holds the key of a table row decides the rest of that row, and so what is reached from it.
+		[Test]
+		public void DistinctOfClientValueOverKeyedRow([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			Check(parents .Select(p => new KeyValueRow<int?> { Key = p.Id,       N = Describe(p.Kind) }),                             2);
+			Check(children.Select(c => new KeyValueRow<int?> { Key = c.ParentId, N = Describe(c.ParentById!.Kind) }),                 3);
+			Check(children.Select(c => new KeyValueRow<int?> { Key = c.ParentId, N = Describe(CountOf(c.ParentById!.ByGuid)) }),      3);
+			Check(children.Select(c => new KeyValueRow<int?> { Key = c.ParentId, N = Describe(c.ParentById!.Up!.Number) }),           3);
+			Check(children.Select(c => new KeyValueRow<int?> { Key = c.ParentId, N = Describe(CountOf(c.ParentById!.Up!.ByGuid)) }),  3);
+
+			// The key of the parent in between is not needed: its foreign key is.
+			Check(children.Select(c => new KeyValueRow<int?> { Key = c.ParentById!.UpId, N = Describe(CountOf(c.ParentById!.Up!.ByGuid)) }), 2);
+
+			// The other way round it decides nothing.
+			AssertNotConverted(() => children
+				.Select(c => new { c.ParentById!.Kind, N = Describe(c.ParentById!.Id) })
+				.Distinct()
+				.ToList());
+
+			static void Check(IQueryable<KeyValueRow<int?>> rows, int count)
+			{
+				var expected = rows
+					.ToList()
+					.Select(r => (r.Key, r.N))
+					.Distinct()
+					.OrderBy(r => r.Key)
+					.ToList();
+
+				expected.Count.ShouldBe(count);
+
+				rows
+					.Distinct()
+					.ToList()
+					.Select(r => (r.Key, r.N))
+					.OrderBy(r => r.Key)
+					.ShouldBe(expected);
+
+				rows
+					.Distinct()
+					.Count()
+					.ShouldBe(count);
+			}
+		}
+
+		// The association is keyed by another column than the primary key of the parent, so what the load reads is not that key.
+		[Test]
+		public void DistinctOfClientValueOverAssociationByOtherKey([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			Check(children.Select(c => new KeyValueRow<Guid?>       { Key = c.Guid,   N = Describe(CountOf(c.Parent!.ByGuid)) }));
+			Check(children.Select(c => new KeyValueRow<DateTime>    { Key = c.Date,   N = Describe(CountOf(c.ParentByDate!.ByDate)) }));
+			Check(children.Select(c => new KeyValueRow<JoinKeyKind> { Key = c.Kind,   N = Describe(CountOf(c.ParentByKind!.ByKind)) }));
+
+			// A key that can be NULL does not tell whether the parent is there.
+			Check(children.Select(c => new KeyValueRow<int?>        { Key = c.Number, N = Describe(CountOf(c.ParentByNumber!.ByNumber)) }));
+
+			// Neither does the value of a guard say more than the row does.
+			Check(children.Select(c => new KeyValueRow<Guid?>       { Key = c.Guid,   N = c.Parent == null ? "<0>" : Describe(CountOf(c.Parent.ByGuid)) }));
+
+			// The key of the parent is another matter: the row does not hold it.
+			AssertNotConverted(() => children
+				.Select(c => new { c.Guid, N = Describe(c.Parent!.Id) })
+				.Distinct()
+				.ToList());
+
+			static void Check<TKey>(IQueryable<KeyValueRow<TKey>> rows)
+			{
+				rows
+					.Distinct()
+					.ToList()
+					.Select(r => r.N)
+					.OrderBy(n => n)
+					.ShouldBe(["<0>", "<2>", "<2>"]);
+
+				rows
+					.Distinct()
+					.Count()
+					.ShouldBe(3);
+			}
+		}
+
+		// The row says whether the left-joined child is there, and with it whether the association of that child is.
+		[Test]
+		public void DistinctOfClientValueOverAssociationOfJoinedRow([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			var rows =
+				from p in parents
+				from c in children
+					.Where(c => c.Guid == p.Guid && c.Id > 19)
+					.DefaultIfEmpty()
+				select new { p.Guid, Key = c.Guid, N = Describe(CountOf(c.Parent!.ByGuid)), K = Describe((Guid?)c.Parent!.Guid) };
+
+			rows
+				.Distinct()
+				.ToList()
+				.OrderBy(r => r.N)
+				.Select(r => (r.Guid, r.Key, r.N, r.K))
+				.ShouldBe(
+				[
+					(TestData.Guid1, null,                  "<0>", "<>"),
+					(TestData.Guid2, (Guid?)TestData.Guid2, "<2>", $"<{TestData.Guid2}>"),
+				]);
+
+			rows
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+		}
+
+		// Here it does not: two children can hold the same key and only one of them be there, or the condition reads a column that
+		// the row does not hold.
+		[Test]
+		public void DistinctOfClientValueOverAssociationOfUndecidedRow([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			var joined =
+				from p in parents
+				from c in children
+					.Where(c => c.Guid == p.Guid && c.Id > 19)
+					.DefaultIfEmpty()
+				select new { p, c };
+
+			// NULL is both a child without a number and no child, and it finds the parents without a number for the former only.
+			AssertNotConverted(() => joined
+				.Select(r => new { r.c.Number, N = Describe(CountOf(r.c.ParentByNumber!.ByNumber)) })
+				.Distinct()
+				.ToList());
+
+			// Whether the child is there says Id, and the row holds nothing that decides it.
+			AssertNotConverted(() => joined
+				.Select(r => new { r.p.Kind, N = Describe(r.c == null) })
+				.Distinct()
+				.ToList());
+		}
+
+		// A count selects neither the key a collection is loaded by nor the join it comes from where the row decides them.
+		[Test]
+		public void DistinctCountLeavesOutEqualKeyOfType([DataSources(false)] string context)
+		{
+			using var db       = GetDataConnection(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			Check(children.Select(c => new
+			{
+				c.Guid,
+				K = c.Parent!.ByGuid
+					.Select(k => k.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new
+			{
+				c.Date,
+				K = c.ParentByDate!.ByDate
+					.Select(k => k.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new
+			{
+				c.Kind,
+				K = c.ParentByKind!.ByKind
+					.Select(k => k.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new { c.Guid, N = CountOf(c.Parent!.ByGuid) }));
+			Check(children.Select(c => new { c.Date, N = CountOf(c.ParentByDate!.ByDate) }));
+			Check(children.Select(c => new { c.Kind, N = CountOf(c.ParentByKind!.ByKind) }));
+
+			Check(children.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) }));
+
+			void Check<T>(IQueryable<T> rows)
+			{
+				rows
+					.Distinct()
+					.Count()
+					.ShouldBe(3);
+
+				var sql = db.LastQuery!;
+
+				DistinctColumns(sql)
+					.ShouldNotContain(",", customMessage: sql);
+
+				sql
+					.ShouldNotContain("JOIN", customMessage: sql);
+			}
+		}
+
 		// Two texts and two decimals can be equal for the server and still be written differently.
 		[Test]
 		public void DistinctOfClientValueOverJoinedKeyOfText([DataSources] string context)
@@ -3987,8 +4234,37 @@ namespace Tests.Linq
 			using var children = db.CreateLocalTable(KeyedChild.Data);
 
 			AssertNotConverted(() => MakeQuery(children, parents, c => c.Name,   p => p.Name).ToList());
-			AssertNotConverted(() => MakeQuery(children, parents, c => c.Text,   p => p.Text).ToList());
 			AssertNotConverted(() => MakeQuery(children, parents, c => c.Amount, p => p.Amount).ToList());
+
+			// A text is stored here too, whatever the type of the member is. The table is not there: the query is refused before.
+			var texts = db.GetTable<TextKeyRow>();
+
+			AssertNotConverted(() =>
+				(
+					from a in texts
+					join b in texts on a.Text equals b.Text
+					select new { a.Text, N = Describe(b.Text) }
+				)
+				.Distinct()
+				.ToList());
+
+			AssertNotConverted(() =>
+				(
+					from a in texts
+					join b in texts on a.Flag equals b.Flag
+					select new { a.Flag, N = Describe(b.Flag) }
+				)
+				.Distinct()
+				.ToList());
+
+			AssertNotConverted(() =>
+				(
+					from a in texts
+					join b in texts on a.Code equals b.Code
+					select new { a.Code, N = Describe(b.Code) }
+				)
+				.Distinct()
+				.ToList());
 		}
 
 		[Table]
