@@ -4790,5 +4790,38 @@ namespace Tests.Linq
 
 			AreEqual(expected, query);
 		}
+
+		[Table]
+		sealed class ConcatSizedRow
+		{
+			[PrimaryKey]                                                      public int     Id    { get; set; }
+			[Column]                                                          public char    Kind  { get; set; }
+			[Column(DataType = DataType.Char, Length = 1)]                    public char    Flag  { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 5)]                 public char    Mark  { get; set; }
+			[Column(DataType = DataType.Char, Length = 3, CanBeNull = false)] public string  Code  { get; set; } = null!;
+			[Column(Precision = 10, Scale = 2)]                               public decimal Price { get; set; }
+		}
+
+		[Test]
+		public void ConcatParameterBesideSizedColumn([DataSources] string context, [Values] bool inlineParameters)
+		{
+			var data = new[] { new ConcatSizedRow { Id = 1, Kind = 'M', Flag = 'A', Mark = 'B', Code = "abc", Price = 2.25m } };
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			db.InlineParameters = inlineParameters;
+
+			var kind  = 'F';
+			var flag  = 'G';
+			var mark  = 'H';
+			var code  = "xyz";
+			var price = 7.75m;
+			var query = tb
+				.Select(r => new { r.Id, r.Kind, r.Flag, r.Mark, r.Code, r.Price })
+				.Concat(tb.Select(r => new { Id = r.Id + 1, Kind = kind, Flag = flag, Mark = mark, Code = code, Price = price }));
+
+			AssertQuery(query);
+		}
 	}
 }

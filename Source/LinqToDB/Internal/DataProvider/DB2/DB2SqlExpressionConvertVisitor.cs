@@ -168,6 +168,15 @@ namespace LinqToDB.Internal.DataProvider.DB2
 				if (toType.SystemType == typeof(string) && argumentType.SystemType != typeof(string))
 					return new SqlFunction(cast.Type, "RTrim", new SqlFunction(MappingSchema.GetDbDataType(typeof(string)), "Char", argument));
 
+				// DB2 cannot pick an overload of CHAR(?, length), VARCHAR(?, length) or DECIMAL(?, precision, scale) for an
+				// untyped parameter marker.
+				if (QueryHelper.UnwrapNullablity(argument) is SqlParameter { IsQueryParameter: true }
+					&& (toType.Precision > 0
+						|| (toType.Length > 0 && toType.DataType is DataType.Char or DataType.NChar or DataType.VarChar or DataType.NVarChar)))
+				{
+					return cast;
+				}
+
 				if (toType.Length > 0)
 					return new SqlFunction(cast.Type, toType.DataType.ToString(), argument, new SqlValue(toType.Length));
 

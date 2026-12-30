@@ -457,7 +457,6 @@ namespace Tests.Linq
 			OptionalEqualNull,
 			Contains,
 			OptionalContains,
-			JoinValues,
 			Compiled,
 		}
 
@@ -484,7 +483,6 @@ namespace Tests.Linq
 			var none     = (ApiKind?)null;
 			var list     = new[] { ApiKind.Female };
 			var options  = new ApiKind?[] { ApiKind.Female, null };
-			var rows     = CreateRows();
 
 			string Compiled()
 			{
@@ -505,10 +503,6 @@ namespace Tests.Linq
 				FilterShape.OptionalEqualNull    => ("2",   Ids(tb.Where(r => r.OptionalKind == none))),
 				FilterShape.Contains             => ("2",   Ids(tb.Where(r => list.Contains(r.Kind)))),
 				FilterShape.OptionalContains     => ("1,2", Ids(tb.Where(r => options.Contains(r.OptionalKind)))),
-				FilterShape.JoinValues           => ("1,2", Ids(
-					from r in tb
-					join v in rows on r.Kind equals v.Kind
-					select r)),
 				FilterShape.Compiled             => ("1|2", Compiled()),
 				_                                => throw new InvalidOperationException(),
 			};
@@ -524,6 +518,31 @@ namespace Tests.Linq
 
 				return string.Join(",", ids);
 			}
+		}
+
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6719")]
+		public void JoinInMemoryRows([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context, CreateSchema());
+			using var text = db.CreateLocalTable(CreateTextRows());
+
+			var rows = new[]
+			{
+				new ApiRow { Id = 3, Kind = ApiKind.Female },
+				new ApiRow { Id = 4, Kind = ApiKind.Male   },
+			};
+
+			var query =
+				from r in db.GetTable<ApiRow>()
+				join v in rows on r.Kind equals v.Kind
+				orderby r.Id
+				select v.Id;
+
+			query
+				.ToArray()
+				.ShouldBe([4, 3]);
 		}
 
 		[Test]
@@ -558,8 +577,14 @@ namespace Tests.Linq
 		[Test]
 		public void SetOperationReadsBack([DataSources] string context)
 		{
+			var stored = new[]
+			{
+				new DbRow { Id = 1, Kind = DbKind.Male,   OptionalKind = DbKind.Female },
+				new DbRow { Id = 2, Kind = DbKind.Female, OptionalKind = null },
+			};
+
 			using var db = GetDataContext(context, CreateSchema());
-			using var text = db.CreateLocalTable(CreateTextRows());
+			using var kinds = db.CreateLocalTable(stored);
 
 			var tb = db.GetTable<ApiRow>();
 
