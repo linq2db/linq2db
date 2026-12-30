@@ -400,18 +400,20 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 				return result;
 			}
 
-			// trunc(double precision, int) does not exist, so a double truncates through numeric.
 			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
 			{
-				var factory     = translationContext.ExpressionFactory;
-				var resultType  = factory.GetDbDataType(methodCall.Type);
-				var decimalType = factory.GetDbDataType(typeof(decimal));
+				var factory    = translationContext.ExpressionFactory;
+				var resultType = factory.GetDbDataType(methodCall.Type);
 
+				// trunc(double precision, int) does not exist, and a cast to numeric keeps only 15 significant digits.
+				// The cast is mandatory because trunc(NULL) is ambiguous: PostgreSQL also has trunc(macaddr).
 				if (methodCall.Type != typeof(decimal?))
 				{
-					var truncated = factory.Function(decimalType, "Trunc", factory.Cast(value, decimalType), factory.Value(0));
+					var doubleValue = value is SqlCastExpression cast && cast.ToType.EqualsDbOnly(resultType)
+						? cast.MakeMandatory()
+						: factory.Cast(value, resultType, isMandatory: true);
 
-					return factory.Cast(truncated, resultType);
+					return factory.Function(resultType, "Trunc", doubleValue);
 				}
 
 				return factory.Function(resultType, "Trunc", value, factory.Value(0));

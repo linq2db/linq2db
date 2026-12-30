@@ -399,6 +399,12 @@ namespace LinqToDB.Internal.Linq.Builder
 							return true;
 						}
 
+						// Pure, but translated by a member translator, so it has no attribute that says so.
+						if (method.DeclaringType == typeof(Sql) && string.Equals(method.Name, nameof(Sql.Truncate), StringComparison.Ordinal))
+						{
+							return true;
+						}
+
 						if (method.DeclaringType != null)
 						{
 							if (method.GetExpressionAttribute(_mappingSchema) is { PreferServerSide: false, IsPure: true }

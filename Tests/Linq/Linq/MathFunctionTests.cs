@@ -2614,7 +2614,57 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// PostgreSQL truncates a double through decimal: a null must stay null there, on the client and in SQL.
+		// PostgreSQL only: its cast of a double to numeric keeps 15 significant digits, so the call must not go through it.
+		[Test]
+		public void SqlTruncateKeepsAllDigitsOfDouble([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, F =  4503599627370495.5, G =  4503599627370495.5 },
+				new TruncateValues { Id = 2, F = -4503599627370495.5, G = -4503599627370495.5 },
+				new TruncateValues { Id = 3, F =  123456789012345.67, G =  123456789012345.67 },
+				new TruncateValues { Id = 4, F =  12345678901234567 , G =  12345678901234567  },
+				new TruncateValues { Id = 5, F =  1e300             , G =  1e300              },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					SqlDouble  = Sql.Truncate(r.F),
+					MathDouble = Math.Truncate(r.G),
+				});
+
+			AssertQuery(query);
+		}
+
+		// PostgreSQL only: it cannot choose an overload for trunc(NULL).
+		[Test]
+		public void SqlTruncateOfNullDoubleLiteralIsNull([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				where p.ID == 1
+				select new { p.ID, Empty = Sql.AsSql((double?)null) } into r
+				select new
+				{
+					Direct = Sql.AsSql(Sql.Truncate(r.Empty)),
+					Cast   = Sql.AsSql(Sql.Truncate((double?)(decimal?)r.Empty)),
+				};
+
+			var row = query.Single();
+
+			row.Direct.ShouldBeNull();
+			row.Cast.ShouldBeNull();
+		}
+
+		// A null stays null, on the client and in SQL.
 		[Test]
 		public void SqlTruncateOfNullDoubleIsNull([DataSources] string context, [Values] bool preferClient)
 		{
@@ -2769,6 +2819,63 @@ namespace Tests.Linq
 			Assert.That(() => combined.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(refusal));
 		}
 
+		sealed class TruncateDoubles
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			[Column    ] public double? Tenths { get; set; }
+			[Column    ] public double? Plain  { get; set; }
+		}
+
+		// Tenths is stored multiplied by ten. Both providers truncate a double with a function of one argument. The columns are
+		// nullable, as the result of the call is: a converter is seen only through an expression of its column's type.
+		[Test]
+		public void SqlTruncateOfConvertedDoubleColumn([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL)] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TruncateDoubles>()
+				.Property(r => r.Tenths)
+				.HasConversion(v => v * 10, v => v / 10)
+				.Build();
+
+			var data = new[]
+			{
+				new TruncateDoubles { Id = 1, Tenths = 2, Plain = 2 },
+				new TruncateDoubles { Id = 2, Tenths = 3, Plain = 3 },
+			};
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable(data);
+
+			var projected =
+				from r in t
+				orderby r.Id
+				select new { r.Id, Truncated = Sql.Truncate(r.Tenths) };
+
+			AssertQuery(projected);
+
+			var compared =
+				from r in t
+				where Sql.Truncate(r.Tenths) == 2
+				select r.Id;
+
+			AssertQuery(compared);
+
+			var combined =
+				from r in t
+				where r.Tenths == Sql.Truncate(r.Plain)
+				select r.Id;
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(TruncateDoubles.Tenths),
+				nameof(TruncateDoubles.Plain));
+
+			Assert.That(() => combined.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(refusal));
+		}
+
 		// Only the parameter is checked: the comparison itself sets a stored value against an unconverted one. PostgreSQL, SQL Server
 		// and SQL CE build it; DuckDB, SQLite and Access refuse to combine the two columns.
 		[Test]
@@ -2827,6 +2934,43 @@ namespace Tests.Linq
 				.ToSqlQuery()
 				.Sql
 				.ShouldNotContain("1.7");
+		}
+
+		// The folded value of a literal argument is a literal too, not a parameter.
+		[Test]
+		public void SqlTruncateOfLiteralIsLiteral([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, D = 2.7m, F = 2.7, N = 2.7m, G = 2.7 },
+				new TruncateValues { Id = 2, D = 1.5m, F = 1.5, N = 1.5m, G = 1.5 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var queries = new[]
+			{
+				t.Where(r => r.N      > Sql.Truncate(2.7m)),
+				t.Where(r => r.N + 0m > Sql.Truncate(2.7m)),
+				t.Where(r => r.N      > Math.Truncate(2.7m)),
+				t.Where(r => r.N + 0m > Math.Truncate(2.7m)),
+				t.Where(r => r.G      > Sql.Truncate(2.7)),
+				t.Where(r => r.G      > Math.Truncate(2.7)),
+			};
+
+			foreach (var query in queries)
+			{
+				query
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+
+				query
+					.ToSqlQuery()
+					.Parameters
+					.ShouldBeEmpty();
+			}
 		}
 	}
 }
