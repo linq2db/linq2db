@@ -69,9 +69,9 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>
 		/// Set when a render whose parameter values are withheld needed the value of a parameter that takes it from the
 		/// query's arguments, for example to size a cast. Such a render is not valid for the values of any run. When the
-		/// statement is cached only because of a constant TAKE or SKIP
-		/// (<see cref="BasicSqlOptimizer.IsCachedForConstantTakeSkip"/>), the caller renders it with the values instead
-		/// and does not reuse the command; a statement cached for another reason keeps the command, as it always did.
+		/// statement, or another statement of the same concatenated command, is cached only because of a constant TAKE or
+		/// SKIP (<see cref="BasicSqlOptimizer.IsCachedForConstantTakeSkip"/>), the caller renders it with the values instead
+		/// and does not reuse the command; otherwise the command is kept, as it always was.
 		/// </summary>
 		internal bool NeededWithheldValue { get; set; }
 

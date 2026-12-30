@@ -4669,7 +4669,8 @@ namespace LinqToDB.Internal.SqlProvider
 		/// The value bound to <paramref name="parameter"/> for this render. A render whose values are withheld builds a
 		/// command that later runs reuse, so it has no value for a parameter that takes it from the query's arguments: reading
 		/// one marks the render (<see cref="OptimizationContext.NeededWithheldValue"/>), and the caller renders the statement
-		/// with the values instead when the statement is cached only because of a constant TAKE or SKIP. A builder whose text
+		/// with the values instead when the statement, or another statement of the same concatenated command, is cached only
+		/// because of a constant TAKE or SKIP. A builder whose text
 		/// depends on a parameter's value reads it through this method, not through <see cref="QueryHelper.GetParameterValue"/>.
 		/// </summary>
 		protected SqlParameterValue GetRenderValue(SqlParameter parameter)

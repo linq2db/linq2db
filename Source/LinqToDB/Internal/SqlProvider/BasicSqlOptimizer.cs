@@ -2341,7 +2341,9 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <see cref="IsParameterDependedQuery"/> lets it be cached, as its text cannot change, where it was rendered with the
 		/// values of each run before. That is a constant TAKE or SKIP that the provider takes as a parameter, and the sum of a
 		/// constant SKIP and TAKE on a provider that cannot skip rows. A render of such a statement that reads a value it does
-		/// not have renders with the values again; a statement cached for another reason keeps the command rendered without
+		/// not have renders with the values again. The statements of one concatenated command share that decision: when one of
+		/// them is cached only because of a constant TAKE or SKIP, a value read by any of them renders the whole command with
+		/// the values, and the command is not reused. A statement cached for another reason keeps the command rendered without
 		/// them.
 		/// </summary>
 		internal static bool IsCachedForConstantTakeSkip(SqlStatement statement, SqlProviderFlags flags)
