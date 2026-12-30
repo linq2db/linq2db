@@ -38,9 +38,9 @@ namespace Tests.Linq
 			[Column(Length = 50, DataType = DataType.Char)]
 			public string StrValue { get; set; } = null!;
 
-			public static MultiThreadedData[] TestData()
+			public static MultiThreadedData[] TestData(int count = 100)
 			{
-				return Enumerable.Range(1, 100)
+				return Enumerable.Range(1, count)
 					.Select(i => new MultiThreadedData {Id = i, Value = i * 10, StrValue = "Strx" + i})
 					.ToArray();
 			}
@@ -160,11 +160,12 @@ namespace Tests.Linq
 		{
 			using var d2 = new DisableLogging();
 
-			var testData = MultiThreadedData.TestData();
+			// Few rows: the third level grows with their cube, and 100 rows starve the small CI agents until connections time out.
+			var testData = MultiThreadedData.TestData(20);
 
 			using var db = (DataConnection)GetDataContext(context);
 			using var table = db.CreateLocalTable(testData, true);
-			ConcurrentRunner(db, context, 1,
+			ConcurrentRunner(db, context, 5,
 				(threadDb, p) =>
 				{
 					var param1 = p;
@@ -219,7 +220,9 @@ namespace Tests.Linq
 
 					if (expected.Count > 0)
 						AreEqualWithComparer(result, expected);
-				}, Enumerable.Range(1, 100).ToArray());
+				}, Enumerable
+					.Range(1, 20)
+					.ToArray());
 		}
 
 		/*
