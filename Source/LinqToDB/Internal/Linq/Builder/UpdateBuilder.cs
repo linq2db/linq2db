@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 
 using LinqToDB;
+using LinqToDB.Common;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
@@ -604,6 +605,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			return Expression.Convert(value, type);
 		}
 
+		static readonly MethodInfo _convertNumberMethodInfo = MemberHelper.MethodOfGeneric(() => ConvertNumber<int, int>(0));
+
+		/// <summary>
+		/// Converts a number computed on the client to <paramref name="type"/>, and throws when it is out of range. Through a
+		/// conversion without a method the parameter would keep the type of <paramref name="value"/>, and YDB rejects a long
+		/// for an int column.
+		/// </summary>
+		static Expression ConvertNumberValue(Expression value, Type type)
+		{
+			var from = value.Type.UnwrappedNullableType;
+			var to   = type.UnwrappedNullableType;
+
+			return from == to
+				? ConvertSetterValue(value, type)
+				: Expression.Convert(value, type, _convertNumberMethodInfo.MakeGenericMethod(from, to));
+		}
+
+		static TTo ConvertNumber<TFrom, TTo>(TFrom value)
+		{
+			return Convert<TFrom, TTo>.From(value);
+		}
+
 		static void ParseSet(
 			ExpressionBuilder           builder,
 			IBuildContext               buildContext,
@@ -630,7 +653,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			while (EntityBuilderParser.TryUnwrapFieldSelector(fieldExpression, out var inner))
 			{
 				if (inner.Type != fieldExpression.Type)
-					valueExpression = ConvertSetterValue(valueExpression, inner.Type);
+				{
+					valueExpression = IsNumber(fieldExpression.Type) && IsNumber(inner.Type) && builder.CanBeEvaluatedOnClient(valueExpression)
+						? ConvertNumberValue(valueExpression, inner.Type)
+						: ConvertSetterValue(valueExpression, inner.Type);
+				}
 
 				fieldExpression = inner;
 			}

@@ -1528,6 +1528,58 @@ namespace Tests.Linq
 			result.ShouldBe([6, 5]);
 		}
 
+		sealed class TenfoldConverter() : ValueConverter<int, int>(v => v * 10, v => v / 10, false);
+
+		[Table]
+		sealed class CodedRate
+		{
+			[PrimaryKey]                                                       public int   Id     { get; set; }
+			[Column]                                                           public short Code   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(TenfoldConverter))] public int   Scaled { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void BoxedValueOfSelectorTypeInUpdateSetterOfConvertedColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new CodedRate { Id = 1, Code = 1, Scaled = 1 }]);
+
+			object code   = 5;
+			object scaled = 6L;
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => (object)(int)x.Code, code)
+				.Set(x => (object)(long)x.Scaled, scaled)
+				.Update();
+
+			var row = tb.Single();
+
+			row.Code.ShouldBe((short)5);
+			row.Scaled.ShouldBe(6);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void BoxedValueOfSelectorTypeInInsertValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<CodedRate>();
+
+			object code   = 5;
+			object scaled = 6L;
+
+			tb
+				.Value(x => x.Id, 1)
+				.Value(x => (object)(int)x.Code, code)
+				.Value(x => (object)(long)x.Scaled, scaled)
+				.Insert();
+
+			var row = tb.Single();
+
+			row.Code.ShouldBe((short)5);
+			row.Scaled.ShouldBe(6);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void SqlPropertyOfNarrowerTypeInUpdateSetterOfColumnType([DataSources] string context)
 		{
