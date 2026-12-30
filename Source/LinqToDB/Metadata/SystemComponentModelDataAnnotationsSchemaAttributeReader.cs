@@ -42,6 +42,7 @@ namespace LinqToDB.Metadata
 					}
 				}
 
+				// Schema property takes precedence over the schema part of Name
 				if (t.Schema != null)
 					attr.Schema = t.Schema;
 
