@@ -373,8 +373,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						var canBeNull = info is { IsGroupBy: true, IsEmptyGroupBy: false } && !hasFilter ? (bool?)null : true;
 
 						// MIN/MAX over a boolean is invalid well beyond the SupportsBooleanType == false set
-						// (MAX(bit), max(boolean), ...), so the flag is folded into 1/0 and the function typed as
-						// int. Done here, where the function's semantics are known, rather than late in the
+						// (MAX(bit), max(boolean), ...), so the flag is folded into 1/0 (NULL kept, see
+						// QueryHelper.FoldMinMaxBooleanOperand) and the function typed as int. Done here, where the function's semantics are known, rather than late in the
 						// convert visitor: the argument then reaches SqlExpressionConvertVisitor as a value
 						// expression, so the generic boolean-argument wrapping has nothing left to fold and the
 						// two mechanisms cannot interfere.
@@ -390,21 +390,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 							functionType = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
 
-							if (argumentValue is ISqlPredicate predicate)
-							{
-								argumentValue = factory.Condition(predicate, factory.Value(functionType, 1), factory.Value(functionType, 0));
-							}
-							else
-							{
-								var flag = factory.Condition(new SqlPredicate.Expr(argumentValue), factory.Value(functionType, 1), factory.Value(functionType, 0));
-
-								// A NULL operand must stay NULL, so that MIN/MAX skip it as they do for any other type:
-								// folded into 0 it would win MIN against a true and decide MAX of a group with no value.
-								// The IS NULL test is dropped again when the operand cannot be NULL.
-								argumentValue = isNullable
-									? factory.Condition(factory.IsNull(argumentValue), factory.Null(functionType), flag)
-									: flag;
-							}
+							argumentValue = QueryHelper.FoldMinMaxBooleanOperand(argumentValue, functionType, isNullable);
 						}
 
 						var fn = factory.Function(functionType, functionName,

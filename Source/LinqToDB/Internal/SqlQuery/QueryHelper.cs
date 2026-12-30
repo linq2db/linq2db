@@ -2238,6 +2238,96 @@ namespace LinqToDB.Internal.SqlQuery
 			return expr.CanBeNullable(nullabilityContext);
 		}
 
+		/// <summary>
+		/// Folds a boolean into a value that keeps its third state: <c>CASE WHEN p THEN t WHEN &lt;p is false&gt; THEN f END</c>,
+		/// so an UNKNOWN reaches ELSE NULL. The optimizer reduces it to <c>CASE WHEN p THEN t ELSE f END</c> where p cannot be
+		/// UNKNOWN in its query.
+		/// </summary>
+		/// <param name="type">The type of the value.</param>
+		/// <param name="predicate">The predicate of the true item.</param>
+		/// <param name="copy">A copy of the same predicate for the false item, so that a reduction made in place in one of
+		/// them does not reach the other.</param>
+		/// <param name="trueValue">The value for true.</param>
+		/// <param name="falseValue">The value for false.</param>
+		/// <returns>The folded value.</returns>
+		internal static SqlCaseExpression FoldBooleanKeepingUnknown(DbDataType type, ISqlPredicate predicate, ISqlPredicate copy, ISqlExpression trueValue, ISqlExpression falseValue)
+		{
+			return new SqlCaseExpression(
+				type,
+				new SqlCaseExpression.CaseItem[]
+				{
+					new(predicate, trueValue),
+					new(NegateForFold(copy), falseValue),
+				},
+				new SqlValue(type, null));
+		}
+
+		/// <summary>
+		/// Whether <paramref name="element"/> has the shape <see cref="FoldBooleanKeepingUnknown"/> builds.
+		/// </summary>
+		/// <param name="element">The CASE to check.</param>
+		/// <returns><see langword="true"/> for a three-valued fold of a boolean.</returns>
+		internal static bool IsFoldKeepingUnknown(SqlCaseExpression element)
+		{
+			return element is { Cases: [var whenTrue, var whenFalse], ElseExpression: null or SqlValue { Value: null } }
+				&& whenFalse.Condition.Equals(NegateForFold(whenTrue.Condition), SqlExtensions.DefaultComparer);
+		}
+
+		/// <summary>
+		/// The false item of the three-valued fold: the predicate is FALSE, so an UNKNOWN still reaches ELSE NULL. A plain
+		/// <see cref="SqlPredicate.Not"/> would be inverted with C# semantics, which counts NULL as not true.
+		/// </summary>
+		/// <param name="predicate">The predicate of the true item.</param>
+		/// <returns>The predicate of the false item.</returns>
+		internal static ISqlPredicate NegateForFold(ISqlPredicate predicate)
+		{
+			return predicate switch
+			{
+				SqlPredicate.IsTrue isTrue                                      => new SqlPredicate.IsTrue(isTrue.Expr1, isTrue.TrueValue, isTrue.FalseValue, isTrue.WithNull, !isTrue.IsNot),
+				SqlSearchCondition { Predicates: [SqlPredicate.IsTrue single] } => NegateForFold(single),
+				_                                                               => new SqlPredicate.Not(predicate),
+			};
+		}
+
+		/// <summary>
+		/// Folds the boolean operand of MIN or MAX into 1/0, for providers that cannot aggregate a boolean.
+		/// </summary>
+		/// <remarks>
+		/// With <paramref name="keepNull"/> a NULL or UNKNOWN operand folds to NULL, so the aggregate skips it as it skips a
+		/// NULL of any other type; folded into 0 it would win MIN against a true and decide MAX of a group with no value.
+		/// What decides is whether the operand can be NULL or UNKNOWN in its query, which the optimizer knows: <c>!x.Value</c>
+		/// is a predicate that can be UNKNOWN, <c>(bool?)x.Flag</c> a value that cannot be NULL. The NULL test is written in
+		/// the form the optimizer drops for an operand that cannot be NULL or UNKNOWN: IS NULL for a value, as in
+		/// <c>ConvertBooleanToCase</c>, and the three-valued fold for a predicate. A value is not given the three-valued
+		/// fold: the NOT of its false item would be lowered with C# semantics, which count NULL as not true.
+		/// </remarks>
+		/// <param name="operand">The aggregated boolean: a predicate or a value.</param>
+		/// <param name="type">The integer type of the folded operand.</param>
+		/// <param name="keepNull">Whether the aggregate's result can be NULL.</param>
+		/// <returns>The integer operand.</returns>
+		internal static ISqlExpression FoldMinMaxBooleanOperand(ISqlExpression operand, DbDataType type, bool keepNull)
+		{
+			var one  = new SqlValue(type, 1);
+			var zero = new SqlValue(type, 0);
+
+			if (operand is ISqlPredicate predicate)
+			{
+				if (!keepNull)
+					return new SqlConditionExpression(predicate, one, zero);
+
+				var copy = predicate.Clone(static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource))!;
+
+				return FoldBooleanKeepingUnknown(type, predicate, copy, one, zero);
+			}
+
+			var flag = new SqlConditionExpression(new SqlPredicate.Expr(operand), one, zero);
+
+			if (!keepNull)
+				return flag;
+
+			return new SqlConditionExpression(new SqlPredicate.IsNull(operand, false), new SqlValue(type, null), flag);
+		}
+
 		public static bool IsPredicate(this ISqlExpression expr)
 		{
 			return expr is ISqlPredicate or SqlParameterizedExpressionBase { IsPredicate: true };

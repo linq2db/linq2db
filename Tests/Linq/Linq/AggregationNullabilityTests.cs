@@ -327,6 +327,8 @@ namespace Tests.Linq
 
 		#region Min / Max over nullable boolean
 
+		// The tests below store NULL in a boolean column: Sybase has no nullable bit, and Access reads a NULL Yes/No value
+		// back as false.
 		[Table]
 		sealed class NullableBoolTable
 		{
@@ -349,7 +351,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void MinMaxNullableBoolGroupBy([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void MinMaxNullableBoolGroupBy([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(NullableBoolTable.Data);
@@ -358,19 +360,19 @@ namespace Tests.Linq
 				from t in table
 				group t by t.Group into g
 				orderby g.Key
-				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value) };
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value), MinNot = g.Min(x => !x.Value), MaxNot = g.Max(x => !x.Value) };
 
 			var expected =
 				from t in NullableBoolTable.Data
 				group t by t.Group into g
 				orderby g.Key
-				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value) };
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value), MinNot = g.Min(x => !x.Value), MaxNot = g.Max(x => !x.Value) };
 
 			AreEqual(expected, query);
 		}
 
 		[Test]
-		public void MinMaxNullableBoolAllNull([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void MinMaxNullableBoolAllNull([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(NullableBoolTable.Data);
@@ -384,7 +386,7 @@ namespace Tests.Linq
 
 		// A NOT NULL column cast to bool? keeps the plain fold: the IS NULL test is dropped.
 		[Test]
-		public void MinMaxBoolCastToNullable([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void MinMaxBoolCastToNullable([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(NullableBoolTable.Data);
@@ -406,7 +408,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void MaxNullableBoolPivot([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void MaxNullableBoolPivot([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(NullableBoolTable.Data);
@@ -424,6 +426,53 @@ namespace Tests.Linq
 			cells["G3"].ShouldBe(true);
 			cells["G4"].ShouldBe(true);
 			cells["G5"].ShouldBeNull();
+		}
+
+		[Test]
+		public void MaxNullableBoolFiltered([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Where(x => x.Id > 2).Max(x => x.Value), Min = g.Where(x => x.Id > 2).Min(x => x.Value) };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Where(x => x.Id > 2).Max(x => x.Value), Min = g.Where(x => x.Id > 2).Min(x => x.Value) };
+
+			AreEqual(expected, query);
+		}
+
+		// A NOT NULL column read through LEFT JOIN is NULL for a row with no match.
+		[Test]
+		public void MaxBoolLeftJoin([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+			using var outer = db.CreateLocalTable(Outer.Data);
+
+			var query =
+				from o in outer
+				from t in table.Where(t => t.Group == o.Group).DefaultIfEmpty()
+				group t by o.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Max(x => (bool?)x!.Flag), Min = g.Min(x => (bool?)x!.Flag) };
+
+			var result = query.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Key.ShouldBe(1);
+			result[0].Max.ShouldBe(false);
+			result[0].Min.ShouldBe(false);
+			result[1].Key.ShouldBe(99);
+			result[1].Max.ShouldBeNull();
+			result[1].Min.ShouldBeNull();
 		}
 
 		#endregion
