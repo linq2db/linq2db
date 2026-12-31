@@ -385,6 +385,8 @@ namespace LinqToDB.Internal.DataProvider
 
 			foreach (var item in source)
 			{
+				helper.RemoveSentText();
+
 				helper.LastRowParameterIndex = helper.ParameterIndex;
 				helper.LastRowStringIndex    = helper.StringBuilder.Length;
 				addFunction(helper, item!, from);
@@ -402,7 +404,7 @@ namespace LinqToDB.Internal.DataProvider
 
 					finishFunction(helper);
 
-					if (!helper.Execute())
+					if (!helper.ExecuteBatch())
 					{
 						if (!helper.SuppressCloseAfterUse)
 							CloseConnectionIfNecessary(helper.OriginalContext);
@@ -412,6 +414,7 @@ namespace LinqToDB.Internal.DataProvider
 
 					if (needRemove && !isSingle)
 					{
+						helper.RemoveSentText();
 						addFunction(helper, item!, from);
 					}
 				}
@@ -420,7 +423,7 @@ namespace LinqToDB.Internal.DataProvider
 			if (helper.CurrentCount > 0)
 			{
 				finishFunction(helper);
-				helper.Execute();
+				helper.ExecuteBatch();
 			}
 
 			if (!helper.SuppressCloseAfterUse)
@@ -452,6 +455,8 @@ namespace LinqToDB.Internal.DataProvider
 
 			foreach (var item in source)
 			{
+				helper.RemoveSentText();
+
 				helper.LastRowParameterIndex = helper.ParameterIndex;
 				helper.LastRowStringIndex    = helper.StringBuilder.Length;
 				addFunction(helper, item!, from);
@@ -469,7 +474,7 @@ namespace LinqToDB.Internal.DataProvider
 					}
 
 					finishFunction(helper);
-					if (!await helper.ExecuteAsync(cancellationToken).ConfigureAwait(false))
+					if (!await helper.ExecuteBatchAsync(cancellationToken).ConfigureAwait(false))
 					{
 						if (!helper.SuppressCloseAfterUse)
 							await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
@@ -479,6 +484,7 @@ namespace LinqToDB.Internal.DataProvider
 
 					if (needRemove && !isSingle)
 					{
+						helper.RemoveSentText();
 						addFunction(helper, item!, from);
 					}
 				}
@@ -487,7 +493,7 @@ namespace LinqToDB.Internal.DataProvider
 			if (helper.CurrentCount > 0)
 			{
 				finishFunction(helper);
-				await helper.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+				await helper.ExecuteBatchAsync(cancellationToken).ConfigureAwait(false);
 			}
 
 			if (!helper.SuppressCloseAfterUse)
@@ -537,6 +543,8 @@ namespace LinqToDB.Internal.DataProvider
 
 			await foreach (var item in source.ConfigureAwait(false).WithCancellation(cancellationToken))
 			{
+				helper.RemoveSentText();
+
 				helper.LastRowParameterIndex = helper.ParameterIndex;
 				helper.LastRowStringIndex    = helper.StringBuilder.Length;
 				addFunction(helper, item!, from);
@@ -554,7 +562,7 @@ namespace LinqToDB.Internal.DataProvider
 					}
 
 					finishFunction(helper);
-					if (!await helper.ExecuteAsync(cancellationToken).ConfigureAwait(false))
+					if (!await helper.ExecuteBatchAsync(cancellationToken).ConfigureAwait(false))
 					{
 						if (!helper.SuppressCloseAfterUse)
 							await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
@@ -564,6 +572,7 @@ namespace LinqToDB.Internal.DataProvider
 
 					if (needRemove && !isSingle)
 					{
+						helper.RemoveSentText();
 						addFunction(helper, item!, from);
 					}
 				}
@@ -572,7 +581,7 @@ namespace LinqToDB.Internal.DataProvider
 			if (helper.CurrentCount > 0)
 			{
 				finishFunction(helper);
-				await helper.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+				await helper.ExecuteBatchAsync(cancellationToken).ConfigureAwait(false);
 			}
 
 			if (!helper.SuppressCloseAfterUse)
