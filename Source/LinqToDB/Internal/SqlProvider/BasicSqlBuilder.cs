@@ -4872,9 +4872,13 @@ namespace LinqToDB.Internal.SqlProvider
 
 					using var sb = Pools.StringBuilder.Allocate();
 
-					BuildObjectName(sb.Value, tableName, tbl.SqlTableType == SqlTableType.Function ? ConvertType.NameToProcedure : ConvertType.NameToQueryTable, true, tbl.TableOptions, withoutSuffix: withoutSuffix);
+					var isExpression = !ignoreTableExpression && tbl.SqlTableType == SqlTableType.Expression;
 
-					if (!ignoreTableExpression && tbl.SqlTableType == SqlTableType.Expression)
+					// an expression without {0} doesn't use the name, which may be one the provider cannot write
+					if (!isExpression || tbl.Expression!.Contains("{0", StringComparison.Ordinal))
+						BuildObjectName(sb.Value, tableName, tbl.SqlTableType == SqlTableType.Function ? ConvertType.NameToProcedure : ConvertType.NameToQueryTable, true, tbl.TableOptions, withoutSuffix: withoutSuffix);
+
+					if (isExpression)
 					{
 						var values = new object[2 + (tbl.TableArguments?.Length ?? 0)];
 
@@ -4980,7 +4984,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// Bracket-delimits a name, doubling a closing bracket inside it so the name cannot terminate
-		/// early. Shared by the T-SQL family, which all quote this way.
+		/// early. Used by SQL CE and Sybase; SQL Server delimits through <c>SqlServerTools.QuoteIdentifier</c>.
 		/// </summary>
 		protected static StringBuilder DelimitWithBrackets(StringBuilder sb, string value)
 		{

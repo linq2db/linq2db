@@ -137,9 +137,9 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			{
 				sb.Append(chr);
 
-				// duplicate quote character
-				if (chr == IDENTIFIER_QUOTE)
-					sb.Append(IDENTIFIER_QUOTE);
+				// duplicate the quote character and the backslash, which is an escape character inside quotes
+				if (chr is IDENTIFIER_QUOTE or '\\')
+					sb.Append(chr);
 			}
 
 			sb.Append(IDENTIFIER_QUOTE);

@@ -210,7 +210,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 				// as before rather than refused like an identifier.
 				case ConvertType.NameToDatabase  :
 					if (value.Length > 0 && value[0] == '[')
-							return sb.Append(value);
+						return sb.Append(value);
 
 					return sb.Append('[').Append(value).Append(']');
 

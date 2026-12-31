@@ -40,8 +40,9 @@ namespace LinqToDB.Internal.DataProvider.Access
 		}
 
 		/// <summary>
-		/// The ODBC driver rewrites a double quote inside a bracketed name before parsing it
-		/// (<c>[Say "Hi"]</c> reaches the engine as <c>[Say [Hi]]</c>), so such a name is refused here.
+		/// The ODBC driver misreads a double quote inside a bracketed name: a pair reaches the engine as brackets
+		/// (<c>[Say "Hi"]</c> as <c>[Say [Hi]]</c>), and with a single one a statement with parameters fails.
+		/// Such a name is refused, although a statement without parameters can run with a single one.
 		/// </summary>
 		protected override StringBuilder DelimitIdentifier(StringBuilder sb, string value)
 		{

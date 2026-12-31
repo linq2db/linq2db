@@ -323,11 +323,22 @@ namespace LinqToDB.Internal.SchemaProvider
 						{
 							if (!procedure.IsResultDynamic && (!procedure.IsFunction || procedure.IsTableFunction) && options.LoadProcedure(procedure))
 							{
-								var commandText = sqlProvider.BuildObjectName(
-									new (),
-									new (procedure.ProcedureName, Database: procedure.CatalogName, Schema: procedure.SchemaName, Package: procedure.PackageName)).ToString();
+								string? commandText = null;
 
-								LoadProcedureTableSchema(dataConnection, options, procedure, commandText, tables);
+								try
+								{
+									commandText = sqlProvider.BuildObjectName(
+										new (),
+										new (procedure.ProcedureName, Database: procedure.CatalogName, Schema: procedure.SchemaName, Package: procedure.PackageName)).ToString();
+								}
+								catch (LinqToDBException ex)
+								{
+									// the SQL builder refuses a name it cannot write; the other procedures still load
+									procedure.ResultException = ex;
+								}
+
+								if (commandText != null)
+									LoadProcedureTableSchema(dataConnection, options, procedure, commandText, tables);
 							}
 
 							options.ProcedureLoadingProgress(procedures.Count, current++);

@@ -241,14 +241,16 @@ namespace LinqToDB.Internal.DataProvider.DB2
 			if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.None)
 				return false;
 
-			// A caseless script - CJK, Hangul, Thai - is neither upper nor lower, so it used to slip
-			// past this test and go out bare even though Db2's ordinary identifier alphabet is
-			// A-Z 0-9 _ @ # $. Quoting it is safe precisely because it has no case for Db2 to fold,
-			// so the quoted and folded forms resolve to the same name.
-			return ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote
-				|| value.StartsWith('_')
-				|| char.IsDigit(value[0])
-				|| value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c) || c > 127);
+			if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote || value.StartsWith('_') || char.IsDigit(value[0]))
+				return true;
+
+			// TableName("SCHEMA.TABLE") is two parts, and a part can carry its own quotes. Quoting makes them one name,
+			// so only a letter that Db2 would fold, or white space, asks for it.
+			if (convertType is not (ConvertType.NameToQueryField or ConvertType.NameToQueryFieldAlias) && value.Contains('.', StringComparison.Ordinal))
+				return value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c));
+
+			// Db2 reads only these bare: it folds a lowercase letter and reads A-B as a subtraction.
+			return value.Any(c => c is not ((>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '@' or '#' or '$'));
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
