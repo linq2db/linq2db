@@ -867,6 +867,8 @@ namespace Tests.Linq
 				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && !r.Never && (r.Never || l.Id > 0), (l, r) => l.Id),
 				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && (!r.Always || l.Id > 0) && r.Always, (l, r) => l.Id),
 				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && r.Always && (!r.Always || l.Id > 0), (l, r) => l.Id),
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && (r.Never ? l.Id > 9 : l.Id > 0) && !r.Never, (l, r) => l.Id),
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && !r.Never && (r.Never ? l.Id > 9 : l.Id > 0), (l, r) => l.Id),
 				tb
 					.LeftJoin(selected, (l, r) => r.Id == l.Id && (r.Never || l.Id > 0) && !r.Never, (l, r) => new { l.Id, Joined = (int?)r.Id })
 					.Where(r => r.Joined != null)
@@ -879,6 +881,36 @@ namespace Tests.Linq
 					.ToArray()
 					.ShouldBe([2, 4, 5, 6], ignoreOrder: true, customMessage: query.Expression.ToString());
 			}
+		}
+
+		// A conditional takes its second branch for UNKNOWN.
+		[Test]
+		public void OppositeComparisonsInConditional(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var always = tb
+				.Where(r => (r.A == 3 || r.A != 3) ? r.Id > 1 : r.Id == 1);
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
+			var notNever = tb
+				.Where(r => !(r.A == 3 && r.A != 3) ? r.Id > 1 : r.Id == 1);
+#pragma warning restore MA0213
+			var never = tb
+				.Where(r => (r.A == 3 && r.A != 3) ? r.Id == 1 : r.Id > 1);
+			var nullBranch = tb
+				.Where(r => ((r.A == 3 && r.A != 3) ? 1 : (int?)null) == null);
+
+			SelectIds(always)
+				.ShouldBe([1, 2, 4, 5, 6]);
+			SelectIds(notNever)
+				.ShouldBe([1, 2, 4, 5, 6]);
+			SelectIds(never)
+				.ShouldBe([2, 3, 4, 5, 6]);
+			SelectIds(nullBranch)
+				.ShouldBe([1, 2, 3, 4, 5, 6]);
 		}
 
 		[Test]
@@ -1145,6 +1177,9 @@ namespace Tests.Linq
 #pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
 				(tb.Where(r => !(r.Id > 4 && !(r.A == 3 && r.A != 3))),         [1, 2, 3, 4]),
 #pragma warning restore MA0213
+				(tb.Where(r => (r.A == 3 && r.A != 3) ? r.Id == 1 : r.Id == 2), [2]),
+				(tb.Where(r => !(r.A == 3 || r.A != 3) ? r.Id == 1 : r.Id == 2), [2]),
+				(tb.Where(r => (r.A == 3 && r.A != 3) ? r.B == 1 : (r.B == 2 && r.B != 2)), []),
 				// the pair is complete only in the join condition
 				(
 					from l in tb
@@ -1190,6 +1225,36 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBeEmpty();
 
+			var branches = tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id == 1 ? 10 : (r.A == 3 && r.A != 3) ? 20 : r.Id == 2 ? 30 : 40);
+
+			branches
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("<>");
+			branches
+				.ToArray()
+				.ShouldBe([10, 30, 40, 40, 40, 40]);
+
+			// this pair is complete only when the branches are one CASE already
+			var lateBranches = tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id == 1 ? 10 : ((r.A == 3 || anyValue) && r.A != 3) ? 20 : r.Id == 2 ? 30 : 40);
+
+			// LikeClr has added its IS NULL by then, and the pair stays
+			if (compareNulls != CompareNulls.LikeClr)
+			{
+				lateBranches
+					.ToSqlQuery()
+					.Sql
+					.ShouldNotContain("<>");
+			}
+
+			lateBranches
+				.ToArray()
+				.ShouldBe([10, 30, 40, 40, 40, 40]);
+
 			// Having puts the pair into HAVING from the start, Where would move it there after the fold
 			var having = tb
 				.GroupBy(r => r.B)
@@ -1203,6 +1268,43 @@ namespace Tests.Linq
 			having
 				.ToArray()
 				.ShouldBeEmpty();
+		}
+
+		// The optimizer decides this for every provider alike, so only DuckDB and PostgreSQL are checked, which have a FILTER.
+		[Test]
+		public void OppositeComparisonsFoldInAggregateFilter(
+			[IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL95Plus)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]                 CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var folded =
+				from r in tb
+				orderby r.Id
+				select Sql.Window.Count(w => w
+					.Filter(r.Id == 2 || (r.A == 3 && r.A != 3))
+					.OrderBy(r.Id));
+			var kept =
+				from r in tb
+				orderby r.Id
+				select Sql.Window.Count(w => w
+					.Filter(r.A == 3 || r.A != 3)
+					.OrderBy(r.Id));
+
+			var sql = folded
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("FILTER");
+			sql.ShouldNotContain("<>");
+
+			folded
+				.ToArray()
+				.ShouldBe([0, 1, 1, 1, 1, 1]);
+			kept
+				.ToArray()
+				.ShouldBe([0, 1, 1, 2, 3, 4]);
 		}
 
 		// The optimizer decides this for every provider alike, so only DuckDB and PostgreSQL are checked, which have a MERGE.
@@ -1246,6 +1348,44 @@ namespace Tests.Linq
 				.ShouldBe([2, 4, 5, 6]);
 		}
 
+		// Only DuckDB and PostgreSQL are checked, which have a MERGE and write a case-insensitive search as ILIKE.
+		[Test]
+		public void OppositeComparisonsBesideCaseInsensitiveSearch(
+			[IncludeDataSources(TestProvName.AllDuckDB, TestProvName.AllPostgreSQL15Plus)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataConnection(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var anyValue = false;
+
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
+			var where = tb
+				.Where(r => !(r.Text!.StartsWith("A", StringComparison.OrdinalIgnoreCase)
+					&& !((r.A == 3 || anyValue) && r.A != 3)));
+			var conditional = tb
+				.Where(r => !(r.Text!.StartsWith("A", StringComparison.OrdinalIgnoreCase)
+					&& !((r.A == 3 || anyValue) && r.A != 3)) ? r.Id > 0 : r.Id < 0);
+
+			SelectIds(where)
+				.ShouldBe([5]);
+			SelectIds(conditional)
+				.ShouldBe([5]);
+
+			tb
+				.Merge()
+				.Using(tb)
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatchedAnd(
+					(t, s) => !(s.Text!.StartsWith("A", StringComparison.OrdinalIgnoreCase) && !(s.A == 3 && s.A != 3)),
+					(t, s) => new OppositeRow { B = 0 })
+				.Merge();
+#pragma warning restore MA0213
+
+			SelectIds(tb.Where(r => r.B == 0))
+				.ShouldBe([5]);
+		}
+
 		// The optimizer decides this for every provider alike, so only SQLite and PostgreSQL are checked, whose upsert has a condition.
 		[Test]
 		public void OppositeComparisonsFoldInUpsert(
@@ -1262,6 +1402,9 @@ namespace Tests.Linq
 				((t, s) => !(t.A == 3 || t.A != 3),              true),
 				((t, s) => t.Id == 7 || (t.A == 3 && t.A != 3),  false),
 				((t, s) => t.Id == 7 && !(t.A == 3 || t.A != 3), true),
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is under test
+				((t, s) => !(t.Id < 5 && !(t.A == 3 && t.A != 3)), false),
+#pragma warning restore MA0213
 			];
 
 			foreach (var (condition, isFalse) in conditions)
@@ -1275,6 +1418,7 @@ namespace Tests.Linq
 				sql.ShouldContain("ON CONFLICT");
 				sql.ShouldNotContain("<>",    customMessage: condition.ToString());
 				sql.ShouldNotContain("1 = 1", customMessage: condition.ToString());
+				sql.ShouldNotContain("NOT",   customMessage: condition.ToString());
 				sql
 					.Contains("1 = 0")
 					.ShouldBe(isFalse, condition.ToString());

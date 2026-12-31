@@ -160,13 +160,7 @@ namespace LinqToDB.Internal.SqlProvider
 			_enclosingDeferPredicateReduce = saveEnclosingDefer;
 			_isFilterChild                 = saveIsFilterChild;
 
-			if (_isFilterChild && _keptOpposites != null && newElement is SqlSearchCondition condition)
-			{
-				return (SqlSearchCondition?)FoldOppositesInFilter(condition, _keptOpposites, isNegated: false)
-					?? new SqlSearchCondition(false, canBeUnknown: null, SqlPredicate.False);
-			}
-
-			return newElement;
+			return _isFilterChild && newElement is SqlSearchCondition condition ? FoldOppositesInFilter(condition) : newElement;
 		}
 
 		/// <summary>
@@ -225,6 +219,21 @@ namespace LinqToDB.Internal.SqlProvider
 			var newElement = base.VisitSqlJoinedTable(element);
 
 			NullabilityContext = saveNullabilityContext;
+
+			return newElement;
+		}
+
+		protected internal override IQueryElement VisitSqlExtendedFunction(SqlExtendedFunction element)
+		{
+			var newElement = base.VisitSqlExtendedFunction(element);
+
+			if (newElement is SqlExtendedFunction { Filter: { } filter } function)
+			{
+				var folded = FoldOppositesInFilter(filter);
+
+				if (!ReferenceEquals(folded, filter))
+					return NotifyReplaced(function.WithFilter(folded), element);
+			}
 
 			return newElement;
 		}
@@ -348,6 +357,12 @@ namespace LinqToDB.Internal.SqlProvider
 			return (ISqlExpression?)Visit(expression);
 		}
 
+		// A CASE / IIF branch is taken only when its condition is TRUE.
+		ISqlPredicate VisitBranchCondition(ISqlPredicate condition)
+		{
+			return FoldOppositesInFilter((ISqlPredicate)Visit(condition));
+		}
+
 		// QueryElementVisitor's child visit, with the result children routed through VisitConditionalResult.
 		IQueryElement VisitConditionChildren(SqlConditionExpression element)
 		{
@@ -364,7 +379,7 @@ namespace LinqToDB.Internal.SqlProvider
 				case VisitMode.Modify:
 				{
 					element.Modify(
-						(ISqlPredicate)Visit(element.Condition),
+						VisitBranchCondition(element.Condition),
 						VisitConditionalResult(element.TrueValue)!,
 						VisitConditionalResult(element.FalseValue)!
 					);
@@ -373,7 +388,7 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 				case VisitMode.Transform:
 				{
-					var predicate  = (ISqlPredicate)Visit(element.Condition);
+					var predicate  = VisitBranchCondition(element.Condition);
 					var trueValue  = VisitConditionalResult(element.TrueValue)!;
 					var falseValue = VisitConditionalResult(element.FalseValue)!;
 
@@ -396,7 +411,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected override SqlCaseExpression.CaseItem VisitCaseItem(SqlCaseExpression.CaseItem element)
 		{
-			var newElement = element.Update((ISqlPredicate)Visit(element.Condition), VisitConditionalResult(element.ResultExpression)!);
+			var newElement = element.Update(VisitBranchCondition(element.Condition), VisitConditionalResult(element.ResultExpression)!);
 
 			if (TryEvaluate(newElement.Condition, out var result) && result is bool boolValue)
 			{
@@ -1011,15 +1026,32 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
-		/// Folds the pairs that <see cref="IsUnknownLost"/> keeps in a condition that selects rows. UNKNOWN drops a row there as
-		/// FALSE does, also through the AND and OR conditions above the pair, so <c>P AND NOT P</c> is FALSE. A NOT swaps the
-		/// sides: below an odd number of them UNKNOWN drops a row as TRUE does, so <c>P OR NOT P</c> is TRUE.
+		/// Folds the pairs that <see cref="IsUnknownLost"/> keeps in a condition that acts only when it is TRUE: the condition of
+		/// a clause, of a <c>CASE</c> branch or of an aggregate's <c>FILTER</c>.
+		/// </summary>
+		ISqlPredicate FoldOppositesInFilter(ISqlPredicate condition)
+		{
+			return _keptOpposites == null
+				? condition
+				: FoldOppositesInFilter(condition, _keptOpposites, isNegated: false) ?? SqlPredicate.False;
+		}
+
+		SqlSearchCondition FoldOppositesInFilter(SqlSearchCondition condition)
+		{
+			var folded = FoldOppositesInFilter((ISqlPredicate)condition);
+
+			return folded as SqlSearchCondition ?? new SqlSearchCondition(false, canBeUnknown: null, folded);
+		}
+
+		/// <summary>
+		/// UNKNOWN acts as FALSE does, also through the AND and OR conditions above the pair, so <c>P AND NOT P</c> is FALSE. A
+		/// NOT swaps the sides: below an odd number of them UNKNOWN acts as TRUE does, so <c>P OR NOT P</c> is TRUE.
 		/// </summary>
 		/// <returns>
 		/// The condition itself, a changed copy, or <see langword="null"/> when all of it is FALSE, or TRUE below an odd number of NOTs.
 		/// A copy, because the same instance can be used elsewhere below another number of NOTs, where the constant would select the row.
 		/// </returns>
-		static ISqlPredicate? FoldOppositesInFilter(ISqlPredicate predicate, Dictionary<ISqlPredicate, ISqlPredicate> opposites, bool isNegated)
+		ISqlPredicate? FoldOppositesInFilter(ISqlPredicate predicate, Dictionary<ISqlPredicate, ISqlPredicate> opposites, bool isNegated)
 		{
 			if (predicate is SqlPredicate.Not notPredicate)
 			{
@@ -1028,7 +1060,12 @@ namespace LinqToDB.Internal.SqlProvider
 				if (operand == null)
 					return null;
 
-				return ReferenceEquals(operand, notPredicate.Predicate) ? predicate : new SqlPredicate.Not(operand);
+				if (ReferenceEquals(operand, notPredicate.Predicate))
+					return predicate;
+
+				return operand is SqlPredicate.ExprExpr { Operator: not SqlPredicate.Operator.Overlaps } && operand.CanInvert(NullabilityContext)
+					? operand.Invert(NullabilityContext)
+					: new SqlPredicate.Not(operand);
 			}
 
 			if (predicate is not SqlSearchCondition condition)
@@ -1059,7 +1096,8 @@ namespace LinqToDB.Internal.SqlProvider
 			return newPredicates switch
 			{
 				null         => condition,
-				{ Count: 0 } => null,
+				[]           => null,
+				[var single] => single,
 				_            => new SqlSearchCondition(condition.IsOr, canBeUnknown: condition.CanReturnUnknown, newPredicates),
 			};
 
