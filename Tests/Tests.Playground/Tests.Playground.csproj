@@ -15,7 +15,7 @@
 	<!-- Mirror Tests/Linq/Tests.csproj: SAP HANA needs the managed Sap.Data.Hana ADO.NET -->
 	<!-- assembly plus its native libadonetHDB(32) — without them SapHanaNativeDataProvider -->
 	<!-- can't construct and the ODBC fallback kicks in. -->
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="Sap.Data.Hana.v4.5">
 			<HintPath>..\..\Redist\SapHana\v4.5\Sap.Data.Hana.v4.5.dll</HintPath>
 		</Reference>
