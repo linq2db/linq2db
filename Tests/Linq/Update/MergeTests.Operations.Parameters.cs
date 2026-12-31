@@ -144,6 +144,7 @@ namespace Tests.xUpdate
 				.Merge()
 				.Using(GetSource2(db)
 					.ToList()
+					.OrderBy(_ => _.OtherId)
 					.Select(_ => new
 					{
 						Id = _.OtherId,
@@ -185,6 +186,7 @@ namespace Tests.xUpdate
 					.Merge()
 					.Using(GetSource2(db)
 						.ToList()
+						.OrderBy(_ => _.OtherId)
 						.Select(_ => new
 						{
 							Id    = _.OtherId,
