@@ -192,6 +192,21 @@ namespace LinqToDB.Internal.Conversion
 			}
 		}
 
+		/// <summary>
+		/// Returns the conversion set for <paramref name="conversionType"/> only, without falling back to the common one.
+		/// </summary>
+		public LambdaInfo? GetExact(DbDataType from, DbDataType to, ConversionType conversionType)
+		{
+			var expressions = conversionType switch
+			{
+				ConversionType.FromDatabase => _fromDatabaseExpressions,
+				ConversionType.ToDatabase   => _toDatabaseExpressions,
+				_                           => _expressions,
+			};
+
+			return expressions != null && expressions.TryGetValue(from, out var dic) && dic.TryGetValue(to, out var li) ? li : null;
+		}
+
 		public LambdaInfo? Get(Type from, Type to, ConversionType conversionType)
 		{
 			return Get(new DbDataType(from), new DbDataType(to), conversionType);

@@ -223,11 +223,11 @@ namespace LinqToDB.Internal.Linq
 
 		/// <summary>
 		/// Clears the query caches of all typed queries and the caches linq2db builds from reflection: attributes, accessors, members,
-		/// conversions, default values.
+		/// conversions, default values, including the ones each mapping schema keeps.
 		/// Call it after dropping types from a collectible assembly, together with <see cref="MappingSchema.ClearCache"/>
 		/// (<see cref="LinqToDB.Linq.Tools.ClearAllCaches"/> calls both), so that linq2db no longer keeps the assembly loaded.
 		/// Values the application configured itself, such as <see cref="DefaultValue.SetValue{T}(T)"/> or
-		/// <see cref="LinqToDB.Common.Converter.SetConverter{TFrom,TTo}"/>, are kept.
+		/// <see cref="LinqToDB.Common.Converter.SetConverter{TFrom,TTo}"/>, are kept, and so is the mapping configured on a schema.
 		/// </summary>
 		public static void ClearCaches()
 		{

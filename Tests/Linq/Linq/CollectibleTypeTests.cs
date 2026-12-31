@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -21,6 +22,8 @@ namespace Tests.Linq
 	/// <summary>
 	/// Types emitted into a collectible assembly must be unloadable once the application drops them and clears the caches.
 	/// Each test maps a different shape, because each shape reaches different caches.
+	/// The remote contexts are left out: the tests open a plain <see cref="DataConnection"/> in this process, the way an
+	/// application connects, and a remote context would create its own on the server side.
 	/// </summary>
 	[TestFixture]
 	// The tests assert that a type is collected, and they clear the process-wide caches.
@@ -28,9 +31,9 @@ namespace Tests.Linq
 	public class CollectibleTypeTests : TestBase
 	{
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
-		public void PlainEntityIsUnloaded([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void PlainEntityIsUnloaded([DataSources(false)] string context, [Values] Schema schema)
 		{
-			AssertUnloaded(RunInCollectibleAssembly(this, context, nameof(RunPlainEntity), static module =>
+			AssertUnloaded(RunInCollectibleAssembly(nameof(RunPlainEntity), static module =>
 			{
 				var entity = DefineEntity(module, "Entity");
 
@@ -38,13 +41,13 @@ namespace Tests.Linq
 				DefineColumn(entity, "Name", typeof(string), Column());
 
 				return [entity.CreateType()];
-			}));
+			}, context, schema));
 		}
 
-		static void RunPlainEntity<T>(CollectibleTypeTests test, string context)
+		static void RunPlainEntity<T>(string context, Schema schema)
 			where T : class, new()
 		{
-			using var db    = test.GetDataConnection(context, new MappingSchema());
+			using var db    = Connect(context, GetMappingSchema(schema));
 			using var table = db.CreateLocalTable<T>();
 
 			for (var i = 1; i <= 3; i++)
@@ -64,9 +67,9 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
-		public void EnumColumnIsUnloaded([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void EnumColumnIsUnloaded([DataSources(false)] string context, [Values] Schema schema)
 		{
-			AssertUnloaded(RunInCollectibleAssembly(this, context, nameof(RunEnumColumn), static module =>
+			AssertUnloaded(RunInCollectibleAssembly(nameof(RunEnumColumn), static module =>
 			{
 				var kind = module.DefineEnum("Kind", TypeAttributes.Public, typeof(int));
 
@@ -80,14 +83,14 @@ namespace Tests.Linq
 				DefineColumn(entity, "Kind", kindType,    Column());
 
 				return [entity.CreateType(), kindType];
-			}));
+			}, context, schema));
 		}
 
-		static void RunEnumColumn<T,TKind>(CollectibleTypeTests test, string context)
+		static void RunEnumColumn<T,TKind>(string context, Schema schema)
 			where T     : class, new()
 			where TKind : struct, Enum
 		{
-			using var db    = test.GetDataConnection(context, new MappingSchema());
+			using var db    = Connect(context, GetMappingSchema(schema));
 			using var table = db.CreateLocalTable<T>();
 
 			for (var i = 1; i <= 3; i++)
@@ -96,16 +99,21 @@ namespace Tests.Linq
 			// x => x.Kind == TKind.B, as the compiler writes it: both sides converted to the underlying type.
 			var x    = Expression.Parameter(typeof(T), "x");
 			var isB  = Expression.Lambda<Func<T,bool>>(Expression.Equal(Expression.Convert(Expression.Property(x, "Kind"), typeof(int)), Expression.Constant(2)), x);
-			var list = table.Where(isB).ToList();
+			var list = table
+				.Where(isB)
+				.ToList();
 
 			list.Count.ShouldBe(2);
-			typeof(T).GetProperty("Kind")!.GetValue(list[0]).ShouldBe(Enum.ToObject(typeof(TKind), 2));
+
+			var kind = typeof(T).GetProperty("Kind")!.GetValue(list[0]);
+
+			kind.ShouldBe(Enum.ToObject(typeof(TKind), 2));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
-		public void AssociationWithLoadWithIsUnloaded([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void AssociationWithLoadWithIsUnloaded([DataSources(false)] string context, [Values] Schema schema)
 		{
-			AssertUnloaded(RunInCollectibleAssembly(this, context, nameof(RunAssociation), static module =>
+			AssertUnloaded(RunInCollectibleAssembly(nameof(RunAssociation), static module =>
 			{
 				var parent = DefineEntity(module, "Parent");
 				var child  = DefineEntity(module, "Child");
@@ -119,14 +127,14 @@ namespace Tests.Linq
 				var childType = child.CreateType();
 
 				return [parent.CreateType(), childType];
-			}));
+			}, context, schema));
 		}
 
-		static void RunAssociation<TParent,TChild>(CollectibleTypeTests test, string context)
+		static void RunAssociation<TParent,TChild>(string context, Schema schema)
 			where TParent : class, new()
 			where TChild  : class, new()
 		{
-			using var db       = test.GetDataConnection(context, new MappingSchema());
+			using var db       = Connect(context, GetMappingSchema(schema));
 			using var parents  = db.CreateLocalTable<TParent>();
 			using var children = db.CreateLocalTable<TChild>();
 
@@ -138,19 +146,29 @@ namespace Tests.Linq
 			var p           = Expression.Parameter(typeof(TParent), "p");
 			var navigation  = Expression.Property(p, "Children");
 			var loadWith    = Expression.Lambda<Func<TParent,IEnumerable<TChild>?>>(navigation, p);
-			var anyMethod   = typeof(Enumerable).GetMethods().Single(m => m.Name == nameof(Enumerable.Any) && m.GetParameters().Length == 1).MakeGenericMethod(typeof(TChild));
+			var anyMethod   = typeof(Enumerable)
+				.GetMethods()
+				.Single(m => m.Name == nameof(Enumerable.Any) && m.GetParameters().Length == 1)
+				.MakeGenericMethod(typeof(TChild));
 			var hasChildren = Expression.Lambda<Func<TParent,bool>>(Expression.Call(anyMethod, navigation), p);
 
-			var loaded = parents.LoadWith(loadWith).Where(hasChildren).ToList();
+			var loaded = parents
+				.LoadWith(loadWith)
+				.Where(hasChildren)
+				.ToList();
 
 			loaded.Count.ShouldBe(1);
-			((List<TChild>)typeof(TParent).GetProperty("Children")!.GetValue(loaded[0])!).Count.ShouldBe(2);
+
+			var loadedChildren = (List<TChild>)typeof(TParent).GetProperty("Children")!.GetValue(loaded[0])!;
+
+			loadedChildren.Count.ShouldBe(2);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
-		public void InheritanceMappingIsUnloaded([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void InheritanceMappingIsUnloaded([DataSources(false)] string context)
 		{
-			AssertUnloaded(RunInCollectibleAssembly(this, context, nameof(RunInheritance), static module =>
+			// A fresh schema only: the inheritance mapping is configuration, and configuring the default schema would keep the types.
+			AssertUnloaded(RunInCollectibleAssembly(nameof(RunInheritance), static module =>
 			{
 				var root    = DefineEntity(module, "Root");
 				var derived = module.DefineType("Derived", TypeAttributes.Public | TypeAttributes.Class, root);
@@ -164,10 +182,10 @@ namespace Tests.Linq
 				derived.DefineDefaultConstructor(MethodAttributes.Public);
 
 				return [rootType, derived.CreateType()];
-			}));
+			}, context));
 		}
 
-		static void RunInheritance<TRoot,TDerived>(CollectibleTypeTests test, string context)
+		static void RunInheritance<TRoot,TDerived>(string context)
 			where TRoot    : class, new()
 			where TDerived : class, TRoot, new()
 		{
@@ -182,21 +200,30 @@ namespace Tests.Linq
 					.Inheritance(code, 2, typeof(TDerived))
 				.Build();
 
-			using var db    = test.GetDataConnection(context, schema);
+			using var db    = Connect(context, schema);
 			using var table = db.CreateLocalTable<TRoot>();
 
 			db.Insert(Create<TRoot>   (("Id", 1), ("Code", 1)));
 			db.Insert(Create<TDerived>(("Id", 2), ("Code", 2)));
 			db.Insert(Create<TDerived>(("Id", 3), ("Code", 2)));
 
-			table.ToList().OfType<TDerived>().Count().ShouldBe(2);
-			table.OfType<TDerived>().Count().ShouldBe(2);
+			var derivedOnClient = table
+				.ToList()
+				.OfType<TDerived>()
+				.Count();
+
+			var derivedOnServer = table
+				.OfType<TDerived>()
+				.Count();
+
+			derivedOnClient.ShouldBe(2);
+			derivedOnServer.ShouldBe(2);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
-		public void ValueConverterAndExpressionMethodAreUnloaded([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void ValueConverterAndExpressionMethodAreUnloaded([DataSources(false)] string context, [Values] Schema schema)
 		{
-			AssertUnloaded(RunInCollectibleAssembly(this, context, nameof(RunValueConverterAndExpressionMethod), static module =>
+			AssertUnloaded(RunInCollectibleAssembly(nameof(RunValueConverterAndExpressionMethod), static module =>
 			{
 				var entity = DefineEntity(module, "Entity");
 
@@ -204,22 +231,28 @@ namespace Tests.Linq
 				DefineColumn(entity, "Name", typeof(string), Column(), Attribute<ValueConverterAttribute>(("ConverterType", typeof(UpperCaseConverter))));
 
 				return [entity.CreateType()];
-			}));
+			}, context, schema));
 		}
 
-		static void RunValueConverterAndExpressionMethod<T>(CollectibleTypeTests test, string context)
+		static void RunValueConverterAndExpressionMethod<T>(string context, Schema schema)
 			where T : class, new()
 		{
-			using var db    = test.GetDataConnection(context, new MappingSchema());
+			using var db    = Connect(context, GetMappingSchema(schema));
 			using var table = db.CreateLocalTable<T>();
 
 			for (var i = 1; i <= 3; i++)
 				db.Insert(Create<T>(("Id", i), ("Name", "n" + i)));
 
-			var list = table.Where(x => IdPlusOne(x) > 2).OrderBy(x => Sql.Property<int>(x, "Id")).ToList();
+			var list = table
+				.Where(x => IdPlusOne(x) > 2)
+				.OrderBy(x => Sql.Property<int>(x, "Id"))
+				.ToList();
 
 			list.Count.ShouldBe(2);
-			typeof(T).GetProperty("Name")!.GetValue(list[0]).ShouldBe("N2");
+
+			var name = typeof(T).GetProperty("Name")!.GetValue(list[0]);
+
+			name.ShouldBe("N2");
 		}
 
 		[ExpressionMethod(nameof(IdPlusOneImpl))]
@@ -259,10 +292,43 @@ namespace Tests.Linq
 			type.IsAlive.ShouldBeFalse();
 		}
 
+		public enum Schema
+		{
+			// A new MappingSchema for the connection.
+			Fresh,
+			// No schema: the provider's own one.
+			Provider,
+			// MappingSchema.Default, which the connection combines with the provider's one.
+			Default,
+		}
+
+		static MappingSchema? GetMappingSchema(Schema schema)
+		{
+			return schema switch
+			{
+				Schema.Fresh    => new MappingSchema(),
+				Schema.Provider => null,
+				_               => MappingSchema.Default,
+			};
+		}
+
+		// A plain DataConnection: the test base adds options of its own, and they would make the connection build its own
+		// combined schema instead of the cached one an application gets.
+		static DataConnection Connect(string context, MappingSchema? schema)
+		{
+			var options = new DataOptions()
+				.UseConfiguration(context);
+
+			if (schema != null)
+				options = options.UseMappingSchema(schema);
+
+			return new DataConnection(options);
+		}
+
 		// Emits the types, runs the generic method over them, and returns a weak reference to the first type: a type dies only
 		// when its collectible assembly is unloaded, so the reference tells whether anything still holds the assembly.
 		[MethodImpl(MethodImplOptions.NoInlining)]
-		static WeakReference RunInCollectibleAssembly(CollectibleTypeTests test, string context, string methodName, Func<ModuleBuilder,Type[]> emit)
+		static WeakReference RunInCollectibleAssembly(string methodName, Func<ModuleBuilder,Type[]> emit, params object[] arguments)
 		{
 			var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("CollectibleEntities"), AssemblyBuilderAccess.RunAndCollect);
 			var types    = emit(assembly.DefineDynamicModule("CollectibleEntities"));
@@ -270,7 +336,7 @@ namespace Tests.Linq
 			typeof(CollectibleTypeTests)
 				.GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)!
 				.MakeGenericMethod(types)
-				.Invoke(null, [test, context]);
+				.Invoke(null, arguments);
 
 			return new WeakReference(types[0]);
 		}
@@ -340,13 +406,19 @@ namespace Tests.Linq
 		static CustomAttributeBuilder Attribute<TAttribute>(params (string Name, object Value)[] properties)
 			where TAttribute : Attribute
 		{
-			var propertyInfos = properties.Select(static p => typeof(TAttribute).GetProperty(p.Name)!).ToArray();
+			var propertyInfos = properties
+				.Select(static p => typeof(TAttribute).GetProperty(p.Name)!)
+				.ToArray();
+
+			var values = properties
+				.Select(static p => p.Value)
+				.ToArray();
 
 			return new CustomAttributeBuilder(
 				typeof(TAttribute).GetConstructor(Type.EmptyTypes)!,
 				[],
 				propertyInfos,
-				properties.Select(static p => p.Value).ToArray());
+				values);
 		}
 	}
 }
