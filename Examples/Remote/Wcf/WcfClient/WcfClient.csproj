@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net462</TargetFrameworks>
+		<TargetFrameworks>$(NetFxTargetFramework)</TargetFrameworks>
 		<OutputType>Exe</OutputType>
 	</PropertyGroup>
 
