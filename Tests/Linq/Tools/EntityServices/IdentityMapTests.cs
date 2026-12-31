@@ -7,6 +7,7 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 using LinqToDB.Tools.EntityServices;
 
@@ -91,6 +92,46 @@ namespace Tests.Tools.EntityServices
 				{
 						new { Entity = c1, StoreCount = 1, CacheCount = 0 },
 				}));
+		}
+
+		// The entity descriptor is built before the caches are cleared and the key comparer after it, and the caches are cleared
+		// again while the map is in use: the map must still tell the rows apart.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
+		public void IdentityWhenCachesAreCleared()
+		{
+			using var db = new TestDataConnection();
+
+			_ = db.Person.First(p => p.ID == 1);
+
+			Query.ClearCaches();
+
+			using var map = new IdentityMap(db);
+
+			var p1 = db.Person.First(p => p.ID == 1);
+
+			Query.ClearCaches();
+
+			var p2 = db.Person.First(p => p.ID == 1);
+			var p3 = db.Person.First(p => p.ID == 2);
+			var p4 = map.GetEntity<Person>(2);
+
+			var entries = map
+				.GetEntityEntries<Person>()
+				.Select(ee => new { ee.Entity, StoreCount = ee.DBCount, ee.CacheCount });
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(p2, Is.SameAs(p1));
+				Assert.That(p4, Is.SameAs(p3));
+
+				Assert.That(
+					entries,
+					Is.EquivalentTo(new[]
+					{
+						new { Entity = p1, StoreCount = 2, CacheCount = 0 },
+						new { Entity = p3, StoreCount = 1, CacheCount = 1 },
+					}));
+			}
 		}
 
 		sealed class IdentityMapRow

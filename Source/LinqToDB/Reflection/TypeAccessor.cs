@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Threading;
 
 using LinqToDB.Expressions;
@@ -116,6 +117,7 @@ namespace LinqToDB.Reflection
 
 		#region Static Members
 
+		// A lookup of TypeAccessor<T>.Instance by type. Clearing it only drops the lookup: the instance stays the same.
 		static readonly ReflectionCache<Type,TypeAccessor> _accessors = new();
 
 		public static TypeAccessor GetAccessor(Type type)
@@ -125,9 +127,10 @@ namespace LinqToDB.Reflection
 			if (_accessors.TryGetValue(type, out var accessor))
 				return accessor;
 
-			var accessorType = typeof(TypeAccessor<>).MakeGenericType(type);
-
-			accessor = ActivatorExt.CreateInstance<TypeAccessor>(accessorType, true);
+			accessor = (TypeAccessor)typeof(TypeAccessor<>)
+				.MakeGenericType(type)
+				.GetField(nameof(TypeAccessor<>.Instance), BindingFlags.NonPublic | BindingFlags.Static)!
+				.GetValue(null)!;
 
 			_accessors[type] = accessor;
 
@@ -136,9 +139,7 @@ namespace LinqToDB.Reflection
 
 		public static TypeAccessor<T> GetAccessor<T>()
 		{
-			if (_accessors.TryGetValue(typeof(T), out var accessor))
-				return (TypeAccessor<T>)accessor;
-			return (TypeAccessor<T>)(_accessors[typeof(T)] = new TypeAccessor<T>());
+			return TypeAccessor<T>.Instance;
 		}
 
 		#endregion
