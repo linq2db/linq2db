@@ -1156,6 +1156,9 @@ namespace Tests.Linq
 			ExpressionMethod,
 			// the predicate calls a captured lambda
 			CapturedLambda,
+			// an operator of a user type reads a state
+			Conversion,
+			Operator,
 			// the same conditions in a query lambda
 			QueryCondition,
 			QueryExpressionMethod,
@@ -1185,6 +1188,14 @@ namespace Tests.Linq
 			}
 
 			public List<int> GetIds() => [.. Enumerable.Range(1, Value ?? 100)];
+		}
+
+		// Has no value of its own: its operators read the current limit.
+		readonly struct CurrentLimit
+		{
+			public static explicit operator int(CurrentLimit limit) => ChildLimit.Current.Value ?? 100;
+
+			public static int operator +(CurrentLimit limit, int value) => (int)limit + value;
 		}
 
 		[ExpressionMethod(nameof(IsWithinLimitImpl))]
@@ -1217,6 +1228,12 @@ namespace Tests.Linq
 
 				FluentLambda.CapturedLambda =>
 					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && limit.Filter.Compile()(c.ParentID)),
+
+				FluentLambda.Conversion =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && c.ParentID <= (int)default(CurrentLimit)),
+
+				FluentLambda.Operator =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && c.ParentID <= default(CurrentLimit) + 0),
 
 				FluentLambda.QueryCondition =>
 					entity.Association(p => p.Children, (p, db) => db

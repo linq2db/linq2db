@@ -26,11 +26,13 @@ namespace LinqToDB.Internal.Linq
 
 		/// <summary>
 		/// Whether an expression evaluated on the client gives the same value every time: it consists of constants and
-		/// operators only. A member or a method call may read a state that changes.
+		/// built-in operators only. A member, a method call or an operator that a type defines may read a state that changes.
 		/// </summary>
 		public static bool IsFixedValue(Expression expression)
 		{
-			return expression.Find(static e => e is not (ConstantExpression or DefaultExpression or UnaryExpression or BinaryExpression { NodeType: not ExpressionType.ArrayIndex })) == null;
+			return expression.Find(static e => e is not (ConstantExpression or DefaultExpression
+				or UnaryExpression { Method: null }
+				or BinaryExpression { Method: null, NodeType: not ExpressionType.ArrayIndex })) == null;
 		}
 	}
 }
