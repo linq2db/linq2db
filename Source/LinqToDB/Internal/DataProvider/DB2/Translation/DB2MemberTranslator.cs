@@ -257,8 +257,7 @@ namespace LinqToDB.Internal.DataProvider.DB2.Translation
 
 			protected override ISqlExpression? TranslateDateTimeTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
 			{
-				var dateType     = QueryHelper.GetDbDataType(dateExpression, translationContext.MappingSchema).WithDataType(DataType.Date);
-				var dateFunction = translationContext.ExpressionFactory.Function(dateType, "DATE", dateExpression);
+				var dateFunction = translationContext.ExpressionFactory.Function(QueryHelper.GetDbDataType(dateExpression, translationContext.MappingSchema), "DATE", dateExpression);
 
 				return dateFunction;
 			}

@@ -370,11 +370,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _optimizationContext.IsImmutable(expr);
 		}
 
-		internal bool IsImmutableButStaticValue(Expression expr)
-		{
-			return _optimizationContext.IsImmutableButStaticValue(expr);
-		}
-
 		#endregion
 
 		#region CanBeEvaluatedOnClient

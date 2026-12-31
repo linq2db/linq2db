@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.InteropServices;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -675,8 +674,8 @@ namespace Tests.Linq
 		}
 
 		// A collection held directly in a ConstantExpression has no compiler shape either, so the controls are the
-		// hand-built get_Item and ArrayIndex forms. Each element read is a parameter, read again on reuse, so a mutation
-		// is seen without rebuilding the query.
+		// hand-built get_Item and ArrayIndex forms. A list leaves the cache key and is read on reuse; an array stays in
+		// the key and its element is inlined, so mutating it must invalidate the cached query.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5879")]
 		[QueryCacheTest]
@@ -715,11 +714,11 @@ namespace Tests.Linq
 			ShouldHitCacheOnRebuild(GetItemOverList, new List<int> { 2 }, 2, new List<int> { 3 }, 3);
 			ShouldHitCacheOnRebuild(IndexOverList,   new List<int> { 2 }, 2, new List<int> { 3 }, 3);
 
-			ShouldSeeMutation(ArrayIndexOverArray);
-			ShouldSeeMutation(IndexOverArray);
+			ShouldRebuildOnMutation(ArrayIndexOverArray);
+			ShouldRebuildOnMutation(IndexOverArray);
 		}
 
-		static void ShouldSeeMutation(Func<int[], IQueryable<int>> build)
+		static void ShouldRebuildOnMutation(Func<int[], IQueryable<int>> build)
 		{
 			var ids   = new[] { 2 };
 			var query = build(ids);
@@ -738,12 +737,12 @@ namespace Tests.Linq
 
 			query
 				.GetCacheMissCount()
-				.ShouldBe(missCount);
+				.ShouldBe(missCount + 1);
 		}
 
 		// A client-side condition evaluated while the query is built and then folded out of the SQL
-		// (`true AND p.ID = 2` -> `p.ID = 2`) still decides the SQL. A value the cache key cannot compare (an array
-		// element, a mutable member of a static holder) is therefore a parameter, never a literal.
+		// (`true AND p.ID = 2` -> `p.ID = 2`) still decided the SQL. The cached query is reused only while that value is
+		// the same.
 		static readonly int[]          _foldedElements = [2];
 		static readonly List<int>      _foldedList     = [1];
 		static readonly FoldedSettings _foldedSettings = new() { Enabled = true };
@@ -765,13 +764,6 @@ namespace Tests.Linq
 		static readonly int[]             _foldedWrapped   = [2];
 		static readonly FoldedWrapper     _foldedWrapper   = new(_foldedWrapped);
 		static readonly FoldedReference   _foldedReference = new();
-		static readonly int?              _foldedNullable  = 2;
-		static readonly FoldedPoint       _foldedPoint     = new() { X = 2 };
-
-		struct FoldedPoint
-		{
-			public int X;
-		}
 
 		sealed class FoldedText
 		{
@@ -790,7 +782,6 @@ namespace Tests.Linq
 			public object? Value = new();
 		}
 
-		// The mutated value reaches the second execution as a parameter of the cached query, not through a rebuild.
 		void AssertSeesMutation(
 			string                                        context,
 			Func<Model.ITestDataContext, IQueryable<int>> createQuery,
@@ -811,15 +802,19 @@ namespace Tests.Linq
 
 				var missCount = query.GetCacheMissCount();
 
+				createQuery(db)
+					.ToArray()
+					.ShouldBe(before);
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+
 				mutate();
 
 				createQuery(db)
 					.ToArray()
 					.ShouldBe(after);
-
-				query
-					.GetCacheMissCount()
-					.ShouldBe(missCount);
 			}
 			finally
 			{
@@ -827,7 +822,7 @@ namespace Tests.Linq
 			}
 		}
 
-		// A static array read whole by a pure method is a parameter: the key holds only the field.
+		// The key holds only the field, not the contents of the array.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -878,7 +873,7 @@ namespace Tests.Linq
 				restore: () => _foldedText.Text = "a");
 		}
 
-		// A struct property can read state the struct references, so it is a parameter unless every field is immutable.
+		// A struct property can read state that the struct references.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -965,352 +960,7 @@ namespace Tests.Linq
 				.ShouldBe([2]);
 		}
 
-		static int[] _replaceableElements = [2];
-
-		// Which values the builder inlines: those the cache key determines stay literals, the rest are parameters.
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void FoldedValueLiteralOrParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			db.Person
-				.Where(p => p.ID == _foldedElements[0])
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(1);
-
-			db.Person
-				.Where(p => p.ID == _foldedSegment.Offset)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(1);
-
-			db.Person
-				.Where(p => _foldedSettings != null && p.ID == 2)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			db.Person
-				.Where(p => null != _foldedSettings && p.ID == 2)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			db.Person
-				.Where(p => _foldedNullable != null && p.ID == 2)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			db.Person
-				.Where(p => p.ID == _foldedNullable)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			// A field of a struct held in a static readonly field is a copy that cannot change.
-			db.Person
-				.Where(p => p.ID == _foldedPoint.X)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			// The length of an array cannot change, but another array can be assigned to a field that is not read-only.
-			AssertParameters(db, 0, p => p.ID == _foldedElements.Length);
-			AssertParameters(db, 1, p => p.ID == _replaceableElements.Length);
-		}
-
-		sealed class FixedHolder
-		{
-			public string Name { get; } = "John";
-		}
-
-		static readonly FixedHolder _fixedHolder = new();
-		static readonly decimal     _foldedRate  = 1.5m;
-
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void AnonymousObjectMemberStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			db.Person
-				.Where(p => p.FirstName == new { Name = "John" }.Name)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-
-			db.Person
-				.Where(p => p.FirstName == new { Person = new { Name = "John" } }.Person.Name)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-		}
-
-		class InitializedHolder
-		{
-			string _trimmed = "";
-
-			public string Code = "";
-
-			public virtual string     Title { get; set; } = "";
-			public string             Fixed { get; }      = "John";
-			public string             Name  { get; set; } = null!;
-			public int                N     { get; set; }
-			public InitializedHolder? Inner { get; set; }
-			public List<string>       Items { get; }      = [];
-
-			public string Trimmed
-			{
-				get => _trimmed;
-				set => _trimmed = value.Trim();
-			}
-		}
-
-		sealed class DerivedHolder : InitializedHolder;
-
-		[StructLayout(LayoutKind.Explicit)]
-		struct OverlappingFields
-		{
-			[FieldOffset(0)] public int A;
-			[FieldOffset(0)] public int B;
-		}
-
-		[StructLayout(LayoutKind.Explicit)]
-		class OverlappingBase
-		{
-			[FieldOffset(0)] public int A;
-			[FieldOffset(0)] public int B;
-		}
-
-		sealed class OverlappingDerived : OverlappingBase;
-
-		// SQLite only: the assertion reads SQLite's SQL text; other providers render the same literal in their own syntax.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void InitializerConcatenation([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			var names = db.Person
-				.Where(p => p.ID == 1)
-				.Select(p => p.FirstName + new InitializedHolder { Name = "x", N = 1 }.Name)
-				.ToArray();
-
-			names.ShouldBe(["Johnx"]);
-
-			LastQuery!.ShouldContain("[p].[FirstName] || 'x'");
-		}
-
-		// SQLite only, as above.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void InitializerSubstring([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			var names = db.Person
-				.Where(p => p.ID == 1)
-				.Select(p => p.FirstName.Substring(new InitializedHolder { Name = "x", N = 1 }.N))
-				.ToArray();
-
-			names.ShouldBe(["ohn"]);
-
-			LastQuery!.ShouldContain("Substr([p].[FirstName], 2, Length([p].[FirstName]) - 1)");
-		}
-
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void CreatedObjectMemberStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			AssertParameters(db, 0, p => p.FirstName == new InitializedHolder { Inner = new InitializedHolder { Name = "John" } }.Inner!.Name);
-			AssertParameters(db, 0, p => p.FirstName == new ValueTuple<string, int>("John", 1).Item1);
-			AssertParameters(db, 0, p => p.FirstName == new Tuple<int, string>(1, "John").Item2);
-			AssertParameters(db, 0, p => p.FirstName == new ValueTuple<int, int, int, int, int, int, int, ValueTuple<string>>(1, 2, 3, 4, 5, 6, 7, new ValueTuple<string>("John")).Rest.Item1);
-			AssertParameters(db, 0, p => p.FirstName == new InitializedHolder { Code = "John" }.Code);
-			AssertParameters(db, 0, p => p.FirstName == new InitializedHolder { Title = "John" }.Title);
-			AssertParameters(db, 0, p => p.FirstName == new InitializedHolder { Inner = new InitializedHolder { N = 1 } }.Inner!.Fixed);
-
-			// A setter with a body can store any other value, in another member too.
-			AssertParameters(db, 1, p => p.FirstName == new InitializedHolder { Trimmed = " John" }.Trimmed);
-			AssertParameters(db, 1, p => p.FirstName == new InitializedHolder { Trimmed = " John", Name = "John" }.Name);
-
-			// B is stored over A.
-			AssertParameters(db, 1, p => p.ID == new OverlappingFields { A = 5, B = 1 }.A);
-			AssertParameters(db, 1, p => p.ID == new OverlappingDerived { A = 5, B = 1 }.A);
-
-			// Items.Add can run any code.
-			AssertParameters(db, 1, p => p.FirstName == new InitializedHolder { Name = "John", Items = { "x" } }.Name);
-
-			AssertParameters(db, 0, p => p.FirstName == new DerivedHolder { Name = "John" }.Name);
-
-			// The created type can override a virtual property of its base.
-			AssertParameters(db, 1, p => p.FirstName == new DerivedHolder { Title = "John" }.Title);
-
-			// The member is as changeable as the value it was given.
-			AssertParameters(db, 1, p => p.ID == new { Id = _foldedElements[0] }.Id);
-			AssertParameters(db, 1, p => p.ID == new InitializedHolder { N = _foldedElements[0] }.N);
-			AssertParameters(db, 1, p => p.ID == new ValueTuple<int, int>(_foldedElements[0], 1).Item1);
-		}
-
-		static void AssertParameters(Model.ITestDataContext db, int expected, Expression<Func<Model.Person, bool>> predicate)
-		{
-			db.Person
-				.Where(predicate)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(expected);
-		}
-
-		sealed class StructHolder
-		{
-			public (int Min, int Max)         Limits   { get; }      = (1, 2);
-			public (int Min, int Max)         Settable { get; set; } = (1, 2);
-			public FoldedPoint                Point    { get; }      = new() { X = 2 };
-			public object                     Boxed    { get; }      = new FoldedPoint { X = 2 };
-			public int?                       Optional { get; }      = 1;
-			public (string Name, int[] Tags)? Named    { get; }      = ("John", []);
-		}
-
-		struct ConstructedPoint(int x)
-		{
-			public int X = x;
-		}
-
-		static readonly StructHolder               _structHolder = new();
-		static readonly ((int Id, int) Inner, int) _nestedTuple  = ((2, 0), 0);
-
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void MemberOfHeldStructStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			AssertParameters(db, 0, p => p.ID == _structHolder.Limits.Max);
-			AssertParameters(db, 0, p => p.ID == _structHolder.Point.X);
-			AssertParameters(db, 0, p => p.ID == _nestedTuple.Inner.Id);
-			AssertParameters(db, 0, p => p.ID == _structHolder.Optional!.Value + 1);
-			AssertParameters(db, 0, p => p.FirstName == _structHolder.Named!.Value.Name);
-			AssertParameters(db, 0, p => p.ID == new { _structHolder.Limits }.Limits.Max);
-			AssertParameters(db, 0, p => p.ID == new StructHolder().Limits.Max);
-
-			AssertParameters(db, 1, p => p.ID == _structHolder.Settable.Max);
-
-			// A boxed struct can be changed in place through an interface.
-			AssertParameters(db, 1, p => p.ID == ((FoldedPoint)_structHolder.Boxed).X);
-
-			// The constructor can read a clock, which the cache key does not see.
-			AssertParameters(db, 1, p => p.ID == new { Point = new ConstructedPoint(2) }.Point.X);
-		}
-
-		// Query-cache test: provider-independent.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		[QueryCacheTest]
-		public void OverlappingFieldSeesSiblingValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			AssertFound([2], 1);
-			AssertFound([],  0);
-
-			// The comparison folds out of the SQL, so only the parameter tells the two executions apart.
-			void AssertFound(int[] expected, int value)
-			{
-				db.Person
-					.Where(p => new OverlappingFields { A = 5, B = value }.A == 1 && p.ID == 2)
-					.Select(p => p.ID)
-					.ToArray()
-					.ShouldBe(expected);
-			}
-		}
-
-		// Query-cache test: provider-independent.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		[QueryCacheTest]
-		public void CreatedObjectMemberIsComparedByKey([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			AssertFound(1, CreateHolder("John"),   nameof(InitializedHolder.Name));
-			AssertFound(2, CreateHolder("Tester"), nameof(InitializedHolder.Name));
-
-			AssertFound(1, CreateTuple("John"),   "Item1");
-			AssertFound(2, CreateTuple("Tester"), "Item1");
-
-			static Expression CreateHolder(string name)
-			{
-				var property = typeof(InitializedHolder).GetProperty(nameof(InitializedHolder.Name))!;
-
-				return Expression.MemberInit(
-					Expression.New(typeof(InitializedHolder)),
-					Expression.Bind(property, Expression.Constant(name)));
-			}
-
-			static Expression CreateTuple(string name)
-			{
-				return Expression.New(
-					typeof(ValueTuple<string, int>).GetConstructor([typeof(string), typeof(int)])!,
-					Expression.Constant(name),
-					Expression.Constant(1));
-			}
-
-			void AssertFound(int id, Expression created, string member)
-			{
-				var p = Expression.Parameter(typeof(Model.Person), "p");
-
-				var predicate = Expression.Lambda<Func<Model.Person, bool>>(
-					Expression.Equal(Expression.Property(p, nameof(Model.Person.FirstName)), Expression.PropertyOrField(created, member)),
-					p);
-
-				db.Person
-					.Where(predicate)
-					.Select(x => x.ID)
-					.ToArray()
-					.ShouldBe([id]);
-			}
-		}
-
-#if !NETFRAMEWORK
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void FixedStaticPropertyIsConstant([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			// A value read on every execution is a parameter even when it is written as a literal, and re-renders the SQL.
-			db.Person
-				.Where(p => p.ID > Index.End.Value)
-				.GetStatement()
-				.Find(QueryElementType.SqlParameter)
-				.ShouldBeNull();
-		}
-#endif
-
-		// Provider-independent: only the choice between a literal and a parameter is checked.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		public void GetOnlyAutoPropertyOfStaticHolderStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			db.Person
-				.Where(p => p.FirstName == _fixedHolder.Name)
-				.GetStatement()
-				.CollectParameters()
-				.Length
-				.ShouldBe(0);
-		}
+		static readonly decimal _foldedRate = 1.5m;
 
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
@@ -1562,18 +1212,11 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe([2]);
 
-			var missCount = query.GetCacheMissCount();
-
 			ids[0] = 0;
 
 			FoldedElementQuery(db, ids)
 				.ToArray()
 				.ShouldBeEmpty();
-
-			// The element is a parameter: the cached query reads the new value.
-			query
-				.GetCacheMissCount()
-				.ShouldBe(missCount);
 		}
 
 		// Query-cache test: provider-independent.
@@ -1614,18 +1257,11 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe([2]);
 
-			var missCount = query.GetCacheMissCount();
-
 			ids[1] = 0;
 
 			FoldedElementsQuery(db, ids)
 				.ToArray()
 				.ShouldBeEmpty();
-
-			// The merged condition is a parameter: the cached query reads the new value.
-			query
-				.GetCacheMissCount()
-				.ShouldBe(missCount);
 		}
 
 		// Query-cache test: provider-independent.
@@ -1681,7 +1317,7 @@ namespace Tests.Linq
 				.ShouldBeEmpty();
 		}
 
-		// A value pruned with its column did not decide the SQL, so changing it keeps the cached query.
+		// The build never reads the value of a column that the query doesn't use, so changing it keeps the cached query.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -1975,6 +1611,139 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
+		sealed class BinaryRow
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public byte[]? Value { get; set; }
+		}
+
+		static readonly byte[] _staticBinary = [1];
+
+		// The SQL holds the array's contents, the field always the same array.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void StaticBinaryLiteralSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<BinaryRow>([new() { Id = 1, Value = [1] }, new() { Id = 2, Value = [2] }]);
+
+			IQueryable<int> Query()
+			{
+				return table
+					.Where(r => r.Value == _staticBinary)
+					.Select(r => r.Id);
+			}
+
+			try
+			{
+				var query = Query();
+
+				query
+					.ToArray()
+					.ShouldBe([1]);
+
+				var missCount = query.GetCacheMissCount();
+
+				Query()
+					.ToArray()
+					.ShouldBe([1]);
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+
+				_staticBinary[0] = 2;
+
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+			}
+			finally
+			{
+				_staticBinary[0] = 1;
+			}
+		}
+
+		// The key must not follow the first array when the caller changes it: the query was built from the old contents.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ConstantArrayChangedInPlaceBesideEqualArray([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int[] ids)
+			{
+				var p  = Expression.Parameter(typeof(Model.Person), "p");
+				var id = Expression.PropertyOrField(p, nameof(Model.Person.ID));
+
+				var body = Expression.Equal(id, Expression.Call(_maxLiteral, Expression.Constant(ids)));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.Select(p => p.ID);
+			}
+
+			var ids = new[] { 1, 2 };
+
+			Query(ids)
+				.ToArray()
+				.ShouldBe([2]);
+
+			ids[1] = 3;
+
+			Query([1, 3])
+				.ToArray()
+				.ShouldBe([3]);
+		}
+
+		sealed class RowCountBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(builder.GetValue<Array>(0).GetLength(0));
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(RowCountBuilder), ServerSideOnly = true)]
+		static int RowCount(Array values) => values.GetLength(0);
+
+		static readonly MethodInfo _rowCount = typeof(ExpressionTests).GetMethod(nameof(RowCount), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+		// The same elements in another shape are another value.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ConstantArrayOfAnotherShape([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(Array values)
+			{
+				var p    = Expression.Parameter(typeof(Model.Person), "p");
+				var body = Expression.Equal(
+					Expression.PropertyOrField(p, nameof(Model.Person.ID)),
+					Expression.Call(_rowCount, Expression.Constant(values, typeof(Array))));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.Select(p => p.ID);
+			}
+
+			Query(new int[4])
+				.ToArray()
+				.ShouldBe([4]);
+
+			Query(new int[2, 2])
+				.ToArray()
+				.ShouldBe([2]);
+
+			Query(new int[1, 4])
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
 		[Sql.Extension("", BuilderType = typeof(MaxLiteralBuilder), ServerSideOnly = true)]
 		static int DependentMaxLiteral([SqlQueryDependent] int[] values) => values.Max();
 
@@ -2238,7 +2007,7 @@ namespace Tests.Linq
 			ShouldHitCacheOnRebuild(Query, new[] { 'x', 'y' }, 1, new[] { 'x', 'y' }, 1);
 		}
 
-		// Both calls share one translation while the arrays are equal, and the second array is also read as a parameter.
+		// The second call reuses the translation of the first one while the arrays are equal.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -2317,47 +2086,6 @@ namespace Tests.Linq
 				.ShouldBeEmpty();
 		}
 
-		// Only parameters read the constant, so other contents reuse the query.
-		// Query-cache test: provider-independent.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
-		[QueryCacheTest]
-		public void SharedConstantArrayElementsReuseQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-
-			IQueryable<int> Query(int[] ids)
-			{
-				var p  = Expression.Parameter(typeof(Model.Person), "p");
-				var c  = Expression.Constant(ids);
-				var id = Expression.PropertyOrField(p, nameof(Model.Person.ID));
-
-				var body = Expression.OrElse(
-					Expression.Equal(id, Expression.ArrayIndex(c, Expression.Constant(0))),
-					Expression.Equal(id, Expression.ArrayIndex(c, Expression.Constant(1))));
-
-				return db.Person
-					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
-					.OrderBy(p => p.ID)
-					.Select(p => p.ID);
-			}
-
-			var query = Query([1, 2]);
-
-			query
-				.ToArray()
-				.ShouldBe([1, 2]);
-
-			var missCount = query.GetCacheMissCount();
-
-			Query([2, 3])
-				.ToArray()
-				.ShouldBe([2, 3]);
-
-			query
-				.GetCacheMissCount()
-				.ShouldBe(missCount);
-		}
-
 		// One constant in two IN lists is a parameter at both: other contents reuse the query.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
@@ -2400,6 +2128,45 @@ namespace Tests.Linq
 			query
 				.GetCacheMissCount()
 				.ShouldBe(missCount);
+		}
+
+		sealed class PersonName(string? text)
+		{
+			public string? Text { get; } = text;
+		}
+
+		// The object is not in the key, and the null check is folded, so its value is not in the SQL either.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedObjectConstantNullCheck([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetValueToSqlConverter(typeof(PersonName), (sb, _, v) => sb.Append('\'').Append(((PersonName)v).Text).Append('\''));
+
+			using var db = GetDataContext(context, ms);
+
+			IQueryable<int> Query(PersonName? name)
+			{
+				var p     = Expression.Parameter(typeof(Model.Person), "p");
+				var value = Expression.Call(typeof(Sql), nameof(Sql.AsSql), [typeof(PersonName)], Expression.Constant(name, typeof(PersonName)));
+				var body  = Expression.AndAlso(
+					Expression.Equal(value, Expression.Constant(null, typeof(PersonName))),
+					Expression.Equal(Expression.PropertyOrField(p, nameof(Model.Person.ID)), Expression.Constant(2)));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.Select(p => p.ID);
+			}
+
+			Query(new PersonName("a"))
+				.ToArray()
+				.ShouldBeEmpty();
+
+			Query(null)
+				.ToArray()
+				.ShouldBe([2]);
 		}
 
 		sealed class UnsignedKey

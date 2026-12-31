@@ -43,8 +43,6 @@ namespace LinqToDB.Internal.Linq.Builder
 		bool                       _madeDefault;
 		HashSet<SqlColumn>?        _decidedColumns;
 		ReadAsDefaultVisitor?      _readAsDefaultVisitor;
-		ClockParameterVisitor?     _clockParameterVisitor;
-		OtherDateVisitor?          _otherDateVisitor;
 
 		public string?           Alias             { get; private set; }
 		public ColumnDescriptor? CurrentDescriptor { get; private set; }
@@ -53,12 +51,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
-
-		// The value that CurrentDescriptor was found through can be a DATE, although its column is a plain DateTime. Without a
-		// source the clock is inside a function, and only the function's own code knows what its SQL puts beside it.
-		bool IsBesideOtherDate =>
-			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor)
-				&& (_suggestedDescriptor.Source is not { } source || !IsPlainDateTime(source));
 
 		public IBuildContext? BuildContext
 		{
@@ -255,11 +247,6 @@ namespace LinqToDB.Internal.Linq.Builder
 		public StateHolder<ColumnDescriptor?> UsingColumnDescriptor(ColumnDescriptor? columnDescriptor)
 		{
 			return new StateHolder<ColumnDescriptor?>(this, columnDescriptor, static v => v.CurrentDescriptor, static (v, f) => v.CurrentDescriptor = f);
-		}
-
-		IDisposable UsingLentDescriptor(ColumnDescriptor? descriptor)
-		{
-			return UsingSuggestedDescriptor(new(descriptor, descriptor, null));
 		}
 
 		/// <summary>
@@ -1438,9 +1425,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				grouping        = groupBy;
 			}
 
-			Expression            transformed;
-			HashSet<Expression>?  translatedToSql  = null;
-			List<ISqlExpression>? dateDiffOperands = IsDateDiff(expr) ? new() : null;
+			Expression           transformed;
+			HashSet<Expression>? translatedToSql = null;
 
 			if (GetAlreadyTranslated(rootSelectQuery, expr, out var translated))
 			{
@@ -1451,7 +1437,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				translatedToSql = new HashSet<Expression>(Utils.ObjectReferenceEqualityComparer<Expression>.Default);
 
-				transformed = attr.GetExpression((buildVisitor: this, context: rootContext, argumentsQuery, grouping, translatedToSql, argumentsAreOperands, dateDiffOperands),
+				transformed = attr.GetExpression((buildVisitor: this, context: rootContext, argumentsQuery, grouping, translatedToSql, argumentsAreOperands),
 					Builder.DataContext,
 					Builder,
 					rootSelectQuery,
@@ -1480,9 +1466,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 							if (context.argumentsAreOperands)
 								result = context.buildVisitor.ReadAsTheReaderReads(e, placeholder);
-
-							if (result is SqlPlaceholderExpression { Sql: var operand })
-								context.dateDiffOperands?.Add(operand);
 						}
 
 						return result;
@@ -1496,12 +1479,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				placeholder = placeholder.WithSql(Builder.PosProcessCustomExpression(placeholder.Sql, NullabilityContext.GetContext(placeholder.SelectQuery)));
 				placeholder = placeholder.WithPath(expr);
-
-				if (!isPassThrough && IsMappedDateSql(expr))
-					Builder.ParametersContext.HasMappedDateSql = true;
-
-				if (dateDiffOperands != null && Builder.ParametersContext.HasClockLiterals)
-					placeholder = placeholder.WithSql(ClockParameters.ConvertDateDiff(placeholder.Sql, dateDiffOperands));
 
 				if (placeholder.Type == typeof(bool) && attr.IsPredicate)
 				{
@@ -1528,49 +1505,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return expr;
-		}
-
-		// A user's function also counts when it only takes dates: its SQL can cast them to DATE beside a clock.
-		bool IsMappedDateSql(Expression expression)
-		{
-			var current = expression;
-
-			// A chain that starts with a user's extension can end with linq2db's own ToValue.
-			while (true)
-			{
-				var member = current switch
-				{
-					MethodCallExpression call   => call.Method,
-					MemberExpression     access => access.Member,
-					UnaryExpression      unary  => unary.Method,
-					BinaryExpression     binary => binary.Method,
-					_                           => (MemberInfo?)null,
-				};
-
-				if (member == null)
-					return false;
-
-				if (member is { Name: nameof(Sql.Expr) } && member.DeclaringType == typeof(Sql))
-					return true;
-
-				if (member.DeclaringType?.Assembly != typeof(Sql).Assembly)
-				{
-					return member.GetExpressionAttribute(MappingSchema) != null
-						&& expression.Find(static e => e.Type.UnwrapNullableType() == typeof(DateTime)) != null;
-				}
-
-				current = current switch
-				{
-					MethodCallExpression call   => call.Object ?? call.Arguments.FirstOrDefault(),
-					MemberExpression     access => access.Expression,
-					_                           => null,
-				};
-			}
-		}
-
-		static bool IsDateDiff(Expression expression)
-		{
-			return expression is MethodCallExpression { Method: { Name: nameof(Sql.DateDiff) } method } && method.DeclaringType == typeof(Sql);
 		}
 
 		/// <summary>
@@ -1621,7 +1555,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Builder.PushTranslationModifier(translationModifier, true);
 
 			using var saveFlags      = UsingBuildFlags(_buildFlags | BuildFlags.ForExtension);
-			using var saveDescriptor = UsingLentDescriptor(columnDescriptor);
+			using var saveDescriptor = UsingColumnDescriptor(columnDescriptor);
 			try
 			{
 				expression = expression.UnwrapConvertToObject();
@@ -2289,14 +2223,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 				}
 
-				Expression ifTrue;
-				Expression ifFalse;
-
-				using (CombineBuildFlags(BuildFlags.InsideConditional))
-				{
-					ifTrue  = Visit(node.IfTrue);
-					ifFalse = Visit(node.IfFalse);
-				}
+				var ifTrue  = Visit(node.IfTrue);
+				var ifFalse = Visit(node.IfFalse);
 
 				if (test is ConstantExpression { Value: bool boolValue })
 				{
@@ -3410,31 +3338,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						// A clock is typed as a constant would be.
-						var isClock = CurrentDescriptor?.ValueConverter == null
-							&& !_buildFlags.HasFlag(BuildFlags.ForceParameter)
-							&& Builder.IsImmutableButStaticValue(node);
-
-						var parameter = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, isClock ? ConstantDescriptor : CurrentDescriptor, alias: Alias);
-
-						if (isClock && parameter is { IsQueryParameter: true })
-						{
-							// An equal clock outside of the inlined part can have made it a query parameter.
-							var isInlined    = Builder.GetTranslationModifier().InlineParameters;
-							var besideColumn = IsClockParameterColumn(ConstantDescriptor, node.Type);
-
-							// Otherwise it is written as a literal, but read on every execution.
-							if (isInlined || !besideColumn || _buildFlags.HasFlag(BuildFlags.InsideConditional) || IsBesideOtherDate)
-							{
-								parameter = parameter.WithIsQueryParameter(false);
-
-								// AsClockParameter and ClockParameterVisitor decide by what stands beside it, inside a conditional too.
-								if (!isInlined && (besideColumn || ConstantDescriptor == null) && node.Type.UnwrapNullableType() == typeof(DateTime))
-									Builder.ParametersContext.RegisterClockLiteral(parameter);
-							}
-						}
-
-						sql = parameter;
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
 					}
 				}
 
@@ -3448,41 +3352,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			translated = null;
 			return false;
-		}
-
-		// The column types the parameter, and only a plain DateTime column is safe: a DATE column would cut the time off, and
-		// not every provider takes a DateTimeOffset. In a conditional some databases type it by the other branch instead, which
-		// can be a DATE (BuildFlags.InsideConditional).
-		static bool IsClockParameterColumn(ColumnDescriptor? column, Type clockType)
-		{
-			return column != null
-				&& clockType.UnwrapNullableType() == typeof(DateTime)
-				&& column.MemberType.UnwrapNullableType() == typeof(DateTime)
-				&& (column.DataType != DataType.Undefined || column.DbType == null)
-				&& column.GetDbDataType(true).DataType is DataType.DateTime or DataType.DateTime2;
-		}
-
-		/// <summary>
-		/// A clock compared with a <see cref="DateTime"/> computed from a column is a parameter, like a variable is there: a
-		/// literal gives every execution its own SQL. Beside a plain column <see cref="IsClockParameterColumn"/> decides, in a date
-		/// difference and in the other parts of a filter <see cref="ClockParameterVisitor"/>.
-		/// </summary>
-		ISqlExpression AsClockParameter(ISqlExpression sql, ISqlExpression other)
-		{
-			return sql is SqlParameter parameter
-				&& Builder.ParametersContext.IsClockLiteral(parameter)
-				&& IsPlainDateTime(other)
-					? Builder.ParametersContext.GetRegisteredParameter(parameter).WithIsQueryParameter(true)
-					: sql;
-		}
-
-		// Beside a value of another type, such as a DATE, some databases convert the parameter to that type. In a query with
-		// mapped date SQL only a stored value has a known type.
-		bool IsPlainDateTime(ISqlExpression sql)
-		{
-			return QueryHelper.GetDbDataType(sql, MappingSchema).SystemType.UnwrapNullableType() == typeof(DateTime)
-				&& (!Builder.ParametersContext.HasMappedDateSql || QueryHelper.IsStoredValue(sql))
-				&& !(_otherDateVisitor ??= new(this)).HasOtherDate(sql);
 		}
 
 		public bool HandleSubquery(Expression node, [NotNullWhen(true)] out Expression? subqueryExpression)
@@ -3721,7 +3590,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, ISqlExpression? Source);
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -3768,10 +3637,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				var columnType = descriptor.GetDbDataType(true);
 
 				if (QueryHelper.IsCoarserDateTime(columnType, MappingSchema.GetDbDataType(columnType.SystemType)))
-					return new(descriptor, null, expr);
+					return new(descriptor, null);
 			}
 
-			return new(descriptor, descriptor, expr);
+			return new(descriptor, descriptor);
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr1, Expression expr2)
@@ -3783,7 +3652,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var other = SuggestColumnDescriptor(expr2);
 
-			return new(suggested.Descriptor ?? other.Descriptor, other.ForConstants, other.Source);
+			return new(suggested.Descriptor ?? other.Descriptor, other.ForConstants);
 		}
 
 		public SqlPlaceholderExpression CreatePlaceholder(ISqlExpression sqlExpression, Expression path)
@@ -4474,12 +4343,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (result is SqlPlaceholderExpression placeholder)
 				{
-					var predicate = ConvertExpressionToPredicate(placeholder.Sql);
-
-					if (Builder.ParametersContext.HasClockLiterals)
-						predicate = ClockParameters.ConvertFilter(predicate);
-
-					searchCondition.Add(predicate);
+					searchCondition.Add(ConvertExpressionToPredicate(placeholder.Sql));
 					error = null;
 					return true;
 				}
@@ -5222,8 +5086,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					return GetOriginalExpression();
 			}
 
-			var l = AsClockParameter(leftPlaceholder.Sql, rightPlaceholder.Sql);
-			var r = AsClockParameter(rightPlaceholder.Sql, leftPlaceholder.Sql);
+			var l = leftPlaceholder.Sql;
+			var r = rightPlaceholder.Sql;
 
 			var lOriginal = l;
 			var rOriginal = r;
@@ -6520,7 +6384,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public IDisposable UsingColumnDescriptor(ColumnDescriptor? columnDescriptor)
 			{
-				return Visitor.UsingLentDescriptor(columnDescriptor);
+				return Visitor.UsingColumnDescriptor(columnDescriptor);
 			}
 
 			public IDisposable UsingComparisonDescriptor(Expression left, Expression right)
@@ -6608,18 +6472,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				translationContext.Value.Init(this, context, Alias, memberExpression);
 
-				// CurrentDescriptor belongs to the member's result: its operands can be compared with a DATE (Sql.NullIf).
-				using (UsingSuggestedDescriptor(new(CurrentDescriptor, ConstantDescriptor, null)))
-					translated = Builder._memberTranslator.Translate(translationContext.Value, memberExpression, GetTranslationFlags());
+				translated = Builder._memberTranslator.Translate(translationContext.Value, memberExpression, GetTranslationFlags());
 
 				if (translated == null)
 					return false;
 
 				if (!IsSame(translated, memberExpression))
 				{
-					if (translated is SqlPlaceholderExpression placeholder && Builder.ParametersContext.HasClockLiterals)
-						translated = placeholder.WithSql(ClockParameters.ConvertDateDifferences(placeholder.Sql));
-
 					if (context?.SelectQuery != null)
 						RegisterTranslatedSql(context.SelectQuery, translated, memberExpression);
 					return true;
@@ -6982,227 +6841,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			bool IsReadAsDefault(ISqlExpression leaf)
 			{
 				return _visitor.IsReadAsDefault(leaf, _nullability, NullabilityContext.NonQuery, out _, out _);
-			}
-		}
-
-		// Finds a date that isn't a plain DateTime (IsClockParameterColumn) in a computed value. The value can become that date:
-		// COALESCE(CAST(x AS DATE), y) is later written without y when x can't be NULL.
-		sealed class OtherDateVisitor(ExpressionBuildVisitor visitor) : QueryElementVisitor(VisitMode.ReadOnly)
-		{
-			readonly HashSet<IQueryElement> _visited = new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
-
-			bool _found;
-
-			public bool HasOtherDate(ISqlExpression sql)
-			{
-				try
-				{
-					Visit(sql);
-
-					return _found;
-				}
-				finally
-				{
-					Cleanup();
-				}
-			}
-
-			public override void Cleanup()
-			{
-				_visited.Clear();
-				_found = false;
-
-				base.Cleanup();
-			}
-
-			[return: NotNullIfNotNull(nameof(element))]
-			public override IQueryElement? Visit(IQueryElement? element)
-			{
-				if (_found || element is null or SqlParameter or SqlValue)
-					return element;
-
-				if (element is ISqlExpression sql and not (SqlField or SelectQuery))
-				{
-					var type = QueryHelper.GetDbDataType(sql, visitor.MappingSchema);
-
-					if (type.SystemType.UnwrapNullableType() == typeof(DateTime) && type.DataType is not (DataType.DateTime or DataType.DateTime2))
-					{
-						_found = true;
-						return element;
-					}
-				}
-
-				return base.Visit(element);
-			}
-
-			// The mapping declares a column's type. Raw scalar SQL has no mapping.
-			protected internal override IQueryElement VisitSqlFieldReference(SqlField element)
-			{
-				_found = element.Type.SystemType.UnwrapNullableType() == typeof(DateTime) && !IsClockParameterColumn(element.ColumnDescriptor, typeof(DateTime));
-				return element;
-			}
-
-			protected internal override IQueryElement VisitSqlCteTableField(SqlCteTableField element)
-			{
-				if (element.CteField is { Column: { } column })
-					VisitSqlColumnReference(column);
-				else
-					_found = true;
-
-				return element;
-			}
-
-			protected internal override IQueryElement VisitSqlColumnReference(SqlColumn element)
-			{
-				if (_visited.Add(element))
-				{
-					Visit(element.Expression);
-
-					if (element.Parent?.HasSetOperators == true)
-					{
-						var index = element.Parent.Select.Columns.IndexOf(element);
-
-						if (index < 0)
-							_found = true;
-						else
-							foreach (var setOperator in element.Parent.SetOperators)
-								Visit(setOperator.SelectQuery.Select.Columns[index].Expression);
-					}
-				}
-
-				return element;
-			}
-
-			protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery)
-			{
-				foreach (var column in selectQuery.Select.Columns)
-					VisitSqlColumnReference(column);
-
-				return selectQuery;
-			}
-		}
-
-		ClockParameterVisitor ClockParameters => _clockParameterVisitor ??= new(this);
-
-		// Makes a clock literal a parameter where it stands beside a plain DateTime: in a date difference everywhere, and in a
-		// filter also in a function, an IN list, a BETWEEN or a comparison that AsClockParameter doesn't see. Works on a copy, as
-		// the SQL of a filter can also be selected or grouped by, where only a date difference takes the parameter.
-		sealed class ClockParameterVisitor(ExpressionBuildVisitor visitor) : QueryElementVisitor(VisitMode.Transform)
-		{
-			bool                   _besideDateTime;
-			bool                   _inFilter;
-			HashSet<SqlParameter>? _dateDiffClocks;
-
-			public ISqlPredicate ConvertFilter(ISqlPredicate predicate)
-			{
-				_inFilter = true;
-
-				return (ISqlPredicate)Convert(predicate);
-			}
-
-			public ISqlExpression ConvertDateDifferences(ISqlExpression sql) => (ISqlExpression)Convert(sql);
-
-			// The operands decide, not what they stand in: DB2 has a function around each of them.
-			public ISqlExpression ConvertDateDiff(ISqlExpression sql, List<ISqlExpression> operands)
-			{
-				if (!HasPlainDateTime([.. operands]))
-					return sql;
-
-				foreach (var operand in operands)
-				{
-					if (QueryHelper.UnwrapNullablity(operand) is SqlParameter parameter)
-						(_dateDiffClocks ??= new(Utils.ObjectReferenceEqualityComparer<SqlParameter>.Default)).Add(parameter);
-				}
-
-				return _dateDiffClocks == null ? sql : (ISqlExpression)Convert(sql);
-			}
-
-			IQueryElement Convert(IQueryElement element)
-			{
-				try
-				{
-					return Visit(element);
-				}
-				finally
-				{
-					Cleanup();
-				}
-			}
-
-			public override void Cleanup()
-			{
-				_besideDateTime = false;
-				_inFilter       = false;
-				_dateDiffClocks = null;
-
-				base.Cleanup();
-			}
-
-			[return: NotNullIfNotNull(nameof(element))]
-			public override IQueryElement? Visit(IQueryElement? element)
-			{
-				switch (element)
-				{
-					case null:
-						return null;
-
-					case SqlParameter parameter when (_besideDateTime || _dateDiffClocks?.Contains(parameter) == true) && visitor.Builder.ParametersContext.IsClockLiteral(parameter):
-						return visitor.Builder.ParametersContext.GetRegisteredParameter(parameter).WithIsQueryParameter(true);
-
-					case SqlNullabilityExpression:
-						return base.Visit(element);
-				}
-
-				var besideDateTime = _besideDateTime;
-
-				_besideDateTime = element switch
-				{
-					SqlIntervalDifferenceExpression difference => HasPlainDateTime(difference.Start, difference.End),
-					_ when !_inFilter                          => false,
-					// A mapped function's template can cast the parameter to DATE beside a column too.
-					_ when visitor.Builder.ParametersContext.HasMappedDateSql => false,
-					SqlFunction                     function   => HasPlainDateTime(function.Parameters),
-					SqlExpression                   expression => HasPlainDateTime(expression.Parameters),
-					SqlPredicate.ExprExpr           comparison => HasPlainDateTime(comparison.Expr1, comparison.Expr2),
-					SqlPredicate.IsDistinct         distinct   => HasPlainDateTime(distinct.Expr1, distinct.Expr2),
-					SqlPredicate.Between            between    => HasPlainDateTime(between.Expr1, between.Expr2, between.Expr3),
-					SqlPredicate.InList             inList     => HasPlainDateTime([inList.Expr1, .. inList.Values]),
-					_                                          => false,
-				};
-
-				var result = base.Visit(element);
-
-				_besideDateTime = besideDateTime;
-
-				return result;
-			}
-
-			// Its own filters were converted when it was built.
-			protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery) => selectQuery;
-
-			// A DATE or a DateTimeOffset in the same place decides against the parameter: a provider could convert the clock to it.
-			bool HasPlainDateTime(params ISqlExpression[] operands)
-			{
-				var found = false;
-
-				foreach (var operand in operands)
-				{
-					if (QueryHelper.UnwrapNullablity(operand) is SqlParameter or SqlValue)
-						continue;
-
-					if (visitor.IsPlainDateTime(operand))
-					{
-						found = true;
-						continue;
-					}
-
-					var type = QueryHelper.GetDbDataType(operand, visitor.MappingSchema).SystemType.UnwrapNullableType();
-
-					if (type == typeof(DateTime) || type == typeof(DateTimeOffset))
-						return false;
-				}
-
-				return found;
 			}
 		}
 

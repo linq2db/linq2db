@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 
@@ -366,9 +367,14 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 			if (expr1.Value == null && expr2.Value == null)
 				return true;
 
-			var result = Equals(expr1.Value, expr2.Value);
+			if (Equals(expr1.Value, expr2.Value))
+				return true;
 
-			return result;
+			// A collection is compared by content, so that an equal one created again finds the cached query. That compare does not
+			// see the shape of a multi-dimensional array.
+			return expr1.Value is ICollection and not Array { Rank: > 1 }
+				&& expr1.Value.GetType() == expr2.Value?.GetType()
+				&& ExpressionEqualityComparer.CompareValues(expr1.Value, expr2.Value);
 		}
 
 		static bool EqualsToX(MethodCallExpression expr1, MethodCallExpression expr2, ParameterBindings bindings)

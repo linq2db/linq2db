@@ -241,7 +241,7 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 				// TO_DATE(your_datetime_column)
 
 				var factory = translationContext.ExpressionFactory;
-				return factory.Function(factory.GetDbDataType(dateExpression).WithDataType(DataType.Date), "To_Date", dateExpression);
+				return factory.Function(factory.GetDbDataType(dateExpression), "To_Date", dateExpression);
 			}
 
 			protected override ISqlExpression? TranslateServerNow(ITranslationContext translationContext, TranslationFlags translationFlags)
