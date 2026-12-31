@@ -3247,8 +3247,9 @@ namespace Tests.Linq
 					.Select(p => new { p.ID, IsSame = !((ApiGender)p.Gender).Equals(boxed) }),
 				(EqualsInSelectShape.NotNullObject,       false) => persons
 					.Select(p => new { p.ID, IsSame = !((ApiGender)p.Gender).Equals(nothing) }),
+				// 1, not 0: native Access fails on SELECT DISTINCT 0, False.
 				(EqualsInSelectShape.DistinctNullObject,  false) => persons
-					.Select(p => new { ID = 0, IsSame = ((ApiGender)p.Gender).Equals(nothing) })
+					.Select(p => new { ID = 1, IsSame = ((ApiGender)p.Gender).Equals(nothing) })
 					.Distinct(),
 				(EqualsInSelectShape.DistinctBoxedEnum,   false) => persons
 					.Select(p => new { ID = 0, IsSame = ((ApiGender)p.Gender).Equals(boxed) })
@@ -3276,7 +3277,7 @@ namespace Tests.Linq
 				(EqualsInSelectShape.NotNullObject,       true)  => cast
 					.Select(p => new { p.ID, IsSame = !p.Gender.Equals(nothing) }),
 				(EqualsInSelectShape.DistinctNullObject,  true)  => cast
-					.Select(p => new { ID = 0, IsSame = p.Gender.Equals(nothing) })
+					.Select(p => new { ID = 1, IsSame = p.Gender.Equals(nothing) })
 					.Distinct(),
 				(EqualsInSelectShape.DistinctBoxedEnum,   true)  => cast
 					.Select(p => new { ID = 0, IsSame = p.Gender.Equals(boxed) })
