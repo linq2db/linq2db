@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.Linq;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -186,7 +187,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			var entityColumns  = ed.Columns.ToArray();
 			var columnTypes    = ed.Columns.Select(c => c.GetDbDataType(true)).ToArray();
 
-			string[]? tableColumns;
+			(string Name, DataType DataType)[]? tableColumns;
 			var closeAfterUse = ((IDataContext)dataConnection).CloseAfterUse;
 			try
 			{
@@ -215,7 +216,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			var hasUnmappedColumns = false;
 			for (var i = 0; i < tableColumns.Length; i++)
 			{
-				if (entityColumnsByName.TryGetValue(tableColumns[i], out var idx))
+				if (entityColumnsByName.TryGetValue(tableColumns[i].Name, out var idx))
 					columnMap[i] = idx;
 				else
 				{
@@ -243,7 +244,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				for (var i = 0; i < columnMap.Length; i++)
 				{
 					if (columnMap[i] >= 0)
-						Append(adapter, row, ref columnTypes[columnMap[i]], entityColumns[columnMap[i]].GetProviderValue(item!));
+						Append(adapter, row, ref columnTypes[columnMap[i]], tableColumns[i].DataType, entityColumns[columnMap[i]].GetProviderValue(item!));
 					else
 						row.AppendDefault();
 				}
@@ -281,6 +282,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			DuckDBProviderAdapter adapter,
 			DuckDBProviderAdapter.Wrappers.IDuckDBAppenderRow row,
 			ref DbDataType type,
+			DataType columnDataType,
 			object? value)
 		{
 			if (value.IsNullValue)
@@ -319,6 +321,10 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			else if (value is Binary b)
 			{
 				value = b.ToArray();
+			}
+			else
+			{
+				value = ConvertToColumnType(columnDataType, value);
 			}
 
 			switch (value)
@@ -361,6 +367,54 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				row.AppendDuckDBTimestamp(value);
 			else
 				throw new LinqToDBException($"DuckDB Appender: unsupported value type '{valueType}'.");
+		}
+
+		// Appender writes numeric value as-is, using the size of its own type instead of the type of the table column,
+		// so value of a different type must be converted first. The type is the one of the column itself:
+		// the mapping can declare another one, or none
+		static object ConvertToColumnType(DataType dataType, object value)
+		{
+			if (value is not (sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal))
+				return value;
+
+			// DuckDB rounds DECIMAL half away from zero when it casts it to an integer type, Convert rounds half to even.
+			// DOUBLE and FLOAT are rounded half to even by both
+			if (value is decimal fractional
+				&& dataType is DataType.SByte or DataType.Byte or DataType.Int16 or DataType.UInt16 or DataType.Int32 or DataType.UInt32
+					or DataType.Int64 or DataType.UInt64 or DataType.Int128 or DataType.UInt128)
+			{
+				value = Math.Round(fractional, MidpointRounding.AwayFromZero);
+			}
+
+			return dataType switch
+			{
+				DataType.SByte   => value is sbyte   ? value : Convert.ToSByte  (value, CultureInfo.InvariantCulture),
+				DataType.Byte    => value is byte    ? value : Convert.ToByte   (value, CultureInfo.InvariantCulture),
+				DataType.Int16   => value is short   ? value : Convert.ToInt16  (value, CultureInfo.InvariantCulture),
+				DataType.UInt16  => value is ushort  ? value : Convert.ToUInt16 (value, CultureInfo.InvariantCulture),
+				DataType.Int32   => value is int     ? value : Convert.ToInt32  (value, CultureInfo.InvariantCulture),
+				DataType.UInt32  => value is uint    ? value : Convert.ToUInt32 (value, CultureInfo.InvariantCulture),
+				DataType.Int64   => value is long    ? value : Convert.ToInt64  (value, CultureInfo.InvariantCulture),
+				DataType.UInt64  => value is ulong   ? value : Convert.ToUInt64 (value, CultureInfo.InvariantCulture),
+				DataType.Single  => value is float   ? value : Convert.ToSingle (value, CultureInfo.InvariantCulture),
+				DataType.Double  => value is double  ? value : Convert.ToDouble (value, CultureInfo.InvariantCulture),
+				DataType.Decimal => value is decimal ? value : Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+				DataType.Int128  => ToBigInteger(value),
+				DataType.UInt128 => ToBigInteger(value),
+				_                => value,
+			};
+		}
+
+		static BigInteger ToBigInteger(object value)
+		{
+			return value switch
+			{
+				ulong   v => v,
+				decimal v => new BigInteger(v),
+				double  v => new BigInteger(Math.Round(v)),
+				float   v => new BigInteger(Math.Round(v)),
+				_         => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+			};
 		}
 
 		#endregion
