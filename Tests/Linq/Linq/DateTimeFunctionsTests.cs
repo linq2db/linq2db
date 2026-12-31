@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
@@ -18,6 +19,16 @@ using Tests.Model;
 
 namespace Tests.Linq
 {
+	static class ClockExtensions
+	{
+		[Sql.Extension("MAX(CASE WHEN {left} < {right} THEN 1 ELSE 0 END)", IsAggregate = true, ServerSideOnly = true)]
+		public static AnalyticFunctions.IReadyToFunction<int> AnyEarlier(this Sql.ISqlExtension? ext, [ExprParameter] DateTime left, [ExprParameter] DateTime right)
+			=> throw new ServerSideOnlyException(nameof(AnyEarlier));
+
+		[Sql.Extension("CURRENT_DATE", ServerSideOnly = true)]
+		public static AnalyticFunctions.IReadyToFunction<DateTime> ServerDay => throw new ServerSideOnlyException(nameof(ServerDay));
+	}
+
 	[TestFixture]
 	public class DateTimeFunctionsTests : TestBase
 	{
@@ -546,7 +557,7 @@ namespace Tests.Linq
 			[Column]     public DateTime? Time { get; set; }
 		}
 
-		// The clock is in the projection, and the column beside it gives it a type.
+		// In the projection the column beside the clock gives it a type.
 		[Test]
 		[NoBaselines("Client-side date in the SQL")]
 		public void ClockInCoalesce([DataSources] string context)
@@ -561,6 +572,13 @@ namespace Tests.Linq
 				.Single();
 
 			value.ShouldBeInRange(today.AddDays(-2), today.AddDays(3));
+
+			table
+				.Count(t => (t.Time ?? DateTime.Now) > new DateTime(2000, 1, 1))
+				.ShouldBe(1);
+			table
+				.Count(t => (t.Time ?? DateTime.Today) < new DateTime(2000, 1, 1))
+				.ShouldBe(0);
 		}
 
 		sealed class ZonedStamp
@@ -813,11 +831,634 @@ namespace Tests.Linq
 			// The value beside a computed DATE stays a literal, and so does one that is asked for.
 			AssertParameters(0, dates.Where(t => t.Date.AddDays(1) < DateTime.Today));
 			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < Sql.Constant(DateTime.Today)));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < (DateTime?)Sql.Constant(DateTime.Today)));
 			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < Sql.ToSql(DateTime.Today)));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < (DateTime?)Sql.ToSql(DateTime.Today)));
 
 			db.InlineParameters = true;
 
 			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < DateTime.Today));
+
+			static void AssertParameters<T>(int expected, IQueryable<T> query)
+			{
+				query
+					.GetStatement()
+					.CollectParameters()
+					.Length
+					.ShouldBe(expected);
+			}
+		}
+
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInFilterFunction([DataSources] string context)
+		{
+			var today = DateTime.Today;
+			var past  = new DateTime(2000, 1, 1);
+			var far   = today.AddDays(30);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-5) },
+				new Stamp { Id = 2, Time = today.AddDays(5) },
+			]);
+
+			AssertId(2, t => t.Time.Between(DateTime.Now, far));
+			AssertId(1, t => t.Time.Between(past, DateTime.UtcNow));
+			AssertId(1, t => t.Time.NotBetween(DateTime.Today, far));
+			AssertId(1, t => t.Time.AddDays(5).In(DateTime.Today, past));
+			AssertId(2, t => t.Time.AddDays(5).NotIn(DateTime.Today, past));
+			AssertId(2, t => !t.Time.AddDays(5).In(DateTime.Today, past));
+			AssertId(1, t => t.Time.AddDays(5).AddHours(13).Between(DateTime.Today.AddHours(12), DateTime.Today.AddHours(14)));
+			AssertId(1, t => t.Time.AddDays(5).AddHours(13).In(DateTime.Today.AddHours(13), past));
+			AssertId(1, t => (t.Id == 1 ? t.Time : DateTime.Now) < today.AddDays(-2));
+			AssertId(2, t => (t.Id == 1 ? t.Time : t.Id == 2 ? DateTime.Today : past) > today.AddDays(-2));
+			AssertId(1, t => (t.Id == 1 ? DateTime.Today : DateTime.Now) > t.Time.AddDays(1));
+			AssertId(2, t => t.Time.AddDays(5).IsDistinctFrom(DateTime.Today));
+
+			// Informix has no DateDiff function.
+			if (!context.IsAnyOf(TestProvName.AllInformix))
+			{
+				AssertId(1, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today) == 5);
+				AssertId(1, t => Sql.DateDiff(Sql.DateParts.Hour, t.Time, DateTime.Today.AddHours(13)) == 133);
+				AssertId(2, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Now) < -1);
+			}
+
+			void AssertId(int expected, Expression<Func<Stamp, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Select(t => t.Id)
+					.ToArray()
+					.ShouldBe([expected]);
+			}
+		}
+
+		sealed class DateAndTime
+		{
+			[PrimaryKey]                       public int       Id       { get; set; }
+			[Column]                           public DateTime  Time     { get; set; }
+			[Column(DataType = DataType.Date)] public DateTime  Date     { get; set; }
+			[Column(DataType = DataType.Date)] public DateTime? NullDate { get; set; }
+			[Column]                           public DateTime? NullTime { get; set; }
+			[Column]                           public DateTime  Expected { get; set; }
+			[Column]                           public DateTime  Target   { get; set; }
+		}
+
+		// A parameter would take the type of the DATE branch on several providers and lose its time.
+		// Firebird and Informix refuse a CASE with a DATE and a date with time, and Sybase makes it a DATE with a literal too.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideDateInConditional([DataSources(TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		{
+			var today = DateTime.Today;
+			var past  = new DateTime(2000, 1, 1);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new DateAndTime { Id = 1, Time = today.AddDays(-2).AddHours(5), Date = today.AddDays(-2), NullDate = today.AddDays(-2), Expected = today.AddDays(-2), Target = past },
+				new DateAndTime { Id = 2, Time = today.AddHours(1), Date = today, Expected = today.AddHours(13), Target = past },
+			]);
+
+			AssertClock(t => (t.Id == 1 ? t.Date : DateTime.Today.AddHours(13)) > t.Time);
+			AssertClock(t => t.Time < (t.Id == 2 ? DateTime.Today.AddHours(13) : t.Date));
+			AssertClock(t => (t.Id == 1 ? t.Date : t.Id == 2 ? DateTime.Today.AddHours(13) : past) > t.Time);
+			AssertClock(t => (t.Id == 2 ? DateTime.Today.AddHours(13) : t.Id == 1 ? t.Date : past) > t.Time);
+			AssertClock(t => (t.Id == 1 ? t.NullDate : t.Id == 2 ? DateTime.Today.AddHours(13) : past) > t.Time);
+			AssertClock(t => t.NullDate.GetValueOrDefault(DateTime.Today.AddHours(13)) > t.Time);
+
+			// An equal clock before it is a parameter.
+			AssertClock(t => t.Time < DateTime.Today.AddHours(13) && (t.Id == 1 ? t.Date : DateTime.Today.AddHours(13)) > t.Time);
+
+			AssertStored(t => t.Id == 1 ? t.Date : DateTime.Today.AddHours(13));
+
+			// YDB refuses a nullable expression, whatever its default is, for a NOT NULL column.
+			if (!context.IsAnyOf(TestProvName.AllYdb))
+				AssertStored(t => t.NullDate.GetValueOrDefault(DateTime.Today.AddHours(13)));
+
+			void AssertStored(Expression<Func<DateAndTime, DateTime>> value)
+			{
+				table
+					.Set(t => t.Target, past)
+					.Update();
+				table
+					.Set(t => t.Target, value)
+					.Update();
+
+				var row = table.Single(t => t.Id == 2);
+
+				row.Target.ShouldBe(row.Expected);
+			}
+
+			void AssertClock(Expression<Func<DateAndTime, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Select(t => t.Id)
+					.ToArray()
+					.ShouldBe([2]);
+			}
+		}
+
+		// Informix doesn't translate TotalDays, with a variable either.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInTimeSpanFilter([DataSources(TestProvName.AllInformix)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-5) },
+				new Stamp { Id = 2, Time = today.AddDays(5) },
+			]);
+
+			table
+				.Where(t => (DateTime.Now - t.Time).TotalDays > 1)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([1]);
+			table
+				.Where(t => (t.Time - DateTime.Today).TotalDays > 1)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([2]);
+			table
+				.Where(t => (DateTime.Today.AddHours(13) - t.Time).TotalHours > 132)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		// Informix translates neither TotalDays nor DateDiff.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInSelectedDateDifference([DataSources(TestProvName.AllInformix)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-5) },
+				new Stamp { Id = 2, Time = today.AddDays(5) },
+			]);
+
+			AssertValues([5, -5], t => (DateTime.Today - t.Time).TotalDays);
+			AssertValues([-5, 5], t => (t.Time - DateTime.Today).TotalDays);
+			AssertValues([133, -107], t => (DateTime.Today.AddHours(13) - t.Time).TotalHours);
+			AssertValues([5, -5], t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)!.Value);
+			AssertValues([-5, 5], t => Sql.DateDiff(Sql.DateParts.Day, DateTime.Today, t.Time)!.Value);
+			AssertValues([133, -107], t => Sql.DateDiff(Sql.DateParts.Hour, t.Time, DateTime.Today.AddHours(13))!.Value);
+
+			table
+				.GroupBy(t => (DateTime.Today - t.Time).TotalDays)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToArray()
+				.Select(g => (Math.Round(g.Key, 3), g.Count))
+				.OrderBy(g => g)
+				.ShouldBe([(-5, 1), (5, 1)]);
+			table
+				.GroupBy(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today))
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToArray()
+				.Select(g => (g.Key, g.Count))
+				.OrderBy(g => g)
+				.ShouldBe([(-5, 1), (5, 1)]);
+			table
+				.OrderBy(t => (DateTime.Today - t.Time).TotalDays)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+			table
+				.OrderBy(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today))
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+
+			void AssertValues(double[] expected, Expression<Func<Stamp, double>> selector)
+			{
+				table
+					.OrderBy(t => t.Id)
+					.Select(selector)
+					.ToArray()
+					.Select(value => Math.Round(value, 3))
+					.ShouldBe(expected);
+			}
+		}
+
+		sealed class Duration
+		{
+			[PrimaryKey] public int      Id     { get; set; }
+			[Column]     public DateTime Time   { get; set; }
+			[Column]     public int      Days   { get; set; }
+			[Column]     public double   Length { get; set; }
+		}
+
+		// Informix translates neither TotalDays nor DateDiff.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInDateDifferenceWrittenToColumn([DataSources(TestProvName.AllInformix)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new Duration { Id = 1, Time = DateTime.Today.AddDays(-5) }]);
+
+			table
+				.Set(t => t.Length, t => (DateTime.Today - t.Time).TotalDays)
+				.Update();
+			table
+				.Single()
+				.Length
+				.ShouldBe(5, 0.001);
+
+			// DateDiff is an optional Int64 on YDB, which refuses it for an int column, without a clock too.
+			if (!context.IsAnyOf(TestProvName.AllYdb))
+			{
+				table
+					.Set(t => t.Days, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)!.Value)
+					.Update();
+				table
+					.Single()
+					.Days
+					.ShouldBe(5);
+			}
+		}
+
+		// SQL Server, PostgreSQL, DuckDB and SQLite stand for the others, except ClickHouse: it keeps the literal.
+		// ClockInDateDifferenceWrittenToColumn checks the values on every provider.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInDateDifferenceWrittenToColumnIsQueryParameter(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new Duration { Id = 1, Time = DateTime.Today.AddDays(-5) }]);
+
+			var commands = new SaveCommandInterceptor();
+			db.AddInterceptor(commands);
+
+			table
+				.Set(t => t.Days, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)!.Value)
+				.Update();
+			commands.Parameters.Length.ShouldBe(1);
+
+			table
+				.Set(t => t.Length, t => (DateTime.Today - t.Time).TotalDays)
+				.Update();
+			commands.Parameters.Length.ShouldBe(1);
+		}
+
+		[Sql.Expression("CASE WHEN {0} > {1} THEN {0} ELSE {1} END")]
+		static DateTime Later(DateTime left, DateTime right) => left > right ? left : right;
+
+		[Sql.Function("LAST_DAY", ServerSideOnly = true)]
+		static DateTime LastDay(DateTime date) => throw new ServerSideOnlyException(nameof(LastDay));
+
+		[Sql.Expression("CASE WHEN {0} < {1} THEN 1 ELSE 0 END", ServerSideOnly = true)]
+		static int IsEarlier(DateTime left, DateTime right) => throw new ServerSideOnlyException(nameof(IsEarlier));
+
+		[Sql.Extension("CASE WHEN {left} < {right} THEN 1 ELSE 0 END", ServerSideOnly = true)]
+		static int IsLess<T>([ExprParameter] T left, [ExprParameter] T right) => throw new ServerSideOnlyException(nameof(IsLess));
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		static DateTime Same(DateTime value) => throw new ServerSideOnlyException(nameof(Same));
+
+		[Sql.Expression("({0} + 1)", ServerSideOnly = true)]
+		static int Next(int value) => throw new ServerSideOnlyException(nameof(Next));
+
+		// Some databases convert a parameter to the DATE beside it, and its time is lost. Sybase does it with a literal too, and
+		// the Access engine has no CASE.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideComputedDate([DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new DateAndTime { Id = 1, Time = today.AddHours(12), Date = today, Expected = today, Target = today },
+			]);
+
+			AssertRow(t => t.Time.Date < DateTime.Today.AddHours(13));
+			AssertRow(t => DateTime.Today.AddHours(13) > t.Time.Date);
+			AssertRow(t => !t.Time.Date.Between(DateTime.Today.AddHours(13), DateTime.Today.AddHours(14)));
+			AssertRow(t => t.Time.Date.NotIn(DateTime.Today.AddHours(13), DateTime.Today.AddHours(14)));
+			AssertRow(t => ((DateTime?)t.Time.Date ?? t.Time) < DateTime.Today.AddHours(13));
+			AssertRow(t => ((DateTime?)t.Date ?? t.Time) < DateTime.Today.AddHours(13));
+			AssertRow(t => Later(t.Date, t.Date) < DateTime.Today.AddHours(13));
+			AssertRow(t => DateTime.Today.AddHours(13) > Later(t.Date, t.Date));
+			AssertRow(t => !Later(t.Date, t.Date).Between(DateTime.Today.AddHours(13), DateTime.Today.AddHours(14)));
+			AssertRow(t => Later(t.Date, t.Date).NotIn(DateTime.Today.AddHours(13), DateTime.Today.AddHours(14)));
+			AssertRow(t => IsEarlier(Later(t.Date, t.Date), DateTime.Today.AddHours(13)) == 1);
+			AssertRow(t => t.Time < DateTime.Today.AddHours(13) && t.Time.Date < DateTime.Today.AddHours(13));
+
+			// NULLIF on SAP HANA makes a DATE of a literal too.
+			if (!context.IsAnyOf(TestProvName.AllSapHana))
+				AssertRow(t => Sql.NullIf<DateTime>(t.Date, DateTime.Today.AddHours(13)) < t.Time);
+
+			// Firebird and Informix refuse a CASE with a DATE and a date with time.
+			if (!context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllInformix))
+				AssertRow(t => Later(Later(t.Date, t.Date), DateTime.Today.AddHours(13)) > t.Time);
+
+			void AssertRow(Expression<Func<DateAndTime, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Count()
+					.ShouldBe(1);
+			}
+		}
+
+		// The function's result can be a DATE on the server, and only the user knows that. SQL Server, PostgreSQL, DuckDB, SQLite,
+		// YDB and DB2 stand for the others: the rule is the same everywhere, and ClockBesideComputedDate checks the rows. The SQL
+		// isn't executed.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideMappedDateFunctionIsLiteral(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllYdb, ProviderName.DB2)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var table = db.GetTable<Stamp>();
+			var dates = db.GetTable<DateWithSeconds>();
+			var rows  = db.GetTable<DateAndTime>();
+			var past  = new DateTime(2000, 1, 1);
+
+			AssertParameters(0, table.Where(t => Later(t.Time, t.Time) < DateTime.Today));
+			AssertParameters(0, table.Where(t => LastDay(t.Time) < DateTime.Today));
+			AssertParameters(0, table.Where(t => DateTime.Today > LastDay(t.Time)));
+			AssertParameters(0, table.Where(t => LastDay(t.Time).Between(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(0, table.Where(t => LastDay(t.Time).In(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(0, table.Where(t => LastDay(t.Time).IsDistinctFrom(DateTime.Today)));
+			AssertParameters(0, table.Where(t => LastDay(t.Time).AddDays(1) < DateTime.Today));
+			AssertParameters(0, table.Where(t => Later(t.Time, DateTime.Today) > new DateTime(2000, 1, 1)));
+			AssertParameters(0, table.Where(t => IsEarlier(t.Time, DateTime.Today) == 1));
+			AssertParameters(0, table.Where(t => IsLess(t.Time, DateTime.Today) == 1));
+			AssertParameters(0, table.GroupBy(t => t.Id).Having(g => Sql.Ext.AnyEarlier(g.Max(t => t.Time), DateTime.Today).ToValue() == 1).Select(g => g.Key));
+			AssertParameters(0, table.Where(t => ClockExtensions.ServerDay.ToValue() < DateTime.Today));
+			AssertParameters(0, table.Where(t => Sql.Expr<DateTime>($"LAST_DAY({t.Time})") < DateTime.Today));
+			AssertParameters(0, table.Where(t => Sql.Expr<bool>($"CAST({t.Time} AS DATE) < {DateTime.Today}")));
+			AssertParameters(0, dates.Select(d => new { Last = Sql.Ext.Max(d.Date).Over().ToValue() }).AsSubQuery().Where(r => r.Last < DateTime.Today));
+			AssertParameters(0, table.Where(t => Sql.DateDiff(Sql.DateParts.Day, LastDay(t.Time), DateTime.Today) > 1));
+			AssertParameters(0, table.Where(t => (DateTime.Today - LastDay(t.Time)).TotalDays > 1));
+			AssertParameters(0, table.Select(t => Sql.DateDiff(Sql.DateParts.Day, LastDay(t.Time), DateTime.Today)));
+			AssertParameters(0, table.Select(t => (DateTime.Today - LastDay(t.Time)).TotalDays));
+			AssertParameters(0, table.Select(t => new { Day = LastDay(t.Time) }).AsSubQuery().Where(r => r.Day < DateTime.Today));
+			AssertParameters(0, db.FromSqlScalar<DateTime>($"SELECT CURRENT_DATE AS value").Where(d => d < DateTime.Today));
+
+			// A column's mapping declares its type, and a function without dates changes nothing.
+			AssertParameters(1, table.Where(t => LastDay(t.Time) > new DateTime(2000, 1, 1) && t.Time < DateTime.Today));
+			AssertParameters(1, table.Where(t => LastDay(t.Time) > new DateTime(2000, 1, 1) && Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today) > 1));
+			AssertParameters(1, table.Select(t => new { Day = LastDay(t.Time), Days = (DateTime.Today - t.Time).TotalDays }));
+			AssertParameters(1, table.Where(t => Next(t.Id) > 1 && t.Time.AddDays(1) < DateTime.Today));
+			AssertParameters(1, table.Where(t => Same(t.Time) > new DateTime(2000, 1, 1) && t.Time.AddDays(1) < DateTime.Today));
+			AssertParameters(1, table.Select(t => new { Last = Sql.Ext.Max(t.Time).Over().ToValue() }).AsSubQuery().Where(r => r.Last < DateTime.Today));
+			AssertParameters(1, db.Person.Where(p => Convert.ToDateTime(p.MiddleName) < DateTime.Today));
+
+			// A variable is a parameter as before.
+			AssertParameters(1, table.Where(t => LastDay(t.Time) > past));
+
+			if (!context.IsAnyOf(TestProvName.AllYdb))
+			{
+				AssertParameters(0, rows.Select(t => Sql.Window.Lag(t.Time, 1, DateTime.Today, w => w.OrderBy(t.Id))));
+				AssertParameters(0, rows.Where(t => rows.Max(r => r.Date) < DateTime.Today));
+				AssertParameters(1, rows.Where(t => rows.Max(r => r.Time) < DateTime.Today));
+			}
+
+			// The column that a function's result is assigned to or compared with says nothing about its operands.
+			AssertParameters(0, rows.Select(t => new DateAndTime { Id = t.Id, NullTime = Sql.NullIf<DateTime>(t.Date, DateTime.Today) }));
+			AssertParameters(0, rows.Where(t => Sql.NullIf<DateTime>(t.Date, DateTime.Today) < t.Time));
+
+			// A DATE inside a computed value counts too.
+			AssertParameters(0, rows.Where(t => (t.Id == 1 ? t.Time : t.Date) < DateTime.Today));
+			AssertParameters(0, rows.Where(t => (t.Id == 1 ? t.Time.AddDays(1) : t.Date) < DateTime.Today));
+			AssertParameters(1, rows.Where(t => (t.Id == 1 ? t.Time : t.Expected) < DateTime.Today));
+			AssertParameters(0, rows.Select(t => t.Time).Concat(rows.Select(t => t.Date)).Where(d => d < DateTime.Today));
+			AssertParameters(1, rows.Select(t => t.Time).Concat(rows.Select(t => t.Expected)).Where(d => d < DateTime.Today));
+			AssertParameters(0, rows.Select(t => t.Id == 1 ? t.Time : t.Date).AsCte().Where(d => d < DateTime.Today));
+			AssertParameters(1, rows.Select(t => t.Id == 1 ? t.Time : t.Expected).AsCte().Where(d => d < DateTime.Today));
+
+			static void AssertParameters<T>(int expected, IQueryable<T> query)
+			{
+				query
+					.GetStatement()
+					.CollectParameters()
+					.Length
+					.ShouldBe(expected);
+			}
+		}
+
+		// SQL Server, PostgreSQL, DuckDB, SQLite, YDB (DateDiff is a subtraction there) and DB2 (each date has a function of its
+		// own there) stand for the others, except ClickHouse: it keeps the literal. ClockInSelectedDateDifference checks the
+		// values on every provider.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInSelectedDateDifferenceIsQueryParameter(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllYdb, ProviderName.DB2)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var table  = db.GetTable<Stamp>();
+			var dates  = db.GetTable<DateWithSeconds>();
+			var times  = db.GetTable<OptionalStamp>();
+			var stamps = db.GetTable<DateStamp>();
+
+			AssertParameters(1, table.Select(t => (DateTime.Today - t.Time).TotalDays));
+			AssertParameters(1, table.Select(t => (t.Time - DateTime.Today).TotalDays));
+			AssertParameters(1, table.Select(t => t.Id == 1 ? (DateTime.Today - t.Time).TotalDays : 0));
+			AssertParameters(1, table.GroupBy(t => (DateTime.Today - t.Time).TotalDays).Select(g => new { g.Key, Count = g.Count() }));
+			AssertParameters(1, table.OrderBy(t => (DateTime.Today - t.Time).TotalDays));
+			AssertParameters(1, table.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)));
+			AssertParameters(1, table.Select(t => Sql.DateDiff(Sql.DateParts.Day, DateTime.Today, t.Time)));
+			AssertParameters(1, table.GroupBy(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)).Select(g => new { g.Key, Count = g.Count() }));
+			AssertParameters(1, table.OrderBy(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)));
+			AssertParameters(1, table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today) > 1));
+			AssertParameters(1, times.Select(t => (DateTime.Today - t.Time)!.Value.TotalDays));
+			AssertParameters(1, times.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)));
+
+			// The value beside a DATE stays a literal, and so do one that is asked for and one outside a date difference.
+			AssertParameters(0, dates.Select(t => (DateTime.Today - t.Date).TotalDays));
+			AssertParameters(0, dates.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.Date, DateTime.Today)));
+			AssertParameters(0, stamps.Select(t => (DateTime.Today - t.DbDay).TotalDays));
+			AssertParameters(0, stamps.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.DbDay, DateTime.Today)));
+			AssertParameters(0, table.Select(t => (Sql.ToSql(DateTime.Today) - t.Time).TotalDays));
+			AssertParameters(0, table.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.ToSql(DateTime.Today))));
+			AssertParameters(0, table.Select(t => new { t.Id, Today = Sql.AsSql(DateTime.Today) }));
+			AssertParameters(0, table.Select(t => Sql.AsSql(t.Id == 1 ? t.Time : DateTime.Today)));
+			AssertParameters(0, table.Select(t => Sql.AsSql(Sql.NullIf<DateTime>(t.Time, DateTime.Today))));
+			AssertParameters(0, table.Select(t => Sql.AsSql(Later(t.Time, DateTime.Today))));
+			AssertParameters(0, table.Select(t => (Later(t.Time, DateTime.Today) - t.Time).TotalDays));
+
+			// The text is the same on every execution.
+			if (context.IsAnyOf(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL))
+			{
+				var query = table.Select(t => new { Days = (DateTime.Now - t.Time).TotalDays, Diff = Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Now) });
+				var text  = query.ToSqlQuery().Sql;
+
+				Thread.Sleep(50);
+
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldBe(text);
+			}
+
+			db.InlineParameters = true;
+
+			AssertParameters(0, table.Select(t => (DateTime.Today - t.Time).TotalDays));
+			AssertParameters(0, table.Select(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)));
+
+			static void AssertParameters<T>(int expected, IQueryable<T> query)
+			{
+				query
+					.GetStatement()
+					.CollectParameters()
+					.Length
+					.ShouldBe(expected);
+			}
+		}
+
+		// The key and the filter on it are the same expression in SQL.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInGroupKey([DataSources] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-5) },
+				new Stamp { Id = 2, Time = today.AddDays(5) },
+			]);
+
+			// Informix has no DateDiff function, and the Access engine refuses HAVING on a key computed in a subquery.
+			if (!context.IsAnyOf(TestProvName.AllInformix, TestProvName.AllNativeAccess))
+			{
+				table
+					.GroupBy(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today))
+					.Having(g => g.Key > 1)
+					.Select(g => new { g.Key, Count = g.Count() })
+					.ToArray()
+					.ShouldBe([new { Key = (int?)5, Count = 1 }]);
+			}
+
+			table
+				.GroupBy(t => t.Time < DateTime.Today)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(g => g.Count)
+				.ToArray()
+				.Length
+				.ShouldBe(2);
+			table
+				.GroupBy(t => t.Time.AddDays(1) < DateTime.Today)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(g => g.Count)
+				.ToArray()
+				.Length
+				.ShouldBe(2);
+		}
+
+		// No provider translates DateTime.Today, so the client's value is sent. SQL Server, PostgreSQL, DuckDB, SQLite and YDB
+		// (DateDiff is a subtraction there) stand for the others, except ClickHouse: it keeps the literal.
+		// ClockInFilterFunction checks the rows on every provider.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInFilterFunctionIsQueryParameter(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var table = db.GetTable<Stamp>();
+			var dates = db.GetTable<DateWithSeconds>();
+			var times = db.GetTable<OptionalStamp>();
+			var pairs = dates.SelectMany(d => table, (d, t) => new { d, t });
+			var far   = new DateTime(2100, 1, 1);
+
+			AssertParameters(1, table.Where(t => t.Time.Between(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(2, table.Where(t => t.Time.Between(DateTime.Today, far)));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1).Between(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1).In(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1).NotIn(DateTime.Today, new DateTime(2100, 1, 1))));
+
+			// Equal clocks are one parameter, in a comparison, an IN list and a function.
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1) < DateTime.Today && t.Time.AddDays(1).NotIn(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(1, table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today) > 1 && t.Time.AddDays(1).NotIn(DateTime.Today, new DateTime(2100, 1, 1))));
+
+			AssertParameters(1, table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today) > 1));
+			AssertParameters(1, table.Where(t => (DateTime.Today - t.Time).TotalDays > 1));
+			AssertParameters(1, times.Where(t => (t.Time ?? DateTime.Today) > new DateTime(2000, 1, 1)));
+			AssertParameters(1, times.Where(t => t.Time.IsDistinctFrom(DateTime.Today)));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1).IsNotDistinctFrom(DateTime.Today)));
+
+			// The value beside a DATE stays a literal, and so does one that is asked for.
+			AssertParameters(0, dates.Where(t => t.Date.Between(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(0, db.GetTable<DateStamp>().Where(t => t.DbDay.Between(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(0, dates.Where(t => t.Date.AddDays(1).In(DateTime.Today, new DateTime(2100, 1, 1))));
+			AssertParameters(0, dates.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Date, DateTime.Today) > 1));
+			AssertParameters(0, pairs.Where(r => r.d.Date.AddDays(1).Between(r.t.Time.AddDays(1), DateTime.Today)));
+			AssertParameters(0, table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.ToSql(DateTime.Today)) > 1));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1).Between(Sql.Constant(DateTime.Today), new DateTime(2100, 1, 1))));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1).Between(Sql.ToSql(DateTime.Today), new DateTime(2100, 1, 1))));
+
+			// So does one in a conditional, unless it is compared with a DateTime there.
+			AssertParameters(0, table.Where(t => (t.Id == 1 ? t.Time : DateTime.Today) > new DateTime(2000, 1, 1)));
+			AssertParameters(0, table.Where(t => (t.Id == 1 ? DateTime.Today : DateTime.Today.AddDays(1)) > t.Time.AddDays(1)));
+			AssertParameters(0, pairs.Where(r => (r.t.Id == 1 ? r.d.Date : DateTime.Today) > r.t.Time));
+			AssertParameters(0, times.Where(t => t.Time.GetValueOrDefault(DateTime.Today) > new DateTime(2000, 1, 1)));
+			AssertParameters(1, table.Where(t => (t.Id == 1 ? 1 : t.Time < DateTime.Today ? 2 : 3) == 2));
+			AssertParameters(1, table.Where(t => (t.Id == 1 ? 1 : t.Time.Between(DateTime.Today, new DateTime(2100, 1, 1)) ? 2 : 3) == 2));
+			AssertParameters(2, pairs.Where(r => r.t.Time < DateTime.Today && (r.t.Id == 1 ? r.d.Date : Sql.Parameter(DateTime.Today)) > r.t.Time));
+
+			// A literal stays one when an equal clock before it is a parameter.
+			AssertParameterAndLiteral(pairs.Where(r => r.t.Time < DateTime.Today && (r.t.Id == 1 ? r.d.Date : DateTime.Today) > r.t.Time));
+			AssertParameterAndLiteral(pairs.Where(r => r.t.Time < DateTime.Today.AddHours(1) && (r.t.Id == 1 ? r.d.Date : DateTime.Today.AddHours(1)) > r.t.Time));
+			AssertParameterAndLiteral(table.Where(t => t.Time.AddDays(1) < DateTime.Today && Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.ToSql(DateTime.Today)) > 1));
+			AssertParameterAndLiteral(table.Where(t => t.Time.AddDays(1) < DateTime.Today && t.Time.AddDays(2) < Sql.ToSql(DateTime.Today)));
+			AssertParameterAndLiteral(table.Where(t => t.Time.AddDays(1) < DateTime.Today && table.Where(o => o.Time.AddDays(2) < DateTime.Today).InlineParameters().Any()));
+			AssertParameterAndLiteral(table.Where(t => t.Time < DateTime.Today && table.Where(o => o.Time < DateTime.Today).InlineParameters().Any()));
+
+			// On PostgreSQL, DuckDB and YDB the added interval leaves the Time column's type, and that column decides.
+			AssertParameters(
+				context.IsAnyOf(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllYdb) ? 1 : 0,
+				pairs.Where(r => r.t.Time.AddDays(1).Between(r.d.Date.AddDays(1), DateTime.Today)));
+
+			// The text is the same on every execution.
+			if (context.IsAnyOf(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL))
+			{
+				var query = table.Where(t => (DateTime.Now - t.Time).TotalDays > 1
+					&& Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Now) > 1
+					&& t.Time.Between(new DateTime(2000, 1, 1), DateTime.Now));
+				var text  = query.ToSqlQuery().Sql;
+
+				Thread.Sleep(50);
+
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldBe(text);
+			}
+
+			db.InlineParameters = true;
+
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1).Between(DateTime.Today, far)));
+
+			static void AssertParameterAndLiteral<T>(IQueryable<T> query)
+			{
+				AssertParameters(1, query);
+
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldMatch($"{DatePattern(DateTime.Today)}|{DatePattern(DateTime.Today.ToUniversalTime())}");
+			}
+
+			// YDB writes a literal as UTC.
+			static string DatePattern(DateTime date) => date.ToString("yyyy-MM-dd|yyyy, M, d", CultureInfo.InvariantCulture);
 
 			static void AssertParameters<T>(int expected, IQueryable<T> query)
 			{

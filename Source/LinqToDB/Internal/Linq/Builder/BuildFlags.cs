@@ -28,5 +28,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while the projection of a joined collection is extracted: the join condition filters its rows, so a window
 		// function or an aggregate must reach the caller as a column of the query that computes it
 		ForJoinedProjection = 1 << 12,
+		// set while a branch of a conditional is built: a clock (DateTime.Now) there is not sent as a parameter
+		InsideConditional   = 1 << 13,
 	}
 }

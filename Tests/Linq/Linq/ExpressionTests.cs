@@ -1960,6 +1960,19 @@ namespace Tests.Linq
 			Query([1, 2])
 				.ToArray()
 				.ShouldBe([2]);
+
+			// Changed in place: the cached query keeps a copy of the contents it was built from.
+			var ids = new[] { 1, 4 };
+
+			Query(ids)
+				.ToArray()
+				.ShouldBe([4]);
+
+			ids[1] = 1;
+
+			Query(ids)
+				.ToArray()
+				.ShouldBe([1]);
 		}
 
 		[Sql.Extension("", BuilderType = typeof(MaxLiteralBuilder), ServerSideOnly = true)]

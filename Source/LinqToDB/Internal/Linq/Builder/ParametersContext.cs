@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
@@ -191,6 +192,25 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			return parameter.AccessorId is { } id && _parametersById?.TryGetValue(id, out var registered) == true ? registered : parameter;
 		}
+
+		HashSet<SqlParameter>? _clockLiterals;
+
+		internal bool HasClockLiterals => _clockLiterals != null;
+
+		// A clock that can still become a parameter. Other inlined parameters were asked to be literals.
+		internal void RegisterClockLiteral(SqlParameter parameter)
+		{
+			(_clockLiterals ??= new(Utils.ObjectReferenceEqualityComparer<SqlParameter>.Default)).Add(parameter);
+		}
+
+		internal bool IsClockLiteral(SqlParameter parameter)
+		{
+			return _clockLiterals?.Contains(parameter) == true;
+		}
+
+		// The query has a mapped SQL function or raw SQL over dates. Its result can be a DATE on the server, whatever .NET type
+		// it is declared with.
+		internal bool HasMappedDateSql { get; set; }
 
 		// Rewrites every dynamic-column ([DynamicColumnsStore]) member access in a parameter-value
 		// expression to the column's store-aware getter (reads the store dictionary on the instance),
