@@ -22,7 +22,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// A part of the parent keys of a keyed eager load.
 		/// </summary>
 		/// <param name="IsNullOfAbsentRow">The part is NULL only when the parent row it belongs to is absent.</param>
-		/// <param name="ConvertedColumn">The parent column, when its values are stored converted.</param>
+		/// <param name="ConvertedColumn">The parent column, when it or the mapping schema converts its values.</param>
 		internal readonly record struct ParentKeyPart(bool IsNullOfAbsentRow, ColumnDescriptor? ConvertedColumn);
 
 		public override Expression?    Expression    { get; }
@@ -306,35 +306,50 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression BuildGetter(Expression accessor)
 			{
-				if (descriptor != null)
+				var getter = BuildValue(accessor);
+
+				// The conversions of a parent key are those of its column, which can be not nullable. They have no answer for the
+				// NULL of an absent row.
+				if (_parentKeys != null && accessor.Type.IsNullableOrReferenceType && descriptor?.ValueConverter?.HandlesNulls != true)
 				{
-					var value = accessor;
-
-					accessor = descriptor.ApplyConversions(accessor, dbDataType, true);
-
-					// The column of a parent key can be not nullable, and then its converter turns the key of an absent row into
-					// a default value.
-					if (_parentKeys != null
-						&& descriptor.ValueConverter is { HandlesNulls: false }
-						&& value.Type.IsNullableOrReferenceType
-						&& accessor.Type != typeof(DataParameter))
-					{
-						accessor = Expression.Condition(
-							Expression.Equal(value, Expression.Constant(null, value.Type)),
-							Expression.Constant(null, typeof(object)),
-							accessor.EnsureType<object>());
-					}
+					getter = Expression.Condition(
+						Expression.Equal(accessor, Expression.Constant(null, accessor.Type)),
+						Expression.New(_sqlValueConstructor, Expression.Constant(dbDataType), Expression.Constant(null, typeof(object))),
+						getter,
+						typeof(ISqlExpression));
 				}
+
+				return getter;
+			}
+
+			Expression BuildValue(Expression accessor)
+			{
+				if (descriptor != null)
+					accessor = descriptor.ApplyConversions(accessor, dbDataType, true);
 				else
 					accessor = ColumnDescriptor.ApplyConversions(MappingSchema, accessor, dbDataType, null, true);
 
 				if (accessor.Type == typeof(DataParameter))
 				{
+					var localGenerator = new ExpressionGenerator();
+					var variable = localGenerator.AssignToVariable(accessor);
+
+					if (_parentKeys != null)
+					{
+						// A parent key is inlined like the keys that need no conversion: there can be more of them than a command
+						// takes parameters, and ClickHouse takes none.
+						localGenerator.AddExpression(
+							Expression.New(
+								_sqlValueConstructor,
+								Expression.Property(variable, Reflection.Methods.LinqToDB.DataParameter.DbDataType),
+								Expression.Property(variable, Reflection.Methods.LinqToDB.DataParameter.Value)));
+
+						return localGenerator.Build();
+					}
+
 					// Columns whose mapping returns DataParameter are always rendered as parameters
 					// regardless of EnumerableParameterizationConfig — the DataParameter carries provider
 					// metadata (Direction/Size/DbType) that would be lost if inlined as a literal.
-					var localGenerator = new ExpressionGenerator();
-					var variable = localGenerator.AssignToVariable(accessor);
 					localGenerator.AddExpression(
 					Expression.New(
 						_parameterConstructor,

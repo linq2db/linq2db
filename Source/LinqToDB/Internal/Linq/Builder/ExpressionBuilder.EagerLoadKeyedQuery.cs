@@ -79,6 +79,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			foreach (var dependency in dependencies)
+			{
+				if (IsNullKeyConverted(buildContext, dependency, eagerLoad, projection))
+				{
+					state.FallbackReason = EagerLoadFallbackReason.ConvertedNullKey;
+					return null;
+				}
+			}
+
 			var clonedParentContext = cloningContext.CloneContext(buildContext);
 			clonedParentContext     = new EagerContext(new SubQueryContext(clonedParentContext), buildContext.ElementType);
 
@@ -498,12 +507,47 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (!placeholder.Sql.CanBeNullable(NullabilityContext.GetContext(placeholder.SelectQuery ?? context.SelectQuery)))
 				return false;
 
-			if (UnwrapColumn(placeholder.Sql) is not SqlField { CanBeNull: false, Table: { } table })
-				return true;
+			return UnwrapColumn(placeholder.Sql) is not SqlField { CanBeNull: false, Table: { } table } || !IsReadOnlyWithRow(table, eagerLoad, projection);
+		}
 
+		/// <summary>
+		/// Returns <see langword="true"/> when <paramref name="projection"/> reads the collection only where the row of
+		/// <paramref name="table"/> is there.
+		/// </summary>
+		static bool IsReadOnlyWithRow(ISqlTableSource table, SqlEagerLoadExpression eagerLoad, Expression projection)
+		{
 			var presentColumns = new PresentColumnsCollector().Collect(projection, eagerLoad.SequenceExpression);
 
-			return !presentColumns.Exists(sql => UnwrapColumn(sql) is SqlField present && ReferenceEquals(present.Table, table));
+			return presentColumns.Exists(sql => UnwrapColumn(sql) is SqlField present && ReferenceEquals(present.Table, table));
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the row of <paramref name="key"/> can be absent and the converter of its column
+		/// has another stored value for NULL. The key is read converted, so that of an absent row is the same as the key of a
+		/// row that has the value.
+		/// </summary>
+		bool IsNullKeyConverted(IBuildContext context, Expression key, SqlEagerLoadExpression eagerLoad, Expression projection)
+		{
+			if (BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is not SqlPlaceholderExpression placeholder
+				|| QueryHelper.GetValueConverter(placeholder.Sql) is not { HandlesNulls: true } converter)
+			{
+				return false;
+			}
+
+			var nullability = NullabilityContext.GetContext(placeholder.SelectQuery ?? context.SelectQuery);
+
+			var canRowBeAbsent = UnwrapColumn(placeholder.Sql) is SqlField { IsNullOfAbsentRow: false, Table: { } table }
+				? nullability.CanBeNullSource(table) != false && !IsReadOnlyWithRow(table, eagerLoad, projection)
+				: placeholder.Sql.CanBeNullable(nullability);
+
+			if (!canRowBeAbsent)
+				return false;
+
+			var providerType = converter.FromProviderExpression.Parameters[0].Type;
+			var nullValue    = Expression.Constant(MappingSchema.GetDefaultValue(providerType), providerType);
+			var modelValue   = InternalExtensions.ApplyLambdaToExpression(converter.FromProviderExpression, nullValue);
+
+			return InternalExtensions.ApplyLambdaToExpression(converter.ToProviderExpression, modelValue).EvaluateExpression() != null;
 		}
 
 		/// <summary>
@@ -517,9 +561,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is not SqlPlaceholderExpression placeholder)
 				return default;
 
+			var column = QueryHelper.GetColumnDescriptor(placeholder.Sql);
+
 			return new(
 				!placeholder.Sql.CanBeNullable(NullabilityContext.NonQuery),
-				QueryHelper.GetColumnDescriptor(placeholder.Sql) is { ValueConverter: not null } column ? column : null);
+				column?.ValueConverter != null || !MappingSchema.IsScalarType(key.Type) ? column : null);
 		}
 
 		/// <summary>

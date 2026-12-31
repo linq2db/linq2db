@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Data;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
@@ -3688,8 +3689,8 @@ namespace Tests.Linq
 		[Table]
 		sealed class TypedKeyMaster
 		{
-			[Column, PrimaryKey]                                                public int      No { get; set; }
-			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey Id { get; set; }
+			[Column, PrimaryKey]                public int      No { get; set; }
+			[Column(DataType = DataType.Int32)] public TypedKey Id { get; set; }
 
 			[Association(ThisKey = nameof(Id), OtherKey = nameof(TypedKeyDetail.MasterId))]
 			public List<TypedKeyDetail> Details { get; set; } = null!;
@@ -3708,10 +3709,10 @@ namespace Tests.Linq
 		[Table]
 		sealed class TypedKeyDetail
 		{
-			[Column, PrimaryKey]                                                public int       Id         { get; set; }
-			[Column]                                                            public int       MasterNo   { get; set; }
-			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey? MasterId   { get; set; }
-			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey  RequiredId { get; set; }
+			[Column, PrimaryKey]                public int       Id         { get; set; }
+			[Column]                            public int       MasterNo   { get; set; }
+			[Column(DataType = DataType.Int32)] public TypedKey? MasterId   { get; set; }
+			[Column(DataType = DataType.Int32)] public TypedKey  RequiredId { get; set; }
 
 			[Association(ThisKey = nameof(MasterNo), OtherKey = nameof(TypedKeyMaster.No), CanBeNull = true)]
 			public TypedKeyMaster? Master { get; set; }
@@ -3725,14 +3726,63 @@ namespace Tests.Linq
 			];
 		}
 
+		public enum TypedKeyConversion
+		{
+			OnColumns,
+			OnSchema,
+			OnSchemaAsScalar,
+			OnColumnsAndSchema,
+		}
+
+		static MappingSchema CreateTypedKeySchema(TypedKeyConversion conversion)
+		{
+			var schema = new MappingSchema();
+
+			if (conversion is TypedKeyConversion.OnColumns or TypedKeyConversion.OnColumnsAndSchema)
+			{
+				var builder = new FluentMappingBuilder(schema);
+
+				builder.Entity<TypedKeyMaster>()
+					.HasAttribute(m => m.Id, new ValueConverterAttribute { ConverterType = typeof(TypedKeyConverter) });
+
+				builder.Entity<TypedKeyDetail>()
+					.HasAttribute(d => d.MasterId,   new ValueConverterAttribute { ConverterType = typeof(TypedKeyConverter) })
+					.HasAttribute(d => d.RequiredId, new ValueConverterAttribute { ConverterType = typeof(TypedKeyConverter) });
+
+				builder.Build();
+			}
+
+			if (conversion != TypedKeyConversion.OnColumns)
+			{
+				schema.SetConverter<TypedKey, DataParameter>(k => new DataParameter(null, k.Value, DataType.Int32));
+
+				// The types the providers read an integer column as.
+				schema.SetConverter<int,     TypedKey>(v => new TypedKey(v));
+				schema.SetConverter<long,    TypedKey>(v => new TypedKey((int)v));
+				schema.SetConverter<decimal, TypedKey>(v => new TypedKey((int)v));
+
+				// LinqService sends a value of a custom type as a string.
+				schema.SetConverter<TypedKey, string>(k => k.Value.ToString(CultureInfo.InvariantCulture));
+				schema.SetConverter<string, TypedKey>(v => new TypedKey(int.Parse(v, CultureInfo.InvariantCulture)));
+			}
+
+			if (conversion == TypedKeyConversion.OnSchemaAsScalar)
+				schema.AddScalarType(typeof(TypedKey), DataType.Int32);
+
+			return schema;
+		}
+
 		// The key is a type of its own, with an `==` operator, and is stored converted.
 		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void StronglyTypedKey(
 			[DataSources(TestProvName.AllNativeAccess)] string context,
-			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] TypedKeyConversion conversion)
 		{
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var db = GetDataContext(context, o => o
+				.UseMappingSchema(CreateTypedKeySchema(conversion))
+				.UseDefaultEagerLoadingStrategy(strategy));
 			using var tM = db.CreateLocalTable(TypedKeyMaster.Data);
 			using var tD = db.CreateLocalTable(TypedKeyDetail.Data);
 
@@ -3802,6 +3852,94 @@ namespace Tests.Linq
 					.First())
 				.Select(d => FormatIds(d.Same.Select(c => c.Id)) + "/" + FormatIds(d.Other.Select(c => c.Id)))
 				.ShouldBe(["10/11+12+21", "11+12/10+21", "/"]);
+		}
+
+		// NULL is stored as 'none', and 'none' is read as null.
+		sealed class NoneCodeConverter() : ValueConverter<string?, string?>(v => v ?? "none", v => v == "none" ? null : v, true);
+
+		[Table]
+		sealed class NoneCodeMaster
+		{
+			[Column, PrimaryKey]                                                             public int     Id   { get; set; }
+			[Column(Length = 10), ValueConverter(ConverterType = typeof(NoneCodeConverter))] public string? Code { get; set; }
+
+			public static readonly NoneCodeMaster[] Data =
+			[
+				new NoneCodeMaster { Id = 1, Code = "a"  },
+				new NoneCodeMaster { Id = 2, Code = null },
+			];
+		}
+
+		[Table]
+		sealed class NoneCodeDetail
+		{
+			[Column, PrimaryKey]                                                             public int     Id       { get; set; }
+			[Column]                                                                         public int     MasterId { get; set; }
+			[Column(Length = 10), ValueConverter(ConverterType = typeof(NoneCodeConverter))] public string? Code     { get; set; }
+
+			[Association(ThisKey = nameof(MasterId), OtherKey = nameof(NoneCodeMaster.Id), CanBeNull = true)]
+			public NoneCodeMaster? Master { get; set; }
+
+			public static readonly NoneCodeDetail[] Data =
+			[
+				new NoneCodeDetail { Id = 1, MasterId = 1,   Code = "a"  },
+				new NoneCodeDetail { Id = 2, MasterId = 2,   Code = null },
+				new NoneCodeDetail { Id = 3, MasterId = 999, Code = null },
+			];
+		}
+
+		// The key of the absent master of detail 3 is read as null, and so is a stored 'none', but no child has that key.
+		// Detail 2 is left out: in one list with it both keys are null on the client, and they share the children under Default.
+		[Test]
+		public void ListQuery_ConverterStoresNullKeyAsValue(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(NoneCodeMaster.Data);
+			using var tD = db.CreateLocalTable(NoneCodeDetail.Data);
+
+			tD.Where(d => d.Id != 2)
+				.OrderBy(d => d.Id)
+				.Select(d => new
+				{
+					d.Id,
+					Same = tD
+						.Where(c => c.Code == d.Master!.Code)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.Id, FormatIds(d.Same)))
+				.ShouldBe(["1=1", "3="]);
+		}
+
+		// The same for an element query. It can't be loaded by key, and on Sybase the limit of the parent query would apply to
+		// its children.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		public void ElementQuery_ConverterStoresNullKeyAsValue(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(2, 3)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(NoneCodeMaster.Data);
+			using var tD = db.CreateLocalTable(NoneCodeDetail.Data);
+
+			var detail = tD.Where(d => d.Id == detailId)
+				.Select(d => new
+				{
+					d.Id,
+					Same = tD
+						.Where(c => c.Code == d.Master!.Code)
+						.ToList(),
+				})
+				.First();
+
+			detail.Same
+				.Select(c => c.Id)
+				.ShouldBe(detailId == 2 ? new[] { 2, 3 } : [], ignoreOrder: true);
 		}
 
 		// The parent of a loaded collection comes from a left join.
