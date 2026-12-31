@@ -38,9 +38,9 @@ namespace Tests.Linq
 			[Column(Length = 50, DataType = DataType.Char)]
 			public string StrValue { get; set; } = null!;
 
-			public static MultiThreadedData[] TestData()
+			public static MultiThreadedData[] TestData(int count = 100)
 			{
-				return Enumerable.Range(1, 100)
+				return Enumerable.Range(1, count)
 					.Select(i => new MultiThreadedData {Id = i, Value = i * 10, StrValue = "Strx" + i})
 					.ToArray();
 			}
@@ -160,11 +160,12 @@ namespace Tests.Linq
 		{
 			using var d2 = new DisableLogging();
 
-			var testData = MultiThreadedData.TestData();
+			// Few rows: the third level grows with their cube, and 100 rows starve the small CI agents until connections time out.
+			var testData = MultiThreadedData.TestData(20);
 
 			using var db = (DataConnection)GetDataContext(context);
 			using var table = db.CreateLocalTable(testData, true);
-			ConcurrentRunner(db, context, 1,
+			ConcurrentRunner(db, context, 5,
 				(threadDb, p) =>
 				{
 					var param1 = p;
@@ -219,7 +220,9 @@ namespace Tests.Linq
 
 					if (expected.Count > 0)
 						AreEqualWithComparer(result, expected);
-				}, Enumerable.Range(1, 100).ToArray());
+				}, Enumerable
+					.Range(1, 20)
+					.ToArray());
 		}
 
 		/*
@@ -295,15 +298,7 @@ namespace Tests.Linq
 			using (var db = GetDataContext(context))
 			using (db.CreateLocalTable<ConcurrentInsertRecord>())
 			{
-				var tasks = new List<Task>();
-
-				for (var iteration = 0; iteration < recordsCount; iteration++)
-				{
-					var local = iteration;
-					tasks.Add(Task.Run(() => InsertFromNewConnection(context, local)));
-				}
-
-				Task.WaitAll(tasks.ToArray());
+				RunConcurrently(recordsCount, n => InsertFromNewConnection(context, n));
 
 				Assert.That(db.GetTable<ConcurrentInsertRecord>().GroupBy(_ => _.Value).Count(), Is.EqualTo(db.GetTable<ConcurrentInsertRecord>().Count()));
 			}
@@ -364,11 +359,13 @@ namespace Tests.Linq
 					foreach (var record in reptilesUpdate.Updates)
 						db.Insert(record);
 
-					var updateMammalsTask  = Task.Run(() => MergeFromNewConnection(context, mammalsUpdate, iteration));
-
-					var updateReptilesTask = Task.Run(() => MergeFromNewConnection(context, reptilesUpdate, iteration + repeatsCount));
-
-					Task.WaitAll(updateMammalsTask, updateReptilesTask);
+					RunConcurrently(2, n =>
+					{
+						if (n == 0)
+							MergeFromNewConnection(context, mammalsUpdate, iteration);
+						else
+							MergeFromNewConnection(context, reptilesUpdate, iteration + repeatsCount);
+					});
 
 					var greenAnimalsCount = db.GetTable<ConcurrentMergeAnimal>().Count(animal => animal.Color == "Green");
 
@@ -695,7 +692,7 @@ namespace Tests.Linq
 			using var semaphore = new Semaphore(0, 10);
 			var tasks = new Task[10];
 			for (var i = 0; i < 10; i++)
-				tasks[i] = new Task(() => RunConcurrentDistinctQuery(context, semaphore));
+				tasks[i] = new Task(() => RunConcurrentDistinctQuery(context, semaphore), TaskCreationOptions.LongRunning);
 
 			for (var i = 0; i < 10; i++)
 				tasks[i].Start();
@@ -712,6 +709,10 @@ namespace Tests.Linq
 			{
 				using var db = GetDataContext(context);
 				semaphore.WaitOne();
+
+				// a blocked pool thread can time out async calls of other tests, see RunConcurrently
+				var onPoolThread = Thread.CurrentThread.IsThreadPoolThread;
+				onPoolThread.ShouldBeFalse();
 
 				AreEqual(
 					   InheritanceChild.Select(_ => _.Parent).Distinct(),

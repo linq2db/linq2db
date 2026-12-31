@@ -7,6 +7,11 @@
 		<IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
 	</PropertyGroup>
 
+	<ItemGroup>
+		<!--Same as LinqToDB.csproj: the released baseline still ships it. Drop once one no longer carries it.-->
+		<PackageValidationBaselineFrameworkToIgnore Include="net462" />
+	</ItemGroup>
+
 	<PropertyGroup Label="Nuget">
 		<Title>LINQ to DB remote data context over Signal/R</Title>
 		<Description>LINQ to DB Remote Signal/R package provides server classes to query database remotely using Signal/R.</Description>
