@@ -3,7 +3,7 @@
 	<!--
 	SQL Server Compact for the tests, from its NuGet package (no build assets, so files are copied by hand).
 	The natives' private Microsoft.VC90.CRT folder is left out on purpose: SQL CE checks that CRT's signature,
-	which fails intermittently, and loads the WinSxS-serviced CRT either way.
+	which fails intermittently. The CRT must come from WinSxS instead (see UserDataProviders.json.template).
 	-->
 	<ItemGroup>
 		<PackageReference Include="Microsoft.SqlServer.Compact" GeneratePathProperty="true" ExcludeAssets="all" NoWarn="NU1701" />

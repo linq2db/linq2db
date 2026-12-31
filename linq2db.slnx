@@ -389,6 +389,7 @@
     <File Path="Tests/linq2db.BasicTestProjects.props" />
     <File Path="Tests/linq2db.Providers.props" />
     <File Path="Tests/linq2db.TestProjects.props" />
+    <File Path="Tests/SqlCe.Runtime.props" />
     <File Path="UserDataProviders.json" />
     <File Path="UserDataProviders.json.template" />
     <Project Path="Tests/Base/Tests.Base.csproj" />

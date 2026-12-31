@@ -170,7 +170,8 @@ public class TestsInitialization
 		//LinqToDB.Common.Configuration.OptimizeForSequentialAccess = true;
 		//DbCommandProcessorExtensions.Instance = new SequentialAccessCommandProcessor();
 
-		// SQL CE comes from the test output (SqlCe.Runtime.props); on .NET its DbProviderFactories entry is registered here
+		// SQL CE comes from the test output (SqlCe.Runtime.props), except on .NET Framework when a GAC copy is installed;
+		// on .NET its DbProviderFactories entry is registered here
 		RegisterSqlCEFactory();
 
 		// enable ora11 protocol with v23 client
