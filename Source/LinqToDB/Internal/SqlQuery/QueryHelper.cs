@@ -2240,8 +2240,9 @@ namespace LinqToDB.Internal.SqlQuery
 
 		/// <summary>
 		/// Folds a boolean into a value that keeps its third state: <c>CASE WHEN p THEN t WHEN &lt;p is false&gt; THEN f END</c>,
-		/// so an UNKNOWN reaches ELSE NULL. The optimizer reduces it to <c>CASE WHEN p THEN t ELSE f END</c> where p cannot be
-		/// UNKNOWN in its query.
+		/// so an UNKNOWN reaches ELSE NULL. As the argument of MIN or MAX, the optimizer reduces it to
+		/// <c>CASE WHEN p THEN t ELSE f END</c> where the SQL of p cannot be UNKNOWN in its query; in any other slot it stays as
+		/// built.
 		/// </summary>
 		/// <param name="type">The type of the value.</param>
 		/// <param name="predicate">The predicate of the true item.</param>
@@ -2303,7 +2304,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// A predicate is NULL only where its C# expression is: <c>!x.Value</c> over a <c>bool?</c> is, <c>x.Value == true</c>
 		/// is not, although its SQL can be UNKNOWN, which in C# is false. This is the line <c>WrapBooleanExpression</c> draws
 		/// with <c>withNull</c>. Only a predicate whose C# expression is nullable (<paramref name="predicateCanBeNull"/>) gets
-		/// the three-valued fold; the optimizer makes it two-valued where the predicate cannot be UNKNOWN in its query.
+		/// the three-valued fold; the optimizer makes it two-valued where the predicate's SQL cannot be UNKNOWN in its query.
 		/// </para>
 		/// <para>
 		/// A value is not given the three-valued fold: the NOT of its false item would be lowered with C# semantics, which

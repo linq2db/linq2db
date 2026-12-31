@@ -675,8 +675,9 @@ namespace Tests.Linq
 		}
 
 		// A NOT NULL column read through LEFT JOIN is NULL for a row with no match.
+		// Sybase: a bit column of a LEFT JOIN row with no match is 0, not NULL ([t].[Flag] IS NULL is false there).
 		[Test]
-		public void MaxBoolLeftJoin([DataSources] string context)
+		public void MaxBoolLeftJoin([DataSources(TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(NotNullBoolTable.Data);
