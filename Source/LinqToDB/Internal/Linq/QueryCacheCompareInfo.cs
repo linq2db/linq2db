@@ -10,13 +10,20 @@ namespace LinqToDB.Internal.Linq
 	{
 		public Expression MainExpression { get; }
 
-		public QueryCacheCompareInfo(Expression mainExpression, List<DynamicExpressionInfo>? dynamicAccessors, List<ValueCompareFunc>? comparisionFunctions, List<DependentValueCheck>? dependentValueChecks)
+		public QueryCacheCompareInfo(Expression mainExpression, List<DynamicExpressionInfo>? dynamicAccessors, List<ValueCompareFunc>? comparisionFunctions, List<DependentValueCheck>? dependentValueChecks, QueryFingerprint? fingerprint)
 		{
 			MainExpression       = mainExpression;
 			DynamicAccessors     = dynamicAccessors;
 			ComparisionFunctions = comparisionFunctions;
 			DependentValueChecks = dependentValueChecks;
+			Fingerprint          = fingerprint;
 		}
+
+		/// <summary>
+		/// The fingerprint of what the comparison checks, by which <see cref="QueryCache"/> passes over this query when it
+		/// looks up another tree.
+		/// </summary>
+		public QueryFingerprint? Fingerprint { get; }
 
 		public delegate Expression ExpressionAccessorFunc(IDataContext dataContext,      MappingSchema mappingSchema);
 		public delegate object?    ValueAccessorFunc(IQueryExpressions queryExpressions, IDataContext  dataContext, object?[]? compiledParameters);
