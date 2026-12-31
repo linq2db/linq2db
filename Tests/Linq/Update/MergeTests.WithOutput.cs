@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -165,6 +166,33 @@ namespace Tests.xUpdate
 			}
 
 			Assert.That(cnt, Is.EqualTo(1));
+		}
+
+		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public int      Count { get; set; }
+			[Column]     public DateTime Date  { get; set; }
+
+			public static readonly ShiftedRow[] Data = [new() { Id = 1, Count = 1, Date = new DateTime(2026, 5, 4, 10, 0, 0) }];
+		}
+
+		// The statement returns the shifted date itself, not what the client could shift.
+		[Test]
+		public void MergeWithOutputOfShiftedDate([IncludeDataSources(true, SIMPLE_OUTPUT)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			table
+				.Merge()
+				.Using(ShiftedRow.Data)
+				.OnTargetKey()
+				.UpdateWhenMatched((target, source) => new ShiftedRow { Count = source.Count + 1 })
+				.MergeWithOutput((action, deleted, inserted) => new { Shifted = inserted.Date.AddDays(0.5), inserted.Count })
+				.ToList()
+				.ShouldBe([new { Shifted = new DateTime(2026, 5, 4, 22, 0, 0), Count = 2 }]);
 		}
 
 		[Test]

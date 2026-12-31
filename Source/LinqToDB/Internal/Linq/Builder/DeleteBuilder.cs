@@ -176,6 +176,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						DeleteStatement.Output ??= new SqlOutputClause();
 
+						// The statement returns finished values, there is no row to calculate them from.
+						using var saveCalculation = Builder.UsingServerCalculation();
+
 						var outputSelectQuery = new SelectQuery();
 
 						var outputBody = SequenceHelper.PrepareBody(OutputExpression, DeletedContext);

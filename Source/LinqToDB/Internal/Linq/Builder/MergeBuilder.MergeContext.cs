@@ -72,6 +72,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (OutputExpression == null || OutputContext == null)
 						throw new InvalidOperationException();
 
+					// The statement returns finished values, there is no row to calculate them from.
+					using var saveCalculation = Builder.UsingServerCalculation();
+
 					var selectContext = new SelectContext(Parent, OutputExpression, OutputContext, false);
 					var outputRef     = new ContextRefExpression(OutputExpression.Type, selectContext);
 

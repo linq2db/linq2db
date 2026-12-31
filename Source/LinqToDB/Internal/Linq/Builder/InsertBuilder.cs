@@ -355,6 +355,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						if (OutputExpression == null || OutputContext == null || LastBuildInfo == null)
 							throw new InvalidOperationException();
 
+						// The statement returns finished values, there is no row to calculate them from.
+						using var saveCalculation = Builder.UsingServerCalculation();
+
 						var outputSelectQuery = OutputContext.SelectQuery;
 
 						IBuildContext selectContext = OutputContext is AnchorContext 

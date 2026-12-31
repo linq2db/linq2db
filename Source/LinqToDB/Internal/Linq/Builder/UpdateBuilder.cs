@@ -853,6 +853,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						UpdateStatement.Output ??= new SqlOutputClause();
 
+						// The statement returns finished values, there is no row to calculate them from.
+						using var saveCalculation = Builder.UsingServerCalculation();
+
 						OutputQuery ??= new SelectQuery();
 						var outputSelectQuery = OutputQuery;
 

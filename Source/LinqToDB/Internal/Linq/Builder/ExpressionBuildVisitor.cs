@@ -43,6 +43,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		bool                       _madeDefault;
 		// A calculation the client and the server do differently was met.
 		bool                       _hasClientCalculation;
+		bool                       _isOperandLeftToClient;
 		HashSet<SqlColumn>?        _decidedColumns;
 		ReadAsDefaultVisitor?      _readAsDefaultVisitor;
 
@@ -307,6 +308,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			return UsingBuildFlags(_buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate));
 		}
 
+		/// <summary>
+		/// What is built within is calculated by the server, also where the client could do it.
+		/// </summary>
+		public StateHolder<BuildFlags> UsingServerCalculation()
+		{
+			return UsingBuildFlags(_buildFlags & ~BuildFlags.ClientCanCalculate);
+		}
+
 		// The build reads a value of the projection as the reader reads it: the scope holds, and neither a conversion to a
 		// nullable type nor a set operation asks for the NULL. The translation caches key by the same state.
 		bool BuildReadsAsTheReader =>
@@ -317,6 +326,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// A value of a row that is no value of a set: what is not translated is calculated by the client when the row is read.
 		bool CanBeLeftToClient => _buildFlags.HasFlag(BuildFlags.ClientCanCalculate) && !_buildFlags.HasFlag(BuildFlags.ForSetProjection);
+
+		/// <summary>
+		/// Marks the member being translated when a value it takes has no SQL because the client calculates it.
+		/// </summary>
+		internal void CheckLeftToClient(Expression operand)
+		{
+			if (CanBeLeftToClient && operand is not (SqlPlaceholderExpression or SqlErrorExpression))
+				_isOperandLeftToClient = true;
+		}
 
 		// The client builds an expression, and the values it reads are built within, each with a purpose of its own.
 		static BuildFlags FlagsOf(BuildPurpose buildPurpose, BuildFlags buildFlags)
@@ -1309,6 +1327,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitInvocation(node);
 		}
 
+		static MemberInfo? GetMember(Expression expression)
+		{
+			return expression switch
+			{
+				MethodCallExpression { Method: var method } => method,
+				MemberExpression     { Member: var member } => member,
+				UnaryExpression      { Method: var method } => method,
+				BinaryExpression     { Method: var method } => method,
+				_                                           => null,
+			};
+		}
+
 		public bool HandleExtension(IBuildContext context, Expression expr, [NotNullWhen(true)] out Expression? translated)
 		{
 			// Handling ExpressionAttribute
@@ -1319,14 +1349,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			    or UnaryExpression
 			    or BinaryExpression)
 			{
-				var memberInfo = expr switch
-				{
-					MethodCallExpression { Method: { } method } => method,
-					MemberExpression     { Member: { } member } => member,
-					UnaryExpression      { Method: { } method } => method,
-					BinaryExpression     { Method: { } method } => method,
-					_                                           => throw new InvalidOperationException("Should be impossible"),
-				};
+				var memberInfo = GetMember(expr) ?? throw new InvalidOperationException("Should be impossible");
 
 				var isServerSideOnly = memberInfo.IsServerSideOnly(MappingSchema);
 				var attribute        = memberInfo.GetExpressionAttribute(MappingSchema);
@@ -4724,7 +4747,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (node is { Method.Name: "Equals", Object: { }, Arguments.Count: 1 })
 			{
-				result = ConvertCompareExpression(ExpressionType.Equal, node.Object, node.Arguments[0]);
+				result = ConvertCompareExpression(ExpressionType.Equal, node.Object, node.Arguments[0], node);
 				return !IsSame(result, node);
 			}
 
@@ -6557,9 +6580,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				// A translator translating its own arguments: PreferClientCalculation must not leave them client-side.
 				var translated = Builder.BuildSqlExpression(CurrentContext, expression, buildPurpose, BuildFlags.InsideTranslation, alias: CurrentAlias);
 
-				return translated is SqlPlaceholderExpression placeholder
-					? Visitor.ReadAsTheReaderReads(expression, placeholder)
-					: translated;
+				if (translated is SqlPlaceholderExpression placeholder)
+					return Visitor.ReadAsTheReaderReads(expression, placeholder);
+
+				if (buildPurpose is BuildPurpose.Sql)
+					Visitor.CheckLeftToClient(translated);
+
+				return translated;
 			}
 
 			public bool TranslateExpression(Expression expression, [NotNullWhen(true)] out ISqlExpression? sql, [NotNullWhen(false)] out SqlErrorExpression? error)
@@ -6759,6 +6786,25 @@ namespace LinqToDB.Internal.Linq.Builder
 			return result;
 		}
 
+		/// <summary>
+		/// The flags that the values <paramref name="memberExpression"/> takes are built with.
+		/// </summary>
+		BuildFlags GetOperandFlags(Expression memberExpression)
+		{
+			if ((_buildFlags & (BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate)) == 0)
+				return _buildFlags;
+
+			// A function of a set is given its values as the rows have them: NULL is how it learns that a row has none.
+			if (IsSetFunctionCall(memberExpression))
+				return _buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate);
+
+			// Only the server has the member, so its values have to be in SQL.
+			if (GetMember(memberExpression)?.IsServerSideOnly(MappingSchema) == true)
+				return _buildFlags & ~BuildFlags.ClientCanCalculate;
+
+			return _buildFlags;
+		}
+
 		public bool TranslateMember(IBuildContext? context, Expression memberExpression, [NotNullWhen(true)] out Expression? translated)
 		{
 			translated = null;
@@ -6770,10 +6816,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			    or UnaryExpression
 			    or BinaryExpression)
 			{
-				// A function of a set is given its values as the rows have them: NULL is how it learns that a row has none.
-				using var saveFlags = UsingBuildFlags((_buildFlags & (BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate)) != 0 && IsSetFunctionCall(memberExpression)
-					? _buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.ClientCanCalculate)
-					: _buildFlags);
+				using var saveFlags = UsingBuildFlags(GetOperandFlags(memberExpression));
 
 				if (context?.SelectQuery != null)
 				{
@@ -6785,7 +6828,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				translationContext.Value.Init(this, context, Alias, memberExpression);
 
+				var saveIsOperandLeftToClient = _isOperandLeftToClient;
+				_isOperandLeftToClient        = false;
+
 				translated = Builder._memberTranslator.Translate(translationContext.Value, memberExpression, GetTranslationFlags());
+
+				var isOperandLeftToClient = _isOperandLeftToClient;
+				_isOperandLeftToClient    = saveIsOperandLeftToClient;
+
+				// The client calculates a value that the member takes, and the member with it.
+				if (isOperandLeftToClient && translated is SqlErrorExpression { IsCritical: false })
+					translated = memberExpression;
 
 				if (translated == null)
 					return false;
@@ -6797,7 +6850,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					return true;
 				}
 
-				// Left to the client by the translator.
+				// Left to the client.
 				_hasClientCalculation = true;
 			}
 

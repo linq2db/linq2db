@@ -27,6 +27,9 @@ namespace LinqToDB.Linq.Translation
 		// elements; try aggregate mode". Per-Build invocation, reset at the top of Build.
 		bool _skipped;
 
+		// Set by Combine when a value of an inline list has no SQL. The aggregate mode takes the same values.
+		bool _isListRefused;
+
 		public AggregateFunctionBuilder ConfigureAggregate(Action<AggregateModeBuilder> configAction)
 		{
 			configAction(new AggregateModeBuilder(_aggregate));
@@ -51,7 +54,8 @@ namespace LinqToDB.Linq.Translation
 		/// </summary>
 		public Expression? Build(ITranslationContext ctx, MethodCallExpression functionCall, bool isExpression = false)
 		{
-			_skipped = false;
+			_skipped       = false;
+			_isListRefused = false;
 
 			if (_plain.BuildAction != null)
 			{
@@ -66,7 +70,7 @@ namespace LinqToDB.Linq.Translation
 					_plain.ToAllowedOps(),
 					agg => Combine(ctx, agg, functionCall, _plain, _plain.SequenceIndex.Value, true, isExpression));
 
-				if (arrayResult is SqlPlaceholderExpression)
+				if (arrayResult is SqlPlaceholderExpression || _isListRefused)
 				{
 					return arrayResult;
 				}
@@ -134,6 +138,8 @@ namespace LinqToDB.Linq.Translation
 						return BuildAggregationFunctionResult.Skipped();
 					}
 
+					_isListRefused = plainMode;
+
 					return BuildAggregationFunctionResult.Error(argErr);
 				}
 
@@ -176,6 +182,8 @@ namespace LinqToDB.Linq.Translation
 							_skipped = true;
 							return BuildAggregationFunctionResult.Skipped();
 						}
+
+						_isListRefused = true;
 
 						return BuildAggregationFunctionResult.Error(itemErr);
 					}

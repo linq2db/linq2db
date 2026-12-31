@@ -227,6 +227,30 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// A projection leaves a date shifted by a fraction of a day to the client, but only the server has
+		/// <c>Sql.AtTimeZone</c>, so the date it takes is shifted in SQL.
+		/// </summary>
+		[Test]
+		public void AtTimeZoneOfShiftedWallClock([IncludeDataSources(false, ZonedProviders, OffsetlessProviders)] string context)
+		{
+			var zone = PragueZone(context);
+			var part = 0.5;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows(Value));
+
+			var stored = table
+				.Select(r => r.Dto)
+				.Single();
+
+			var result = table
+				.Select(r => new { Zoned = Sql.AtTimeZone(r.Dto.DateTime.AddDays(part), zone) })
+				.Single();
+
+			result.Zoned!.Value.UtcDateTime.ShouldBe(new DateTimeOffset(stored.DateTime.AddDays(part), TimeSpan.FromHours(2)).UtcDateTime);
+		}
+
+		/// <summary>
 		/// <c>Sql.AtTimeZone</c> is answered by the database's zone data, so it has no .NET evaluation.
 		/// </summary>
 		[Test]

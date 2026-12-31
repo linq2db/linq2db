@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -6,6 +7,8 @@ using LinqToDB.Mapping;
 using LinqToDB.Tools.Comparers;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.xUpdate
 {
@@ -594,6 +597,30 @@ namespace Tests.xUpdate
 				expected,
 				target.ToArray(),
 				ComparerBuilder.GetEqualityComparer<TableWithData>());
+		}
+
+		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public int      Count { get; set; }
+			[Column]     public DateTime Date  { get; set; }
+
+			public static readonly ShiftedRow[] Data = [new() { Id = 1, Count = 1, Date = new DateTime(2026, 5, 4, 10, 0, 0) }];
+		}
+
+		// The statement returns the shifted date itself, not what the client could shift.
+		[Test]
+		public void DeleteWithOutputOfShiftedDate([IncludeDataSources(true, FeatureDeleteOutputMultipleWithExpressions)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			table
+				.Where(r => r.Id == 1)
+				.DeleteWithOutput(deleted => new { Shifted = deleted.Date.AddDays(0.5), deleted.Count })
+				.ToList()
+				.ShouldBe([new { Shifted = new DateTime(2026, 5, 4, 22, 0, 0), Count = 1 }]);
 		}
 
 		[Test]

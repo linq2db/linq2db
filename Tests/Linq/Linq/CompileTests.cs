@@ -8,6 +8,8 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.SQLite;
+using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Linq.Translation;
 using LinqToDB.Mapping;
 using LinqToDB.Tools.EntityServices;
 
@@ -517,6 +519,227 @@ namespace Tests.Linq
 					.Select(r => new { Long = r.Long * 4, Rest = r.Long % 4, Int = r.Int + 2, Short = r.Short + 2, Double = r.Double * 4 })
 					.Distinct(),
 				distinct(db, 4, 2));
+		}
+
+		// The client calculates what a member takes, so it calculates the member too. Access has no 64-bit integer.
+		[Test]
+		public void MembersOverValueOfClient([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NumberRow.Data);
+
+			var date     = new DateTime(2026, 5, 4, 10, 0, 0);
+			var d        = 1.25;
+			var expected = NumberRow.Data
+				.Select(r => new
+				{
+					r.Id,
+					Whole    = Convert.ToInt32(r.Double % d),
+					Exact    = Convert.ToDecimal(r.Double % d),
+					Flag     = Convert.ToBoolean(r.Double % d),
+					Shifted  = Convert.ToDateTime(date.AddDays(r.Double % d)),
+					Length   = Convert.ToString(r.Double % d)!.Length,
+					Replaced = ("v" + (r.Double % d))
+						.Replace("v", "w"),
+					Padded   = "x".PadLeft((int)(r.Double % d) + 3, '.'),
+					Found    = ("v" + (r.Double % d))
+						.IndexOf("v"),
+					Joined   = string.Join("-", new[] { "v" + (r.Double % d), "x" }),
+					Same     = ("v" + (r.Double % d))
+						.Equals("v0"),
+					Root     = Math.Sqrt(r.Double % d),
+					Default  = Sql.ConvertTo<int>.From(r.Double % d),
+				})
+				.ToList();
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, double p, DateTime day) => dc.GetTable<NumberRow>()
+				.Select(r => new
+				{
+					r.Id,
+					Whole    = Convert.ToInt32(r.Double % p),
+					Exact    = Convert.ToDecimal(r.Double % p),
+					Flag     = Convert.ToBoolean(r.Double % p),
+					Shifted  = Convert.ToDateTime(day.AddDays(r.Double % p)),
+					Length   = Convert.ToString(r.Double % p)!.Length,
+					Replaced = ("v" + (r.Double % p))
+						.Replace("v", "w"),
+					Padded   = "x".PadLeft((int)(r.Double % p) + 3, '.'),
+					Found    = ("v" + (r.Double % p))
+						.IndexOf("v"),
+					Joined   = string.Join("-", new[] { "v" + (r.Double % p), "x" }),
+					Same     = ("v" + (r.Double % p))
+						.Equals("v0"),
+					Root     = Math.Sqrt(r.Double % p),
+					Default  = Sql.ConvertTo<int>.From(r.Double % p),
+				}));
+
+			AreEqual(
+				expected,
+				query(db, d, date));
+
+			AreEqual(
+				expected,
+				table.Select(r => new
+				{
+					r.Id,
+					Whole    = Convert.ToInt32(r.Double % d),
+					Exact    = Convert.ToDecimal(r.Double % d),
+					Flag     = Convert.ToBoolean(r.Double % d),
+					Shifted  = Convert.ToDateTime(date.AddDays(r.Double % d)),
+					Length   = Convert.ToString(r.Double % d)!.Length,
+					Replaced = ("v" + (r.Double % d))
+						.Replace("v", "w"),
+					Padded   = "x".PadLeft((int)(r.Double % d) + 3, '.'),
+					Found    = ("v" + (r.Double % d))
+						.IndexOf("v"),
+					Joined   = string.Join("-", new[] { "v" + (r.Double % d), "x" }),
+					Same     = ("v" + (r.Double % d))
+						.Equals("v0"),
+					Root     = Math.Sqrt(r.Double % d),
+					Default  = Sql.ConvertTo<int>.From(r.Double % d),
+				}));
+
+			// The value comes from an inner projection.
+			AreEqual(
+				expected.Select(r => new { r.Whole, r.Replaced, r.Root }),
+				table
+					.Select(r => new { Rest = r.Double % d })
+					.Select(r => new { Whole = Convert.ToInt32(r.Rest), Replaced = ("v" + r.Rest).Replace("v", "w"), Root = Math.Sqrt(r.Rest) }));
+		}
+
+		// Not COALESCE: Informix has none over a date shifted by an interval.
+		const string FirstOfKnown = "CASE WHEN {1} IS NULL THEN {1} ELSE {0} END";
+
+		[Sql.Expression(FirstOfKnown)]
+		static DateTime FirstMapped(DateTime first, DateTime second) => first;
+
+		[Sql.Expression(FirstOfKnown, PreferServerSide = true)]
+		static DateTime FirstPreferred(DateTime first, DateTime second) => first;
+
+		[Sql.Expression(FirstOfKnown, ServerSideOnly = true)]
+		static DateTime FirstOnServer(DateTime first, DateTime second) => throw new ServerSideOnlyException(nameof(FirstOnServer));
+
+		[ServerSideOnly]
+		static DateTime FirstTranslated(DateTime first, DateTime second) => throw new ServerSideOnlyException(nameof(FirstTranslated));
+
+		sealed class FirstTranslator : MemberTranslatorBase
+		{
+			public FirstTranslator()
+			{
+				Registration.RegisterMethod((DateTime first, DateTime second) => FirstTranslated(first, second), TranslateFirst);
+			}
+
+			static Expression? TranslateFirst(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+			{
+				if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var first)
+					|| !translationContext.TranslateToSqlExpression(methodCall.Arguments[1], out var second))
+				{
+					return null;
+				}
+
+				var factory = translationContext.ExpressionFactory;
+
+				return translationContext.CreatePlaceholder(factory.Condition(factory.IsNull(second), second, first), methodCall);
+			}
+		}
+
+		// The client calculates a mapped function with the value it takes, unless the function is marked as server-side only: then
+		// the value is calculated in SQL. Access, DB2 and SAP HANA have no shift of a date by a duration.
+		[Test]
+		public void MappedFunctionsOverValueOfClient([DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSapHana)] string context)
+		{
+			using var db    = GetDataContext(context, o => o.UseMemberTranslator(new FirstTranslator()));
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			var expected = ShiftedRow.Data
+				.Select(r => new { r.Id, Mapped = r.Date.AddDays(0.5), Preferred = r.Date.AddDays(0.5), OnServer = r.Date.AddDays(0.5), Translated = r.Date.AddDays(0.5), Converted = r.Date.AddDays(0.5) })
+				.ToList();
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, double part) => dc.GetTable<ShiftedRow>()
+				.Select(r => new
+				{
+					r.Id,
+					Mapped     = FirstMapped    (r.Date.AddDays(part), r.Later),
+					Preferred  = FirstPreferred (r.Date.AddDays(part), r.Later),
+					OnServer   = FirstOnServer  (r.Date.AddDays(part), r.Later),
+					Translated = FirstTranslated(r.Date.AddDays(part), r.Later),
+					Converted  = Sql.Convert(Sql.Types.DateTime, r.Date.AddDays(part)),
+				}));
+
+			AreEqual(
+				expected,
+				query(db, 0.5));
+
+			var captured = 0.5;
+
+			AreEqual(
+				expected,
+				table.Select(r => new
+				{
+					r.Id,
+					Mapped     = FirstMapped    (r.Date.AddDays(captured), r.Later),
+					Preferred  = FirstPreferred (r.Date.AddDays(captured), r.Later),
+					OnServer   = FirstOnServer  (r.Date.AddDays(captured), r.Later),
+					Translated = FirstTranslated(r.Date.AddDays(captured), r.Later),
+					Converted  = Sql.Convert(Sql.Types.DateTime, r.Date.AddDays(captured)),
+				}));
+		}
+
+		[Table]
+		sealed class BoundRow
+		{
+			[PrimaryKey]       public int       Id   { get; set; }
+			[Column]           public DateTime  Date { get; set; }
+			[Column, Nullable] public DateTime? Low  { get; set; }
+			[Column, Nullable] public DateTime? High { get; set; }
+
+			public static readonly BoundRow[] Data =
+			[
+				new() { Id = 1, Date = new DateTime(2026, 5, 4, 10, 0, 0), Low = new DateTime(2026, 5, 4, 20, 0, 0), High = new DateTime(2026, 5, 4, 23, 0, 0) },
+				new() { Id = 2, Date = new DateTime(2026, 5, 4, 10, 0, 0), Low = null,                               High = new DateTime(2026, 5, 4, 23, 0, 0) },
+				new() { Id = 3, Date = new DateTime(2026, 5, 4, 10, 0, 0), Low = new DateTime(2026, 5, 4, 20, 0, 0), High = null },
+				new() { Id = 4, Date = new DateTime(2026, 5, 4, 10, 0, 0), Low = null,                               High = new DateTime(2026, 5, 4, 21, 0, 0) },
+			];
+		}
+
+		// Only the server has BETWEEN, so the date is shifted in SQL: a comparison with a NULL bound is unknown there and true in
+		// .NET. Access, DB2 and SAP HANA have no shift of a date by a duration.
+		[Test]
+		public void BetweenOverValueOfClient([DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSapHana)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(BoundRow.Data);
+
+			var expected = new[]
+			{
+				new { Id = 1, Within = true,  Outside = false },
+				new { Id = 2, Within = false, Outside = false },
+				new { Id = 3, Within = false, Outside = false },
+				new { Id = 4, Within = false, Outside = true },
+			};
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, double part) => dc.GetTable<BoundRow>()
+				.Select(r => new
+				{
+					r.Id,
+					Within  = Sql.Between((DateTime?)r.Date.AddDays(part), r.Low, r.High),
+					Outside = Sql.NotBetween((DateTime?)r.Date.AddDays(part), r.Low, r.High),
+				}));
+
+			AreEqual(
+				expected,
+				query(db, 0.5));
+
+			var captured = 0.5;
+
+			AreEqual(
+				expected,
+				table.Select(r => new
+				{
+					r.Id,
+					Within  = Sql.Between((DateTime?)r.Date.AddDays(captured), r.Low, r.High),
+					Outside = Sql.NotBetween((DateTime?)r.Date.AddDays(captured), r.Low, r.High),
+				}));
 		}
 
 		// Many a server has a remainder of whole numbers only. Access has no 64-bit integer.

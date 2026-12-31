@@ -62,6 +62,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (translated is not SqlPlaceholderExpression placeholder)
 				{
+					builder._buildVisitor.CheckLeftToClient(translated);
+
 					error = SqlErrorExpression.EnsureError(expression);
 					return false;
 				}
