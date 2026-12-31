@@ -1998,8 +1998,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Sql.Stuff maps to AltStuff, which reaches Sql.Right; with constant arguments and the option on, the result is the
-		// client's either way.
+		// Sql.Stuff reaches Sql.Right through AltStuff, and Sql.Substring on SQLite and Oracle; with constant arguments and the
+		// option on, the result is the client's either way.
 		[Test]
 		public void InsertConstantArgumentsWithPreferClientCalculation([DataSources] string context)
 		{
@@ -2120,6 +2120,55 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			var q = from p in db.Person where Sql.Stuff(p.FirstName, 3, 1, "123") == "Jo123n" && p.ID == 1 select p;
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+		}
+
+		sealed class StuffValues
+		{
+			[PrimaryKey          ] public int    Id     { get; set; }
+			[Column(Length = 10) ] public string S      { get; set; } = null!;
+			[Column              ] public int    Start  { get; set; }
+			[Column              ] public int    Length { get; set; }
+		}
+
+		// Only SQLite and Oracle take the rest of the string with Sql.Substring. Its start is never below 1, so it needs no clamp.
+		[Test]
+		public void StuffTailIsNotClamped([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle)] string context)
+		{
+			var data = new[]
+			{
+				new StuffValues { Id = 1, S = "John", Start = 1, Length = 0  },
+				new StuffValues { Id = 2, S = "John", Start = 2, Length = 1  },
+				new StuffValues { Id = 3, S = "John", Start = 4, Length = 1  },
+				new StuffValues { Id = 4, S = "John", Start = 1, Length = 4  },
+				new StuffValues { Id = 5, S = "John", Start = 2, Length = 10 },
+				new StuffValues { Id = 6, S = "ab  ", Start = 1, Length = 1  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Text = Sql.Stuff(r.S, r.Start, r.Length, "xy") });
+
+			// Literal values: AssertQuery would run the same mapped expression on the client.
+			query
+				.ToArray()
+				.Select(r => r.Text)
+				.ShouldBe(["xyJohn", "Jxyhn", "Johxy", "xy", "Jxy", "xyb  "]);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("MAX(");
+			sql.ShouldNotContain("GREATEST(");
+
+			t
+				.Where(r => r.Id == 2)
+				.Select(r => Sql.Stuff(AppendMark(r.S), 2, 1, "xy"))
+				.ToList()
+				.ShouldBe(["Jxyhn!"]);
 		}
 
 		sealed class Category
