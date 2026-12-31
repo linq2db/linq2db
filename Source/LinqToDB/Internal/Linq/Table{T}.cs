@@ -302,7 +302,15 @@ namespace LinqToDB.Internal.Linq
 
 		public override string ToString()
 		{
-			return $"Table({this.GetTableName()})";
+			try
+			{
+				return $"Table({this.GetTableName()})";
+			}
+			catch (LinqToDBException)
+			{
+				// the provider cannot write this name in SQL; here it is only displayed
+				return $"Table({TableName})";
+			}
 		}
 
 		#endregion

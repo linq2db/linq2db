@@ -180,16 +180,8 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				);
 		}
 
-		// don't forget to duplicate quotes
-		protected override StringBuilder DelimitIdentifier(StringBuilder sb, string value)
-		{
-			return sb.Append('"').Append(value.Replace("\"", "\"\"", StringComparison.Ordinal)).Append('"');
-		}
-
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
-			// TODO: implement better quotation logic
-			// E.g. we currently don't handle quotes inside identifier
 			// https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS
 			switch (convertType)
 			{

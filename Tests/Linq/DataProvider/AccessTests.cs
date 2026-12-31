@@ -13,6 +13,7 @@ using LinqToDB.Configuration;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Access;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -653,6 +654,61 @@ namespace Tests.DataProvider
 			}
 		}
 
+		[Table]
+		sealed class DateTimeOffsetAsDateTimeRow
+		{
+			[Column, PrimaryKey]                   public int            Id    { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTimeOffset Value { get; set; }
+		}
+
+		[ActiveIssue(6360, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "DateTimeOffset parameters bind dto.DateTime, so one instant with two offsets stores two values; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		// Access: DateTimeOffset parameters bind dto.DateTime and drop the offset; SQL CE, the issue's other provider, is covered in SqlCeTests; no control
+		public void DateTimeOffsetSameInstantDifferentOffsetsStoreSameValue([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DateTimeOffsetAsDateTimeRow>();
+
+			// the same instant (09:00 UTC) written with two different offsets
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 1, Value = new DateTimeOffset(2026, 1, 1, 23, 0, 0, TimeSpan.FromHours(14)) });
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 2, Value = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero) });
+
+			var query =
+				from a in table
+				from b in table
+				where a.Id == 1 && b.Id == 2 && a.Value == b.Value
+				select a.Id;
+
+			var ids = query.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6360, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The literal keeps the clock reading and drops the offset; measured on Access.Ace.OleDb and Access.LibRed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		// Access: the DateTimeOffset literal drops the offset (DateTime) while a stored value of the same instant must compare equal; no control
+		public void DateTimeOffsetLiteralOfSameInstantMatchesStoredValue([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DateTimeOffsetAsDateTimeRow>();
+
+			// 23:00 at +14:00 is the instant 09:00 UTC; the 14-hour offset is far from any usual host offset, so any
+			// convention that drops the offset without converting stores a different clock reading
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 1, Value = new DateTimeOffset(2026, 1, 1, 23, 0, 0, TimeSpan.FromHours(14)) });
+
+			var sameInstant = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+
+			db.InlineParameters = true;
+
+			var ids = table
+				.Where(r => r.Value == sameInstant)
+				.Select(r => r.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
 		[Test]
 		public void TestParametersWrapping(
 			[IncludeDataSources(TestProvName.AllAccessOdbc)] string context,
@@ -773,7 +829,7 @@ namespace Tests.DataProvider
 		}
 
 		// use characters from https://learn.microsoft.com/en-us/office/troubleshoot/access/error-using-special-characters
-		// Split three ways by what Access actually does with each identifier: a gate cannot target a ValueSource
+		// Split four ways by what Access actually does with each identifier: a gate cannot target a ValueSource
 		// argument, and one gate over all 33 marked the 21 that work as failing.
 		private static readonly string[] _identifiers =
 		[
@@ -802,25 +858,28 @@ namespace Tests.DataProvider
 		private static readonly string[] _identifiersRejected =
 		[
 			" leading_space",
-			"char `",
 			"char !",
 			"char .",
-			"char ]",
-			"char [",
 			"char \r",
 			"char \t",
 			"char \b",
 			"char \n",
 		];
 
-		// These divide the drivers: OleDb accepts them, ODBC rejects 'char ?' by name, reads 'char {' back as
-		// something else, and turns a pair of double quotes anywhere in a statement into brackets, so linq2db
-		// refuses 'char "' over ODBC.
+		// linq2db refuses these itself: Access has no escape for them inside a bracketed name.
+		private static readonly string[] _identifiersNotRepresentable =
+		[
+			"char `",
+			"char ]",
+			"char [",
+		];
+
+		// These two divide the drivers: OleDb accepts both, ODBC rejects 'char ?' by name and reads 'char {'
+		// back as something else.
 		private static readonly string[] _identifiersRejectedByOdbc =
 		[
 			"char ?",
 			"char {",
-			"char \"",
 		];
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
@@ -829,15 +888,31 @@ namespace Tests.DataProvider
 			SpecialCharactersInColumnNameCore(context, columName);
 		}
 
-		[ActiveIssue(3893, Details = "no-declaration: Access rejects these outright, but not uniformly enough to declare: most give \"'<name>' is not a valid name\" through both drivers, while the control characters produce 'Syntax error in field definition' and one an ODBC 'COUNT field incorrect'. LibRed raises an ArgumentException naming the column, except for the brackets, which its lexer refuses outright.")]
+		[ActiveIssue(3893, Details = "no-declaration: Access rejects these outright, but not uniformly enough to declare: most give \"'<name>' is not a valid name\" through both drivers, while the control characters produce 'Syntax error in field definition' and one an ODBC 'COUNT field incorrect'. LibRed raises an ArgumentException naming the column.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
 		public void SpecialCharactersInColumnName_Rejected([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersRejected))] string columName)
 		{
 			SpecialCharactersInColumnNameCore(context, columName);
 		}
 
+		// Only Access refuses these names.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ErrorMessage = ErrorHelper.Error_Access_IdentifierNotRepresentable)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
+		public void SpecialCharactersInColumnName_NotRepresentable([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersNotRepresentable))] string columName)
+		{
+			SpecialCharactersInColumnNameCore(context, columName);
+		}
+
+		// Only linq2db's ODBC builder refuses this name.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessOdbc, ErrorMessage = ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
+		public void SpecialCharactersInColumnName_DoubleQuote([IncludeDataSources(TestProvName.AllAccess)] string context)
+		{
+			SpecialCharactersInColumnNameCore(context, "char \"");
+		}
+
 		[ActiveIssue(3893, Configuration = TestProvName.AllAccessOdbc,
-			Details = "no-declaration: the arms fail differently and none can be targeted by argument: 'char ?' is rejected by name, 'char {' is created and then read back under a different name, so it fails the assertion rather than throwing, and 'char \"' is refused by linq2db's ODBC builder. OleDb accepts all three, which is why this is scoped to the ODBC driver - both of them, Jet as well as ACE.")]
+			Details = "no-declaration: the two arms fail differently and neither can be targeted by argument: 'char ?' is rejected by name, while 'char {' is created and then read back under a different name, so it fails the assertion rather than throwing. OleDb accepts both, which is why this is scoped to the ODBC driver - both of them, Jet as well as ACE.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
 		public void SpecialCharactersInColumnName_RejectedByOdbc([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersRejectedByOdbc))] string columName)
 		{

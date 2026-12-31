@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.FSharp;
+using LinqToDB.Internal.Interceptors;
 
 using NUnit.Framework;
 
@@ -216,6 +217,18 @@ namespace Tests.Linq
 		{
 			using var db = GetDataConnection(context);
 			FSharp.GeneratedCode.TestGeneratedFunctionArguments(db);
+		}
+
+		[ActiveIssue(6445, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Cannot convert value{0}to type 'Microsoft.FSharp.Core.FSharpOption`1[[System.Data.SqlTypes.SqlInt32",
+			Details = "A SqlInt32 option column is not recognised as a scalar option, so materialization fails; measured on SQL Server 2022 and on CI: SQL Server 2017-2025, Contained.")]
+		[ActiveIssue(6445, Configuration = TestProvName.AllSqlServerCaseSensitiveCatalog, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Invalid attempt to read from column ordinal",
+			Details = "A SqlInt32 option column is not recognised as a scalar option; on the case-sensitive catalog it surfaces as an InvalidOperationException from SequentialAccess; measured on CI: SqlServer.CS, SqlServer.CS.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6445")]
+		// SQL Server: SqlInt32 is a SQL Server provider type, and an F# option over it is not auto-mapped; no control
+		public void SelectEntityWithSqlInt32Option([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataConnection(context);
+			FSharp.GeneratedCode.TestSelectEntityWithSqlInt32Option(db);
 		}
 
 		// SQL Server: calls the same functions through the fluent-mapped SQL Server golden
@@ -889,6 +902,15 @@ namespace Tests.Linq
 			var b = new DataOptions().UseFSharp();
 
 			a.ShouldBe(b);
+		}
+
+		// The harness applies UseFSharp to every context: its query interceptor declares a cache key, so the queries it
+		// translates are shared as they are without it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303")]
+		public void UseFSharp_QueryInterceptorHasCacheKey()
+		{
+			FSharpQueryExpressionInterceptor.Instance
+				.ShouldBeAssignableTo<IInterceptorCacheKey>();
 		}
 	}
 }

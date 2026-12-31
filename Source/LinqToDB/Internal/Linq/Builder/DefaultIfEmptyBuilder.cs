@@ -41,7 +41,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability)
 				{
-					// Access does not NULL-extend the constant marker below, and a nullable marker reads a matched row holding
+					// Native Access does not NULL-extend the constant marker below, and a nullable marker reads a matched row holding
 					// a NULL as missing. Without a non-nullable value of its own the sequence keeps the markers it always had,
 					// enclosing values included, and they guard no enclosing value.
 					guardsEnclosingValues = false;
@@ -144,7 +144,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (!buildInfo.IsSubQuery)
 				{
-					if (!builder.IsSupportedSubquery(resultSelectContext, resultSelectContext, out var errorMessage))
+					if (!builder.IsSupportedSubquery(resultSelectContext, resultSelectContext, loadedSeparately: false, out var errorMessage))
 						return BuildSequenceResult.Error(methodCall, errorMessage);
 				}
 

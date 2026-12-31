@@ -122,6 +122,163 @@ namespace Tests.Linq
 			Assert.That(result.Distinct().Max(p => p.ParentID), Is.EqualTo(expected.Distinct().Max(p => p.ParentID)));
 		}
 
+		[Table]
+		sealed class DistinctNullItem
+		{
+			[PrimaryKey] public int  Id      { get; set; }
+			[Column]     public int  GroupId { get; set; }
+			[Column]     public int? Value   { get; set; }
+		}
+
+		static readonly DistinctNullItem[] _distinctNullItems =
+		[
+			new() { Id = 1, GroupId = 1, Value = null },
+			new() { Id = 2, GroupId = 1, Value = 1    },
+			new() { Id = 3, GroupId = 1, Value = 1    },
+		];
+
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "grouped Distinct().Count()",
+			Details = "Grouped Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB, ClickHouse.Driver, YDB; CI also: Access.LibRed, Informix.DB2, SapHana; SqlCe passes.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the grouped Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInGrouped([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
+
+			var topLevel = t
+				.Select(o => o.Value)
+				.Distinct()
+				.Count();
+
+			var grouped = t
+				.GroupBy(o => o.GroupId)
+				.Select(g => g
+					.Select(x => x.Value)
+					.Distinct()
+					.Count())
+				.Single();
+
+			topLevel.ShouldBe(2);
+			grouped.ShouldBe(2, "grouped Distinct().Count()");
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "Correlated Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; SqlCe passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the correlated Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInCorrelated([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
+
+			var correlated = t
+				.Where(o => o.Id == 1)
+				.Select(o => new
+				{
+					Cnt = t
+						.Where(i => i.GroupId == o.GroupId)
+						.Select(i => i.Value)
+						.Distinct()
+						.Count(),
+				})
+				.Single()
+				.Cnt;
+
+			correlated.ShouldBe(2);
+		}
+
+		sealed class DistinctClientItem
+		{
+			public int Id { get; set; }
+			public int A  { get; set; }
+		}
+
+		static int DistinctClientMethod(int value) => value * 2;
+
+		[ActiveIssue(6226, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3{1}but was",
+			Details = "Distinct().Count() over a client-method projection counts SELECT DISTINCT 1 and returns 1; measured on SQLite and SQL Server 2022.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6226")]
+		public void DistinctCountWithClientMethodProjection(
+			// SQLite and SQL Server 2022: a client-method projection under Distinct() becomes SELECT DISTINCT 1; both reported affected, no control
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
+		{
+			DistinctClientItem[] data =
+			[
+				new() { Id = 1, A = 1 },
+				new() { Id = 2, A = 2 },
+				new() { Id = 3, A = 3 },
+			];
+
+			using var db  = GetDataContext(context);
+			using var tbl = db.CreateLocalTable(data);
+
+			var count = tbl
+				.Select(x => new { V = DistinctClientMethod(x.A) })
+				.Distinct()
+				.Count();
+
+			count.ShouldBe(3);
+		}
+
+		sealed class DistinctLastDigitHolder
+		{
+			public DistinctLastDigitHolder(int value)
+			{
+				V = value % 10;
+			}
+
+			public int V { get; }
+
+			public override bool Equals(object? obj) => obj is DistinctLastDigitHolder h && h.V == V;
+			public override int  GetHashCode()       => V;
+		}
+
+		static int DistinctLastDigit(int v) => v % 10;
+
+		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
+			Details = "Distinct() over a client-computed value deduplicates on the input column and returns 17 rows; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
+		public void DistinctOverClientSideComputedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => new { V = DistinctLastDigit(c.ChildID) })
+				.Distinct()
+				.ToList();
+
+			var result = db.Child
+				.Select(c => new { V = DistinctLastDigit(c.ChildID) })
+				.Distinct()
+				.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+		}
+
+		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
+			Details = "Distinct().Count() over a client-constructed value with custom Equals counts input rows and returns 17; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
+		public void DistinctCountOverClientSideConstructedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => new DistinctLastDigitHolder(c.ChildID))
+				.Distinct()
+				.Count();
+
+			var result = db.Child
+				.Select(c => new DistinctLastDigitHolder(c.ChildID))
+				.Distinct()
+				.Count();
+
+			result.ShouldBe(expected);
+		}
+
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		[Test]
 		public void TakeDistinct([DataSources] string context)

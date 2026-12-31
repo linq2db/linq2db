@@ -1,3 +1,4 @@
+using NUnit.Framework;
 using NUnit.Framework.Internal;
 using NUnit.Framework.Internal.Execution;
 
@@ -27,7 +28,7 @@ namespace NUnit.ParallelByResource
 
 			if (context.Dispatcher is ParallelWorkItemDispatcher original)
 			{
-				var dispatcher = new ResourceLaneDispatcher(original, strategy, maxLanes, diagnostics);
+				var dispatcher = new ResourceLaneDispatcher(original, strategy, maxLanes, diagnostics, TestContext.CurrentContext.ActiveTests);
 
 				levelOfParallelism = original.LevelOfParallelism;
 				context.Dispatcher = dispatcher;

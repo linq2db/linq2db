@@ -80,6 +80,52 @@ namespace Tests.Linq
 			query.GetSelectQuery().Select.Columns.All(c => c.Expression is SqlField).ShouldBe(preferClient);
 		}
 
+		// Only the option-on arm is gated: with the option off the query runs.
+		[ActiveIssue(5985, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: j.Value1",
+			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.Classic")]
+		[ActiveIssue(5985, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: j.Value1",
+			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5985")]
+		// SQLite: with PreferClientCalculation on, the outer join column is read inside the ROW_NUMBER derived table; DuckDB is the control
+		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: true);
+		}
+
+		[Test]
+		// SQLite and DuckDB: the option-off arm of the PreferClientCalculation repro runs on both, so it needs no gate
+		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculationWithOptionOff([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: false);
+		}
+
+		void CorrelatedFirstOrDefaultWithOuterJoinColumn(string context, bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(ClientCalcEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					e.Id,
+					S = table
+						.Where(t => t.Id == e.Id)
+						.Select(t => t.Value1 + j.Value1)
+						.FirstOrDefault(),
+				};
+
+			// The calculation over a missed row is #5932's concern; this only requires the query to run and keep every outer row.
+			var rows = query
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Id)
+				.ShouldBe(ClientCalcEntity.Seed.Select(r => r.Id));
+		}
+
 		[Test]
 		public void NestedConditionalProjection([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool preferClient)
 		{
@@ -153,6 +199,39 @@ namespace Tests.Linq
 
 			// PreferServerSide = false: the function moves client-side when client calculation is preferred.
 			(query.GetSelectQuery().Find(e => e is SqlFunction { Name: "ABS" }) == null).ShouldBe(preferClient);
+		}
+
+		// Where a projection is computed is engine behaviour, the same on every provider.
+		[Test]
+		public void BetweenStaysInSql([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(ClientCalcEntity.Seed);
+
+			var query =
+				from e in table
+				select new
+				{
+					e.Id,
+					InRange = Sql.Between(e.Value1, 15, 25),
+					Bucket  = Sql.NotBetween(e.Value1, 15, 25) ? "out" : "in",
+				};
+
+			AssertQuery(query);
+
+			// A member translation stays in SQL whatever the option; Between being server-side only keeps the conditional over
+			// it in SQL too.
+			var selectQuery = query.GetSelectQuery();
+
+			selectQuery
+				.Find(e => e is SqlPredicate.Between { IsNot: false })
+				.ShouldNotBeNull();
+			selectQuery
+				.Find(e => e is SqlPredicate.Between { IsNot: true })
+				.ShouldNotBeNull();
+			selectQuery
+				.Find(e => e is SqlConditionExpression or SqlCaseExpression)
+				.ShouldNotBeNull();
 		}
 
 		[Test]
@@ -768,8 +847,14 @@ namespace Tests.Linq
 
 		// ClickHouse: the decimal quotient is computed through Float64 over the joined column's stored default, and casting its
 		// infinity to Decimal raises "Decimal convert overflow" (master alike, #6089).
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; measured on ClickHouse.Driver")]
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; same server error, not measured locally")]
 		[Test]
-		public void DecimalDivisorOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllClickHouse)] string context)
+		public void DecimalDivisorOverMissedLeftJoinKeepsNull([DataSources] string context)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(false));
 			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
@@ -813,6 +898,129 @@ namespace Tests.Linq
 		}
 #endif
 
+		// Only the option-on arm is gated: with the option off the functions run in SQL and answer 0.
+		[ActiveIssue(6087, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object",
+			Details = "The client-side math function reads the missed row's NULL as a non-nullable double; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6087")]
+		public void MathFunctionOverMissedLeftJoinRow([DataSources] string context)
+		{
+			MathFunctionOverMissedLeftJoin(context, preferClient: true);
+		}
+
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "could not determine the Double value",
+			Details = "Sqr over the NULL of a missed LEFT JOIN row fails, Int and Sgn return NULL; measured on Access.Ace.OleDb")]
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Data type mismatch in criteria expression",
+			Details = "The same failure with the ODBC driver's message; measured on Access.Ace.Odbc")]
+		[Test]
+		// YDB has no Sign builtin
+		public void MathFunctionOverMissedLeftJoinRowWithOptionOff([DataSources(TestProvName.AllYdb)] string context)
+		{
+			MathFunctionOverMissedLeftJoin(context, preferClient: false);
+		}
+
+		void MathFunctionOverMissedLeftJoin(string context, bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Sqrt  = Math.Sqrt(j.Dbl),
+					Floor = Math.Floor(j.Dbl),
+					Sign  = Math.Sign(j.Dbl),
+				};
+
+			var rows = query.ToArray();
+
+			// A missed row reads as default(double), 0, and each of these answers 0 for it.
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Sqrt == 0 && r.Floor == 0 && r.Sign == 0);
+		}
+
+		// Math.Pow keeps SQL's NULL for a missed row's operand, as the mapped Math functions do, and the reader reads the result
+		// as 0: an operand read as 0 would make 0 ^ 0 and 2 ^ 0 answer 1, and 0 ^ -1 raise on most servers.
+		[Test]
+		public void PowerOverMissedLeftJoinRow([DataSources] string context, [Values] bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Squared  = Math.Pow(j.Dbl, 2),
+					ToZero   = Math.Pow(j.Dbl, 0),
+					Exponent = Math.Pow(2, j.Dbl),
+					Negative = Math.Pow(j.Dbl, -1),
+				};
+
+			var rows = query.ToArray();
+
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Squared == 0 && r.ToZero == 0 && r.Exponent == 0 && r.Negative == 0);
+		}
+
+		// Captured values in either operand are parameters; the second run takes the cached query with new values.
+		[Test]
+		public void PowerCapturedOperands([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var exponent = 2.0;
+			var @base    = 3.0;
+
+			IQueryable<PowerRow> Query(IQueryable<MissedDivisorEntity> source) => source
+				.OrderBy(r => r.Id)
+				.Select(r => new PowerRow { ByExponent = Math.Pow(r.Dbl, exponent), ByBase = Math.Pow(@base, r.Value1 / 10) });
+
+			var seed = MissedDivisorEntity.Seed.AsQueryable();
+
+			AreEqualWithinDelta(Query(seed), Query(table));
+
+			exponent = 3;
+			@base    = 2;
+
+			AreEqualWithinDelta(Query(seed), Query(table));
+		}
+
+		sealed class PowerRow
+		{
+			public double ByExponent { get; set; }
+			public double ByBase     { get; set; }
+		}
+
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "could not determine the Double value",
+			Details = "Sqr over the NULL of a missed LEFT JOIN row fails; measured on Access.Ace.OleDb, on master as on this branch")]
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Data type mismatch in criteria expression",
+			Details = "The same failure with the ODBC driver's message; measured on Access.Ace.Odbc")]
+		[Test]
+		// Math.Pow as an operand of another calculation over a missed row reads back 0, as on master
+		public void PowerAsOperandOverMissedLeftJoinRow([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Plus = 1 + Math.Pow(j.Dbl, 0),
+					Sqrt = Math.Sqrt(Math.Pow(j.Dbl, 0)),
+				};
+
+			var rows = query.ToArray();
+
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Plus == 0 && r.Sqrt == 0);
+		}
+
 		// A date shift's operand is not defaulted: its default is the type's least value, and a negative shift of it underflows
 		// on the server. Over a missed row the shift keeps SQL's NULL and reads the reader's default. Informix cannot put a row
 		// value inside an INTERVAL.
@@ -842,12 +1050,14 @@ namespace Tests.Linq
 		// so a date built from the outer row's year and a missed row's hour is C#'s.
 		// Sybase builds the date by concatenating its parts, reads a NULL part as empty and fails to convert '--' (master alike, #6088).
 		// Oracle and Access concatenate the parts too and fail the same way; PostgreSQL before 9.4 has no make_timestamp.
+		[ActiveIssue(6088, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "conversion of VARCHAR value '--' to a DATETIME field",
+			Details = "A NULL date part concatenates to '--'; measured on Sybase.Managed, both option arms")]
 		[Test]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged,     ErrorMessage = "ORA-01858")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException",                  TestProvName.AllAccessOdbc,        ErrorMessage = "Data type mismatch")]
 		[ThrowsForProvider("System.InvalidOperationException",                TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Npgsql.PostgresException",                        TestProvName.AllPostgreSQL93Minus, ErrorMessage = "make_timestamp")]
-		public void DateFromPartsOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllSybase)] string context, [Values] bool preferClient)
+		public void DateFromPartsOverMissedLeftJoinKeepsNull([DataSources] string context, [Values] bool preferClient)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
 			using var table = db.CreateLocalTable(TranslatedMemberEntity.Seed);
@@ -872,12 +1082,14 @@ namespace Tests.Linq
 
 #if SUPPORTS_DATEONLY
 		// Sybase, Oracle, Access and PostgreSQL before 9.4: as DateFromPartsOverMissedLeftJoinKeepsNull.
+		[ActiveIssue(6088, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "conversion of VARCHAR value '--' to a DATE field",
+			Details = "A NULL date part concatenates to '--'; measured on Sybase.Managed, both option arms")]
 		[Test]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged,     ErrorMessage = "ORA-01858")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException",                  TestProvName.AllAccessOdbc,        ErrorMessage = "Data type mismatch")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException",                TestProvName.AllAccessOleDb,       ErrorMessage = "Multiple-step OLE DB operation")]
 		[ThrowsForProvider("Npgsql.PostgresException",                        TestProvName.AllPostgreSQL93Minus, ErrorMessage = "make_timestamp")]
-		public void DateOnlyFromPartsOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllSybase)] string context, [Values] bool preferClient)
+		public void DateOnlyFromPartsOverMissedLeftJoinKeepsNull([DataSources] string context, [Values] bool preferClient)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
 			using var table = db.CreateLocalTable(TranslatedMemberEntity.Seed);

@@ -371,9 +371,7 @@ namespace Tests.Linq
 		/// <c>Min</c> and <c>Max</c> put the lowered arithmetic inside an aggregate, which is where a provider that
 		/// renders the difference as a multi-part expression is most likely to object.
 		/// </remarks>
-		[ActiveIssue(5787, Configurations = [NoTickTotalProviders, UnsupportedDifferenceProviders],
-			ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "There is no method 'AggregateExecute' on type 'LinqToDB.LinqExtensions' that matches the specified arguments",
-			Details = "Every provider that cannot translate the aggregate's body lands on that core defect, so none of them reaches the refusal it would otherwise report: verified on Access and on Informix, both giving the same 'no method AggregateExecute' failure in this shape. Asked outside a projection the same aggregates do refuse by name - LinqToDBException, 'could not be converted to SQL' - which is what this would assert once the fallback is fixed.")]
+		[ThrowsCannotBeConverted(NoTickTotalProviders + "," + UnsupportedDifferenceProviders)]
 		[Test]
 		public void AggregatesOverADifference([DataSources(false)] string context)
 		{
@@ -1117,6 +1115,48 @@ namespace Tests.Linq
 			ascending.ShouldBe([2, 3, 1]);
 			descending.ShouldBe([1, 3, 2]);
 		}
+
+#if NET5_0_OR_GREATER
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterGroupByOrderedByDurationOfKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<DurationRow>();
+
+			Seed(db, TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(150), TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(30));
+
+			// Descending, so a fallback to the key order (ascending) picks other rows.
+			var picked = t
+				.OrderByDescending(r => r.InSeconds.TotalSeconds)
+				.ThenBy(r => r.InSeconds)
+				.GroupBy(r => r.InSeconds)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key > TimeSpan.FromSeconds(100))
+				.ToArray();
+
+			picked
+				.Select(x => x.Key)
+				.ShouldBe([TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(50)], ignoreOrder: true);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterGroupByOrderedByDurationOfNonKeyRequiresOrderBy([DataSources] string context)
+		{
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<DurationRow>();
+
+			Seed(db, TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(150));
+
+			_ = t
+				.OrderByDescending(r => r.InTicks.TotalSeconds)
+				.GroupBy(r => r.InSeconds)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key > TimeSpan.FromSeconds(100))
+				.ToArray();
+		}
+#endif
 
 		/// <summary>
 		/// Membership tests convert each candidate into the column's declared unit.

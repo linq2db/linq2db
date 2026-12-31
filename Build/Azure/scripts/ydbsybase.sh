@@ -1,5 +1,7 @@
 #!/bin/bash
 
+. "$(dirname "$0")/docker-pull.sh"
+
 # YDB (2136) and Sybase (5000) run as concurrent lanes in a single CI job - distinct ports, no
 # conflict. YDB is started up front (fast, log-grep wait); Sybase runs as a self-contained block
 # because its "configure, stop twice, restart" choreography is timing-sensitive and must run
@@ -13,11 +15,13 @@
 # Must be the literal "true": use_in_memory_pdisks_flag in ydb/public/tools/lib/cmds/__init__.py
 # compares against that string, so the "1" this previously carried was silently inert and the leg ran
 # on file-backed disks. YDB's own docker docs document 0/1, which is where the 1 came from.
+pull_image ydbplatform/local-ydb:latest
 docker run -d --name ydb -p 2136:2136 -e YDB_FEATURE_FLAGS=enable_temp_tables -e YDB_USE_IN_MEMORY_PDISKS=true ydbplatform/local-ydb:latest
 
 docker ps -a
 
 # --- Sybase (self-contained: start + configure + stop twice + restart + seed) ---
+pull_image linq2db/linq2db:ase-16.1
 docker run -d --name sybase -e SYBASE_DB=TestDataCore -p 5000:5000 linq2db/linq2db:ase-16.1
 docker ps -a
 

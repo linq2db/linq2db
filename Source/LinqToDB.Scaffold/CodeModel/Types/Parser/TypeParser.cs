@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
@@ -7,7 +8,8 @@ namespace LinqToDB.CodeModel
 {
 	internal sealed class TypeParser : ITypeParser
 	{
-		private static Dictionary<Type, IType> _typeCache { get; } = new ();
+		// shared by all language providers, which could be used by several threads
+		private static ConcurrentDictionary<Type, IType> _typeCache { get; } = new ();
 
 		private readonly ILanguageProvider _languageProvider;
 

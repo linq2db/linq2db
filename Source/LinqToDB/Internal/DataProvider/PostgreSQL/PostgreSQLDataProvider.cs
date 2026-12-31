@@ -69,6 +69,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 			SqlProviderFlags.OutputUpdateUseSpecialTables = version >= PostgreSQLVersion.v18;
 			SqlProviderFlags.OutputMergeUseSpecialTables  = version >= PostgreSQLVersion.v18;
 			SqlProviderFlags.IsUpdateOutputRowsSupported  = true;
+			SqlProviderFlags.IsInsertOutputQuerySupported = true;
 
 			// PostgreSQL added MERGE in v15. For earlier versions Upsert configurations that require
 			// MERGE lowering surface a descriptive error via Error_Upsert_MergeLowering_NotSupported.
@@ -76,8 +77,11 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 
 			SqlProviderFlags.RowConstructorSupport = RowFeature.Equality        | RowFeature.Comparisons |
 			                                         RowFeature.CompareToSelect | RowFeature.In | RowFeature.IsNull |
-			                                         RowFeature.Update          | RowFeature.UpdateLiteral |
+			                                         RowFeature.UpdateLiteral   |
 			                                         RowFeature.Overlaps        | RowFeature.Between;
+
+			if (version >= PostgreSQLVersion.v95)
+				SqlProviderFlags.RowConstructorSupport |= RowFeature.Update;
 
 			SetCharFieldToType<char>("bpchar"   , DataTools.GetCharExpression);
 			SetCharFieldToType<char>("character", DataTools.GetCharExpression);

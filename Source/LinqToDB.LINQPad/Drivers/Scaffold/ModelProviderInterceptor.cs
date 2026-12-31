@@ -547,11 +547,19 @@ internal sealed class ModelProviderInterceptor(ConnectionSettings settings, ISql
 
 	private string GetDbName(string name, string? schema = null)
 	{
-		return sqlBuilder.BuildObjectName(
-				new StringBuilder(),
-				new SqlObjectName(Name: name, Schema: schema),
-				tableOptions: TableOptions.NotSet)
-			.ToString();
+		try
+		{
+			return sqlBuilder.BuildObjectName(
+					new StringBuilder(),
+					new SqlObjectName(Name: name, Schema: schema),
+					tableOptions: TableOptions.NotSet)
+				.ToString();
+		}
+		catch (LinqToDBException)
+		{
+			// the provider cannot write this name in SQL; the schema tree only displays it
+			return name;
+		}
 	}
 
 	private string GetTypeName(DataType? dataType, DatabaseType type)

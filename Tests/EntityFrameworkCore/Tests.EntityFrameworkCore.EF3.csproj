@@ -13,6 +13,14 @@
 
 	<ItemGroup Label="Override Transient Vulnerable Deps">
 		<PackageReference Include="Npgsql" VersionOverride="4.1.14" />
+		<!--EF Core 3.1 SqlServer resolves 1.1.3 (GHSA-98g6-xh36-x2p7, GHSA-8g2p-5pqh-5jmc) and, through it, IdentityModel 5.5.0
+		    (GHSA-59j7-ghrg-fj52); no 1.x release is patched, so take the central version-->
+		<PackageReference Include="Microsoft.Data.SqlClient" />
+		<!--EF Core 3.1 Sqlite resolves 2.1.2 (GHSA-2m69-gcr7-jv3q); the central version has no net462 asset group, so
+		    SQLite.Runtime.props below copies its natives-->
+		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" GeneratePathProperty="true" />
 	</ItemGroup>
+
+	<Import Project="..\..\SQLite.Runtime.props" />
 
 </Project>

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
@@ -174,14 +175,19 @@ namespace Tests.Exceptions
 			Assert.That(() => new TestExpressionVisitor(true).Visit(expr), Throws.InvalidOperationException);
 		}
 
+		// The hops needed for the success case vary per run: a frame is larger while the visitor still runs
+		// tier-0 JIT code, and when it is promoted to optimized code depends on timing and load. Measured on
+		// Windows/net11.0: fits in 10 hops optimized, needs 11-15 at tier 0 (DOTNET_TC_CallCounting=0); 30 leaves margin.
 		[Test]
-		public void TestExpressionVisitorHops([Values(0, 1, 2, 10)] int hops)
+		public void TestExpressionVisitorHops([Values(0, 1, 2, 30)] int hops)
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
-			var iterations = OperatingSystem.IsLinux()
-				? 300_000
-				: 30_000;
+			var iterations = hops is not 30
+				? RestartedLevels
+				: OperatingSystem.IsLinux()
+					? 300_000
+					: 30_000;
 
 			var mi = MethodHelper.GetMethodInfo(Call);
 			var expr = Expression.Call(mi, Expression.Constant(null, typeof(object)));
@@ -190,17 +196,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -213,8 +219,14 @@ namespace Tests.Exceptions
 
 		static object? Call(object? param) => param;
 
-		sealed class TestExpressionVisitor(bool throwCustom = false) : ExpressionVisitorBase
+		// The cases that must run out of hops walk a small tree again and again from its leaf (restart), so they do not depend on
+		// how many levels a stack holds. A working guard uses hops + 1 threads at most. When the leaf is reached on one more, the
+		// limit is broken: the walk ends, and the test fails with "no exception thrown".
+		const int RestartedLevels = 100;
+
+		sealed class TestExpressionVisitor(bool throwCustom = false, Expression? restart = null, int hops = 0) : ExpressionVisitorBase
 		{
+			private readonly HashSet<int> _leafThreads = new();
 			private int _counter;
 
 			[return: NotNullIfNotNull(nameof(node))]
@@ -226,16 +238,29 @@ namespace Tests.Exceptions
 
 				return base.Visit(node);
 			}
+
+			protected override Expression VisitConstant(ConstantExpression node)
+			{
+				_leafThreads.Add(Environment.CurrentManagedThreadId);
+
+				if (restart != null && _leafThreads.Count <= hops + 1)
+					Visit(restart);
+
+				return node;
+			}
 		}
 
+		// 30 hops for the success case: 100_000 levels need 12 threads with the usual 8 MB Linux stack.
 		[Test]
-		public void TestSqlVisitorHops([Values(0, 1, 2, 10)] int hops)
+		public void TestSqlVisitorHops([Values(0, 1, 2, 30)] int hops)
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
-			var iterations = OperatingSystem.IsLinux()
-				? 100_000
-				: 10_000;
+			var iterations = hops is not 30
+				? RestartedLevels
+				: OperatingSystem.IsLinux()
+					? 100_000
+					: 10_000;
 
 			const string name = "fake";
 			var type = new DbDataType(typeof(int));
@@ -245,17 +270,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -266,7 +291,20 @@ namespace Tests.Exceptions
 			}
 		}
 
-		sealed class TestSqlVisitor() : QueryElementVisitor(VisitMode.ReadOnly);
+		sealed class TestSqlVisitor(IQueryElement? restart = null, int hops = 0) : QueryElementVisitor(VisitMode.ReadOnly)
+		{
+			private readonly HashSet<int> _leafThreads = new();
+
+			protected override IQueryElement VisitSqlValue(SqlValue element)
+			{
+				_leafThreads.Add(Environment.CurrentManagedThreadId);
+
+				if (restart != null && _leafThreads.Count <= hops + 1)
+					Visit(restart);
+
+				return element;
+			}
+		}
 
 		// access needs more stack  as it is in-process provider and needs to use our stack
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3674")]

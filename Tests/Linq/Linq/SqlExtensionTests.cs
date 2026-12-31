@@ -14,6 +14,8 @@ using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using PN = LinqToDB.ProviderName;
 
 namespace Tests.Linq
@@ -562,6 +564,77 @@ namespace Tests.Linq
 				new EntryKey("other", 2008)
 			};
 			var result = tb.Where(e => KeysEquals(e, ek)).ToArray();
+		}
+
+		[ActiveIssue(6413, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 4]{1}but was",
+			Details = "The second use of a delimited list placeholder renders only the last item, so NOT IN ('Doe') lets row 1 through; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6413")]
+		public void DelimitedPlaceholderRepeatedRendersFullList([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			string[] names = ["Pupkin", "Doe"];
+
+			var query =
+				from p in db.Person
+				where NotInTwiceMultiLine(p.FirstName, p.LastName, names)
+				orderby p.ID
+				select p.ID;
+
+			var expected = Person
+				.Where(p => !names.Contains(p.FirstName) && !names.Contains(p.LastName))
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			query
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[ActiveIssue(6413, SkipForLinqService = true, ErrorTypeName = "System.FormatException",
+			Details = "The greedy placeholder pattern merges two delimited placeholders on one line and leaves an unbalanced format; the FormatException message differs per runtime ('Unexpected closing brace...' on .NET Core, 'Input string was not in a correct format.' on .NET Framework), so only the type is pinned; measured on every local provider and on CI (NETFX: SQL Server 2005-2016, Access OleDb/ODBC, SqlCe).")]
+		[ActiveIssue(6413, SkipForNonLinqService = true, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Transform-mode mutation check could not render the element",
+			Details = "Remote: the same unbalanced format leaves the statement unrenderable, reported by the BUGCHECK mutation check; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6413")]
+		public void DelimitedPlaceholderRepeatedOnOneLineRendersFullList([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			string[] names = ["Pupkin", "Doe"];
+
+			var query =
+				from p in db.Person
+				where NotInTwiceOneLine(p.FirstName, p.LastName, names)
+				orderby p.ID
+				select p.ID;
+
+			var expected = Person
+				.Where(p => !names.Contains(p.FirstName) && !names.Contains(p.LastName))
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			query
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[Sql.Extension("{first} NOT IN ({names, ', '})\nAND {second} NOT IN ({names, ', '})", IsPredicate = true, BuilderType = typeof(InlineNamesBuilder), ServerSideOnly = true)]
+		static bool NotInTwiceMultiLine([ExprParameter] string first, [ExprParameter] string second, [SqlQueryDependent] string[] names)
+			=> throw new ServerSideOnlyException(nameof(NotInTwiceMultiLine));
+
+		[Sql.Extension("{first} NOT IN ({names, ', '}) AND {second} NOT IN ({names, ', '})", IsPredicate = true, BuilderType = typeof(InlineNamesBuilder), ServerSideOnly = true)]
+		static bool NotInTwiceOneLine([ExprParameter] string first, [ExprParameter] string second, [SqlQueryDependent] string[] names)
+			=> throw new ServerSideOnlyException(nameof(NotInTwiceOneLine));
+
+		sealed class InlineNamesBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				foreach (var name in builder.GetValue<string[]>("names"))
+					builder.AddParameter("names", new SqlValue(name));
+			}
 		}
 
 		[Sql.Extension(typeof(CompositeKeyEqualsExtensionBuilder), IsPredicate = true, ServerSideOnly = true)]

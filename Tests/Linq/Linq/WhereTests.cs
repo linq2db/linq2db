@@ -340,6 +340,30 @@ namespace Tests.Linq
 			AssertQuery(notRightOfOr);
 		}
 
+		[ActiveIssue(6340, Configurations = [TestProvName.AllSQLite, TestProvName.AllSqlCe, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "! -2 <> 2",
+			Details = "~(ID & 3) renders without parentheses as ~ID & 3; measured on SQLite, SqlCe, DuckDB, MySqlConnector 8.0, PostgreSQL 18, SQL Server 2022, Sybase.Managed.")]
+		[ActiveIssue(6340, Configuration = TestProvName.AllOracle, ErrorMessage = "! -3 <> -1",
+			Details = "The Oracle lowering of ~(ID + 1) to -1 - x drops the operand grouping and renders -1 - ID + 1; measured on Oracle 11 Managed.")]
+		[ActiveIssue(6662, Configuration = TestProvName.AllYdb, ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "~ is computed over a cast to the unsigned type and not cast back, so a negative result overflows on read; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6340")]
+		public void BitwiseNotOverCompoundOperandKeepsGrouping([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var notOfAnd = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID & 3)));
+
+			AssertQuery(notOfAnd);
+
+			var notOfSum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID + 1)));
+
+			AssertQuery(notOfSum);
+		}
+
 		[Test]
 		public void BinaryAnd([DataSources] string context)
 		{
@@ -354,6 +378,28 @@ namespace Tests.Linq
 			AreEqual(
 				   Person.Where(p => (p.ID | 2) == 3),
 				db.Person.Where(p => (p.ID | 2) == 3));
+		}
+
+		[Test]
+		public void LogicalAndOverClientValues([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var ids = new[] { 1, 0 };
+
+			db.Person
+				.Where(p => ids[0] > 0 & ids[1] > 0 & p.ID == 2)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBeEmpty();
+
+			ids[1] = 1;
+
+			db.Person
+				.Where(p => ids[0] > 0 & ids[1] > 0 & p.ID == 2)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
 		}
 
 		[Test]

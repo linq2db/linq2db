@@ -7,6 +7,7 @@ using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Interceptors;
+using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.Informix;
 using LinqToDB.Mapping;
 
@@ -458,6 +459,162 @@ namespace Tests.xUpdate
 			table.OrderBy(r => r.Id).Select(r => r.Id).ToArray().ShouldBe(rows.Select(r => r.Id));
 
 			queries.Queries.Count(q => q.Contains("INSERT", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+		}
+
+		public enum BulkCopyLoop
+		{
+			Sync,
+			Async,
+			AsyncEnumerable,
+		}
+
+		// Passes a helper created by the test to the shared loops, so the test can look at its builder after the copy.
+		private sealed class SharedLoopBulkCopy : BasicBulkCopy
+		{
+			public BulkCopyRowsCopied Copy(MultipleRowsHelper helper, IEnumerable<WideBulkCopyTable> rows)
+				=> MultipleRowsCopy1(helper, rows);
+
+			public Task<BulkCopyRowsCopied> CopyAsync(MultipleRowsHelper helper, IEnumerable<WideBulkCopyTable> rows)
+				=> MultipleRowsCopy1Async(helper, rows, default);
+
+			public Task<BulkCopyRowsCopied> CopyAsync(MultipleRowsHelper helper, IAsyncEnumerable<WideBulkCopyTable> rows)
+				=> MultipleRowsCopy1Async(helper, rows, default);
+		}
+
+		private async Task<BulkCopyRowsCopied> CopyWithSharedLoop(BulkCopyLoop loop, MultipleRowsHelper helper, IEnumerable<WideBulkCopyTable> rows)
+		{
+			var bulkCopy = new SharedLoopBulkCopy();
+
+			return loop switch
+			{
+				BulkCopyLoop.Sync  => bulkCopy.Copy(helper, rows),
+				BulkCopyLoop.Async => await bulkCopy.CopyAsync(helper, rows),
+				_                  => await bulkCopy.CopyAsync(helper, AsAsyncEnumerable(rows)),
+			};
+		}
+
+		private static WideBulkCopyTable[] CreateWideRows(int count)
+		{
+			return Enumerable
+				.Range(1, count)
+				.Select(i => new WideBulkCopyTable { Id = i, Value = new string((char)('a' + i % 26), 20) })
+				.ToArray();
+		}
+
+		// SQLite only: the loops and the builder are the same for all providers.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6567")]
+		public async Task BuilderIsNotCutAfterLastBatch(
+			[IncludeDataSources(false, TestProvName.AllSQLite)] string       context,
+			[Values]                                            BulkCopyLoop loop,
+			[Values(5, 10)]                                     int          rowCount)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<WideBulkCopyTable>();
+
+			// 10 rows fill the batch and are sent from inside the loop, 5 rows are sent by the flush after it
+			var rows    = CreateWideRows(rowCount);
+			var options = db.Options.UseBulkCopyMaxBatchSize(10);
+			var helper  = new MultipleRowsHelper<WideBulkCopyTable>(table, options, null);
+
+			await CopyWithSharedLoop(loop, helper, rows);
+
+			// cutting the text of a sent batch allocates an array of the whole builder capacity
+			helper.StringBuilder.Length.ShouldBeGreaterThan(helper.HeaderSize);
+
+			AreEqualWithComparer(rows, table);
+		}
+
+		// SQLite only: the loops and the builder are the same for all providers.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6567")]
+		public async Task EachBatchHasOnlyItsOwnRows(
+			[IncludeDataSources(false, TestProvName.AllSQLite)] string       context,
+			[Values]                                            BulkCopyLoop loop,
+			[Values]                                            bool         limitSqlLength)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<WideBulkCopyTable>();
+
+			var queries = new SaveQueriesInterceptor();
+			db.AddInterceptor(queries);
+
+			// The row that crosses the length limit is taken back and added again to the next batch.
+			// 365 characters hold 10 rows with both LF and CRLF line ends, so the baselines are the same on every system.
+			var options = limitSqlLength
+				? db.Options.UseBulkCopyMaxSqlLengthForBatch(365)
+				: db.Options.UseBulkCopyMaxBatchSize(10);
+
+			var rows   = CreateWideRows(25);
+			var helper = new MultipleRowsHelper<WideBulkCopyTable>(table, options, null);
+			var copied = await CopyWithSharedLoop(loop, helper, rows);
+
+			copied.RowsCopied.ShouldBe(25);
+
+			var inserts = queries.Queries.Count(q => q.Contains("INSERT INTO", StringComparison.Ordinal));
+			inserts.ShouldBe(3);
+
+			// a row sent twice violates the primary key, a lost row is missing here
+			AreEqualWithComparer(rows, table);
+		}
+
+		// SQLite only: the loops and the builder are the same for all providers.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6567")]
+		public async Task AbortStopsCopyAfterSentBatch(
+			[IncludeDataSources(false, TestProvName.AllSQLite)] string       context,
+			[Values]                                            BulkCopyLoop loop)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<WideBulkCopyTable>();
+
+			var queries = new SaveQueriesInterceptor();
+			db.AddInterceptor(queries);
+
+			var options = db.Options
+				.UseBulkCopyMaxBatchSize(10)
+				.UseBulkCopyRowsCopiedCallback(c => c.Abort = c.RowsCopied >= 20);
+
+			var rows   = CreateWideRows(35);
+			var helper = new MultipleRowsHelper<WideBulkCopyTable>(table, options, null);
+			var copied = await CopyWithSharedLoop(loop, helper, rows);
+
+			copied.RowsCopied.ShouldBe(20);
+
+			var inserts = queries.Queries.Count(q => q.Contains("INSERT INTO", StringComparison.Ordinal));
+			inserts.ShouldBe(2);
+
+			AreEqualWithComparer(rows.Take(20), table);
+		}
+
+		// SQLite only: the loops and the builder are the same for all providers.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6567")]
+		public async Task ExecuteCutsBuilderForOwnLoop(
+			[IncludeDataSources(false, TestProvName.AllSQLite)] string context,
+			[Values]                                            bool   isAsync)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<WideBulkCopyTable>();
+
+			// Oracle array binding and providers outside this repository run a loop like this one
+			var rows   = CreateWideRows(2);
+			var helper = new MultipleRowsHelper<WideBulkCopyTable>(table, db.Options, null);
+
+			helper.StringBuilder.Append($"INSERT INTO {helper.TableName} (Id, Value) VALUES ");
+			helper.SetHeader();
+
+			foreach (var row in rows)
+			{
+				helper.StringBuilder.Append('(');
+				helper.BuildColumns(row);
+				helper.StringBuilder.Append(')');
+
+				if (isAsync)
+					await helper.ExecuteAsync(default);
+				else
+					helper.Execute();
+
+				helper.StringBuilder.Length.ShouldBe(helper.HeaderSize);
+			}
+
+			AreEqualWithComparer(rows, table);
 		}
 
 #if SUPPORTS_DATEONLY
@@ -1215,6 +1372,53 @@ namespace Tests.xUpdate
 			table.Single(x => ((Inherited1)x).Value1 == "Str1").ShouldBeOfType<Inherited1>();
 			table.Single(x => ((Inherited2)x).Value2 == "Str2").ShouldBeOfType<Inherited2>();
 			table.Single(x => ((Inherited3)x).Value3 == "Str3").ShouldBeOfType<Inherited3>();
+		}
+
+		readonly record struct ElapsedValue(TimeSpan Offset);
+
+		[Table("BulkCopyElapsedRow")]
+		sealed class ElapsedRow
+		{
+			[PrimaryKey, Column] public int          Id      { get; set; }
+			[Column]             public ElapsedValue Elapsed { get; set; }
+		}
+
+		[ActiveIssue(6366, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.500\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and Microsoft.Data.Sqlite writes the raw TimeSpan; measured on SQLite.MS.")]
+		[ActiveIssue(6366, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
+			Details = "BulkCopy drops the converter's DataType.VarChar, so System.Data.SQLite is handed a raw TimeSpan it cannot bind; measured on SQLite.Classic.")]
+		[ActiveIssue(6366, Configuration = ProviderName.DuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.5000000\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and DuckDB stores the TimeSpan as an interval text; measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6366")]
+		// SQLite and DuckDB: BulkCopy drops the DataType of the converter's DataParameter, unlike Insert; all measured affected, direct only, no control
+		public void BulkCopyHonorsConverterDataParameterType([IncludeDataSources(false, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConverter<ElapsedValue, DataParameter>(v => new DataParameter(null, v.Offset, DataType.VarChar));
+
+			using var db = new DataConnection(new DataOptions().UseConfiguration(context, ms));
+
+			db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			db.Execute("CREATE TABLE BulkCopyElapsedRow (Id INT NOT NULL PRIMARY KEY, Elapsed VARCHAR(50) NOT NULL)");
+
+			try
+			{
+				var value   = new ElapsedValue(new TimeSpan(0, 0, 1, 30, 500));
+				var options = GetDefaultBulkCopyOptions(context) with { BulkCopyType = BulkCopyType.MultipleRows };
+
+				db.Insert(new ElapsedRow { Id = 1, Elapsed = value });
+				db.BulkCopy(options, new[] { new ElapsedRow { Id = 2, Elapsed = value } });
+
+				var inserted = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 1");
+				var copied   = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 2");
+
+				copied.ShouldBe(inserted);
+			}
+			finally
+			{
+				db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			}
 		}
 
 		[Table("TPHTableDefault")]

@@ -4,6 +4,8 @@ using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider.DuckDB;
 using LinqToDB.Internal.SchemaProvider;
 using LinqToDB.Mapping;
 using LinqToDB.SchemaProvider;
@@ -217,6 +219,49 @@ namespace Tests.SchemaProvider
 				var sp       = conn.DataProvider.GetSchemaProvider();
 				var dbSchema = sp.GetSchema(conn);
 				var table    = dbSchema.Tables.Single(t => t.TableName == "ArrayTest");
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4708")]
+		// PostgreSQL: the schema provider's serial-style identity detection over nextval DEFAULT columns; the schema API is direct only, no control
+		public void PostgreSqlTableWithSerialAndNextvalDefaultColumns([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Execute("DROP TABLE IF EXISTS \"SerialAndNextvalTable\"");
+			db.Execute("DROP SEQUENCE IF EXISTS \"SerialAndNextvalSeq\"");
+			db.Execute("CREATE SEQUENCE \"SerialAndNextvalSeq\"");
+			db.Execute(
+				"""
+				CREATE TABLE "SerialAndNextvalTable"
+				(
+					"RowID"           uuid      NOT NULL PRIMARY KEY,
+					"SysRowTimestamp" bigint    NULL DEFAULT nextval('"SerialAndNextvalSeq"'::regclass),
+					"SystemTreeID"    bigserial NOT NULL
+				)
+				""");
+
+			try
+			{
+				var options = LinqToDB.Scaffold.ScaffoldOptions.Default().Schema;
+
+				var provider = new LinqToDB.Schema.LegacySchemaProvider(db, options, LinqToDB.CodeModel.LanguageProviders.CSharp);
+
+				var table = ((LinqToDB.Schema.ISchemaProvider)provider)
+					.GetTables()
+					.Single(t => t.Name.Name == "SerialAndNextvalTable");
+
+				// the schema reader reports one serial-style identity (the first nextval column) instead of failing with a duplicate
+				table
+					.Identity
+					.ShouldNotBeNull()
+					.Column
+					.ShouldBeOneOf("SysRowTimestamp", "SystemTreeID");
+			}
+			finally
+			{
+				db.Execute("DROP TABLE IF EXISTS \"SerialAndNextvalTable\"");
+				db.Execute("DROP SEQUENCE IF EXISTS \"SerialAndNextvalSeq\"");
 			}
 		}
 
@@ -710,6 +755,42 @@ namespace Tests.SchemaProvider
 				}),
 					Throws.InstanceOf<LinqToDBException>().With.Message.EqualTo("Cannot read schema with GetSchemaOptions.GetProcedures = true from transaction. Remove transaction or set GetSchemaOptions.GetProcedures to false"));
 			}
+		}
+
+		sealed class RefusedNameSchemaProvider : DuckDBSchemaProvider
+		{
+			protected override List<ProcedureInfo>? GetProcedures(DataConnection dataConnection, GetSchemaOptions options)
+			{
+				return
+				[
+					new ProcedureInfo { ProcedureID = "1", ProcedureName = ""      },
+					new ProcedureInfo { ProcedureID = "2", ProcedureName = "other" },
+				];
+			}
+		}
+
+		// DuckDB refuses an empty name; Access over ODBC does the same for a saved query with a double quote in its name.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6518")]
+		public void ProcedureNameRefusedBySqlBuilder([IncludeDataSources(ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var provider = new RefusedNameSchemaProvider();
+			var schema   = provider.GetSchema(db, new GetSchemaOptions { GetTables = false });
+
+			schema.Procedures.Count.ShouldBe(2);
+
+			var refused = schema.Procedures[0];
+
+			refused.IsLoaded.ShouldBeFalse();
+			refused.ResultException.ShouldBeOfType<LinqToDBException>();
+			refused.ResultException!.Message.ShouldBe(ErrorHelper.Error_EmptyIdentifier);
+
+			// the second procedure doesn't exist, so an error of the database shows that it was processed
+			var other = schema.Procedures[1];
+
+			other.ResultException.ShouldNotBeNull();
+			other.ResultException.ShouldNotBeOfType<LinqToDBException>();
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/60")]
