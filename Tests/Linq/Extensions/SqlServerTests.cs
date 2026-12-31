@@ -689,7 +689,9 @@ namespace Tests.Extensions
 
 				LastQuery!.ShouldContain("MERGE INTO [HintedUpsertTable] WITH (UpdLock, HoldLock) [", Case.Sensitive);
 
-				table.Single().Value.ShouldBe(value);
+				var row = table.Single();
+
+				row.Value.ShouldBe(value);
 			}
 		}
 
