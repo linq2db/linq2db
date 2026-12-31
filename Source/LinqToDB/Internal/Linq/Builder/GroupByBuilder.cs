@@ -831,9 +831,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			// query which is never NULL reads NULL only where an outer join found no group.
 			public Expression MakeIsThereCondition()
 			{
-				return SequenceHelper.MakeNotNullCondition(
-					SequenceHelper.CreateSpecialProperty(new ContextRefExpression(ElementType, this), typeof(int?), IsTherePropName));
+				var marker = SequenceHelper.CreateSpecialProperty(new ContextRefExpression(ElementType, this), typeof(int?), IsTherePropName);
+
+				return IsKeyedByConstant
+					? Expression.GreaterThan(marker, Expression.Constant(0, typeof(int?)))
+					: SequenceHelper.MakeNotNullCondition(marker);
 			}
+
+			// The query has no GROUP BY then. It returns one row only while it selects an aggregate, and returns that row for no
+			// rows too, so the marker is their count.
+			bool IsKeyedByConstant => SubQuery.SelectQuery.GroupBy.IsEmpty;
 
 			// The rows of a group without the test that it is there, where `consumer` reads the marker as never NULL. Loaded items
 			// are found by every column their filter reads, so the test would add one to the keys. An expansion is cached for all its
@@ -876,7 +883,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						return path;
 
 					// Native Access does not NULL-extend a constant.
-					ISqlExpression marker = Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
+					ISqlExpression marker = IsKeyedByConstant || Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
 						? SubQuery.SelectQuery.From.Tables[0].CreateCount(MappingSchema)
 						: new SqlValue(1);
 
@@ -1211,13 +1218,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var groupKey = ExpressionHelper.PropertyOrField(buildExpression, "Key");
 				var rowKey   = _key.Lambda.Body;
-				var keyEqual = KeyEqual(groupKey, rowKey);
+				// Every row is in the one group of a constant key. The key read as a column would be a query without an aggregate.
+				var keyEqual = IsKeyedByConstant ? ExpressionInstances.True : KeyEqual(groupKey, rowKey);
 
 				if (testIsThere)
 					keyEqual = Expression.AndAlso(MakeIsThereCondition(), keyEqual);
 
-				var filter   = Expression.Lambda(keyEqual, _key.Lambda.Parameters[0]);
-				var expr     = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
+				var filter = Expression.Lambda(keyEqual, _key.Lambda.Parameters[0]);
+				var expr   = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
 
 				// do not repeat simple projection
 				if (Element.Body != Element.Lambda.Parameters[0])
