@@ -10,7 +10,7 @@
 
   <PropertyGroup>
     <AssemblyName>linq2db.Tests.FSharp.Scaffold.NoNrt</AssemblyName>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>$(LowestSupportedTargetFramework)</TargetFramework>
     <TargetFrameworks></TargetFrameworks>
     <LangVersion>9</LangVersion>
     <WarningLevel>5</WarningLevel>
