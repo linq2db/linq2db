@@ -958,6 +958,21 @@ namespace LinqToDB.Internal.Linq.Builder
 			return result;
 		}
 
+		/// <summary>
+		/// Same as the overload without <paramref name="readsState"/>, additionally reporting whether the result depends on
+		/// something that can change by the next call. If not, <paramref name="expression"/> need not be exposed again.
+		/// </summary>
+		public static Expression ExposeExpression(Expression expression, IDataContext dataContext, ExpressionTreeOptimizationContext optimizationContext, bool optimizeConditions, bool compactBinary, out bool readsState)
+		{
+			using var visitor = _exposeVisitorPool.Allocate();
+
+			var result = visitor.Value.ExposeExpression(dataContext, optimizationContext, parameterValues: null, expression, optimizeConditions, compactBinary, isSingleConvert: false);
+
+			readsState = visitor.Value.ReadsState;
+
+			return result;
+		}
+
 		#endregion
 
 		#region OptimizeExpression

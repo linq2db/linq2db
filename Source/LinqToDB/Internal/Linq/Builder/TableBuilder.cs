@@ -149,10 +149,14 @@ namespace LinqToDB.Internal.Linq.Builder
 						// An interceptor without IInterceptorCacheKey may rewrite the filters differently for another instance of
 						// its type, which the cache key does not tell apart: the rewrite is registered as a dynamic accessor, which a
 						// cache hit runs for the executing context's interceptor and compares.
-						filteredExpression = builder.ParametersContext.RegisterDynamicExpressionAccessor(GetFilterAccessorKey(tableExpression, activeFilters), builder.DataContext, mappingSchema, (dc, _) =>
-							dc is IInterceptable<IQueryExpressionInterceptor> { Interceptor: { } current }
+						filteredExpression = builder.ParametersContext.RegisterDynamicExpressionAccessor(GetFilterAccessorKey(tableExpression, activeFilters), builder.DataContext, mappingSchema, (dc, _, out isFixed) =>
+						{
+							isFixed = false;
+
+							return dc is IInterceptable<IQueryExpressionInterceptor> { Interceptor: { } current }
 								? current.ProcessExpression(exposedFilter, new QueryExpressionArgs(dc, exposedFilter, QueryExpressionArgs.ExpressionKind.QueryFilter))
-								: exposedFilter);
+								: exposedFilter;
+						});
 					}
 					else
 					{
@@ -170,8 +174,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					activeKeys.Add(entry.FilterKey);
 
 				// Closure should capture mappingSchema, entityType and tableExpression only. Used in EqualsToVisitor
-				filteredExpression = builder.ParametersContext.RegisterDynamicExpressionAccessor(GetFilterAccessorKey(tableExpression, activeFilters), builder.DataContext, mappingSchema, (dc, ms) =>
+				filteredExpression = builder.ParametersContext.RegisterDynamicExpressionAccessor(GetFilterAccessorKey(tableExpression, activeFilters), builder.DataContext, mappingSchema, (dc, ms, out isFixed) =>
 				{
+					isFixed = false;
+
 					var ed = ms.GetEntityDescriptor(entityType, dc.Options.ConnectionOptions.OnEntityDescriptorCreated);
 
 					// to avoid recursion

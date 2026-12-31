@@ -52,14 +52,14 @@ namespace LinqToDB.Internal.Linq
 		// A query built for a compiled query is kept under a key that does not tell apart what the dynamic accessors return: a
 		// query filter function or an association member may capture another value, or return another tree, for each context
 		// or call. They are re-evaluated for the executing context first, as the query cache does, and their results supply
-		// the parameter values. A query without them is reused as it is. Either way the values it was built for are compared:
-		// the cache key holds only the [SqlQueryDependent] arguments, not an argument an extension builder reads or a value
-		// the query tree itself holds.
+		// the parameter values. A query is reused as it is when it has no accessors, or when they read nothing that can change.
+		// Either way the values it was built for are compared: the cache key holds only the [SqlQueryDependent] arguments, not
+		// an argument an extension builder reads or a value the query tree itself holds.
 		internal bool TryReuse(IDataContext dataContext, object?[]? parameterValues, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, out IQueryExpressions expressions)
 		{
 			expressions = CompiledExpressions!;
 
-			if (CompareInfo?.DynamicAccessors == null)
+			if (CompareInfo is not { HasStatefulAccessors: true })
 				return ValuesMatch(dataContext, expressions, parameterValues);
 
 			if (!Revalidate(dataContext, expressions.MainExpression, parameterValues, ref dynamicAccessorResults, out var matched))

@@ -57,7 +57,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Closure should handle only association, objectType and parentType.
 				// Here we tell for EqualsToVisitor to compare optimized Association expressions
-				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _) =>
+				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _, out isFixed) =>
 				{
 					var associationExpression = association.GetQueryMethod(parentType, objectType) ?? throw new InvalidOperationException();
 
@@ -68,7 +68,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 
 					var optimizationContext = new ExpressionTreeOptimizationContext(dc);
-					associationExpression = (LambdaExpression)ExpressionBuilder.ExposeExpression(associationExpression, dc, optimizationContext, null, optimizeConditions : true, compactBinary : true);
+					associationExpression = (LambdaExpression)ExpressionBuilder.ExposeExpression(associationExpression, dc, optimizationContext, optimizeConditions : true, compactBinary : true, out var readsState);
+
+					// a lambda given in the mapping stays the same, a member that returns one is asked for each execution
+					isFixed = string.IsNullOrEmpty(association.ExpressionQueryMethod) && !readsState && !dc.HasUntrustedQueryInterceptor();
+
 					return associationExpression;
 				});
 
@@ -235,14 +239,25 @@ namespace LinqToDB.Internal.Linq.Builder
 				//
 				var closureExpr        = definedQueryMethod;
 				var hasPredicateMember = !string.IsNullOrEmpty(association.ExpressionPredicate);
-				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(closureExpr, builder.DataContext, mappingSchema, (dc, ms) =>
+				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(closureExpr, builder.DataContext, mappingSchema, (dc, ms, out isFixed) =>
 				{
 					var optimizationContext = new ExpressionTreeOptimizationContext(dc);
-					var optimizedExpr       = ExpressionBuilder.ExposeExpression(closureExpr, dc, optimizationContext, null, optimizeConditions : true, compactBinary : true);
+					var optimizedExpr       = ExpressionBuilder.ExposeExpression(closureExpr, dc, optimizationContext, optimizeConditions : true, compactBinary : true, out var readsState);
 
-					// closureExpr holds what the predicate member captured when the query was built: a constant made of it would
-					// stay, where a parameter reads the value from the predicate of the executing context
-					optimizedExpr = optimizedExpr.OptimizeExpression(e => optimizationContext.CanBeEvaluatedOnClient(e) && !(hasPredicateMember && ReadsCapturedValue(e, ms)));
+					optimizedExpr = optimizedExpr.OptimizeExpression(e =>
+					{
+						// closureExpr holds what the predicate member captured when the query was built: a constant made of it would
+						// stay, where a parameter reads the value from the predicate of the executing context
+						if (!optimizationContext.CanBeEvaluatedOnClient(e) || hasPredicateMember && ReadsCapturedValue(e, ms))
+							return false;
+
+						readsState |= !ExpressionCacheHelpers.IsFixedValue(e);
+
+						return true;
+					});
+
+					isFixed = !readsState;
+
 					return optimizedExpr;
 				});
 			}
@@ -403,8 +418,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (string.IsNullOrEmpty(association.ExpressionPredicate))
 				return association.GetPredicate(parentType, objectType);
 
-			return builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _) =>
+			return builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _, out isFixed) =>
 			{
+				isFixed = false;
+
 				var predicate = association.GetPredicate(parentType, objectType);
 
 				return predicate == null

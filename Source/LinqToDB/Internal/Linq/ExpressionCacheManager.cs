@@ -73,9 +73,9 @@ namespace LinqToDB.Internal.Linq
 			if (DynamicAccessors.TryGetValue(forExpression, out var info))
 				return info.Used;
 
-			var result = accessorFunc(dataContext, mappingSchema);
+			var result = accessorFunc(dataContext, mappingSchema, out var isFixed);
 
-			info = new DynamicExpressionInfo(_generator.GetNext(), forExpression, ExpressionEqualityComparer.Instance.GetHashCode(forExpression), result, mappingSchema, accessorFunc);
+			info = new DynamicExpressionInfo(_generator.GetNext(), forExpression, ExpressionEqualityComparer.Instance.GetHashCode(forExpression), result, isFixed, mappingSchema, accessorFunc);
 			DynamicAccessors.Add(forExpression, info);
 
 			AccessorsMapping.Add(info.ExpressionId, result.GetExpressionAccessors(GetDynamicExpressionRoot(info.ExpressionId)));

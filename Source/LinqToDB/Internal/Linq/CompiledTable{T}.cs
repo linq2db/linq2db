@@ -32,8 +32,9 @@ namespace LinqToDB.Internal.Linq
 
 		readonly Lock _learnLock = new();
 
-		// Whether a query built here has dynamic accessors: most have none, and Create then needs one cache lookup only.
-		volatile bool _hasDynamicAccessors;
+		// Whether a query built here has dynamic accessors to ask again: most have none, and Create then needs one cache
+		// lookup only.
+		volatile bool _hasStatefulAccessors;
 
 		// Expose materialises a [SqlQueryDependent] argument read from the argument array, so the cached query
 		// belongs to those values and not just to this fold site.
@@ -181,8 +182,8 @@ namespace LinqToDB.Internal.Linq
 			query.CompiledExpressions = expressions;
 			query.CompiledSource      = this;
 
-			if (query.CompareInfo?.DynamicAccessors != null)
-				_hasDynamicAccessors = true;
+			if (query.CompareInfo is { HasStatefulAccessors: true })
+				_hasStatefulAccessors = true;
 
 			return query;
 		}
@@ -215,7 +216,7 @@ namespace LinqToDB.Internal.Linq
 
 			// What the dynamic accessors return may differ by the time the IQueryable is enumerated: a kept query only
 			// lends its tree here, and without expressions handed over the first enumeration resolves the query.
-			if ((_hasDynamicAccessors || db.HasUntrustedQueryInterceptor()) && TryGetKept(db, parameters, out var kept))
+			if ((_hasStatefulAccessors || db.HasUntrustedQueryInterceptor()) && TryGetKept(db, parameters, out var kept))
 			{
 				return new Table<T>(db, kept.CompiledExpressions!.MainExpression)
 				{
