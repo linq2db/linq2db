@@ -760,7 +760,9 @@ namespace Tests.Linq
 			t.ClearCache();
 
 			foreach (var filter in filters)
-				_ = t.Where(filter).ToArray();
+				_ = t
+					.Where(filter)
+					.ToArray();
 
 			var start = t.GetCacheMissCount();
 

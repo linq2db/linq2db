@@ -4436,10 +4436,13 @@ namespace Tests.Linq
 			{
 				foreach (var years in sets)
 				{
-					var rows = Build(years).ToList();
+					var rows = Build(years)
+						.ToList();
 
 					rows.Count.ShouldBe(2);
-					rows.Sum(r => (decimal?)r.Cells[Year(2000)]).ShouldBe(15m);
+					rows
+						.Sum(r => (decimal?)r.Cells[Year(2000)])
+						.ShouldBe(15m);
 					rows.ShouldAllBe(r => r.Cells[Year(years[2])] == null);
 				}
 
