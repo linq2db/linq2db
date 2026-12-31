@@ -578,7 +578,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 					if (precision is >= 1 and <= 24)
 						dbType = "real";
 					else if (precision is >= 25 and <= 53)
-						dbType = "real";
+						dbType = "double precision";
 					// else bad type
 				}
 			}
