@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -5925,6 +5925,124 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// Several groups per parent: every group stays a row of the lateral join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyManyAggregatesDefaultIfEmptyInLateralJoin([IncludeDataSources(true, TestProvName.WithApplyJoin, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.GrandChild
+					.Where(gc => gc.ParentID == p.ParentID)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => new { Min = g.Min(gc => gc.GrandChildID), Max = g.Max(gc => gc.GrandChildID) })
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					g.Min,
+					g.Max,
+				};
+
+			AssertQuery(query);
+		}
+
+		// Compared in order, which AssertQuery does not check.
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllFirebirdLess4, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyAggregateEagerLoaded([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID + ":" + string.Join(",", GrandChild
+					.Where(gc => gc.ParentID == p.ParentID)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => g.Max(gc => gc.GrandChildID))))
+				.ToList();
+
+			var query = db.Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Groups = db.GrandChild
+						.Where(gc => gc.ParentID == p.ParentID)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.ToList(),
+				});
+
+			query
+				.ToList()
+				.Select(p => p.ParentID + ":" + string.Join(",", p.Groups))
+				.ShouldBe(expected);
+		}
+
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllFirebirdLess4, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyAggregateEagerLoadedTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID + ":" + string.Join(",", GrandChild
+					.Where(gc => gc.ParentID == p.ParentID)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => g.Max(gc => gc.GrandChildID))
+					.Take(1)))
+				.ToList();
+
+			var query = db.Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Groups = db.GrandChild
+						.Where(gc => gc.ParentID == p.ParentID)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.Take(1)
+						.ToList(),
+				});
+
+			query
+				.ToList()
+				.Select(p => p.ParentID + ":" + string.Join(",", p.Groups))
+				.ShouldBe(expected);
+		}
+
+		// SQL CE sorts groups only by grouped columns and aggregates, so a sort key that also reads the outer query fails.
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "the ORDER BY clause can contain only aggregate functions and grouping expressions")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByOuterColumnFirstAggregateInSubQuery([IncludeDataSources(true, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					LastGroupMax = db.GrandChild
+						.Where(gc => gc.ParentID == p.ParentID)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key * p.ParentID)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
 		// Without the correlation the join has no condition, which Access and YDB cannot run as a join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
 		public void GroupByOrderByKeyTwoAggregatesDefaultIfEmptyUncorrelated([DataSources] string context)
@@ -6208,9 +6326,9 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
-		// SQL Server, SQL CE and Sybase lose an order written before GroupBy in any query of a set operator, even when the keys are selected.
+		[ActiveIssue(6751, Configurations = [TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase], Details = "An order written before GroupBy is lost in a limited query of a set operator, also when the keys are selected")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
-		public void OrderByKeysBeforeGroupByTakeAggregatesInConcat([DataSources(TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase)] string context)
+		public void OrderByKeysBeforeGroupByTakeAggregatesInConcat([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
