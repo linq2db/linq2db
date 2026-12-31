@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Threading;
 
 using LinqToDB.Extensions;
 using LinqToDB.Internal.Extensions;
@@ -15,9 +16,17 @@ namespace LinqToDB.Reflection
 		static readonly IObjectFactory?  _objectFactory = typeof(T).GetAttribute<ObjectFactoryAttribute>()?.ObjectFactory;
 
 		// The one accessor of the type. Callers compare accessors and their members by reference, so the instance must survive
-		// Query.ClearCaches; a static of the closed type keeps it without keeping a collectible type loaded. Declared after the
-		// fields the constructor reads.
-		internal static readonly TypeAccessor<T> Instance = new ();
+		// Query.ClearCaches; a static of the closed type keeps it without keeping a collectible type loaded. It is created on
+		// first use and kept only once the constructor succeeds, so a constructor that throws is retried on the next call.
+		static TypeAccessor<T>? _instance;
+
+		internal static TypeAccessor<T> Instance
+		{
+			get
+			{
+				return _instance ?? Interlocked.CompareExchange(ref _instance, new TypeAccessor<T>(), null) ?? _instance;
+			}
+		}
 
 		private static IReadOnlyList<MemberInfo> GetTypeMembers()
 		{

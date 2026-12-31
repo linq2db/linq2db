@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 
 using LinqToDB.Expressions;
@@ -127,10 +128,20 @@ namespace LinqToDB.Reflection
 			if (_accessors.TryGetValue(type, out var accessor))
 				return accessor;
 
-			accessor = (TypeAccessor)typeof(TypeAccessor<>)
+			var instance = typeof(TypeAccessor<>)
 				.MakeGenericType(type)
-				.GetField(nameof(TypeAccessor<>.Instance), BindingFlags.NonPublic | BindingFlags.Static)!
-				.GetValue(null)!;
+				.GetProperty(nameof(TypeAccessor<>.Instance), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+			try
+			{
+				accessor = (TypeAccessor)instance.GetValue(null)!;
+			}
+			catch (TargetInvocationException ex) when (ex.InnerException != null)
+			{
+				// Throw what the constructor threw, as creating the accessor directly would.
+				ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+				throw;
+			}
 
 			_accessors[type] = accessor;
 

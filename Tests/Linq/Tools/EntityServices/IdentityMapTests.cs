@@ -95,7 +95,8 @@ namespace Tests.Tools.EntityServices
 		}
 
 		// The entity descriptor is built before the caches are cleared and the key comparer after it, and the caches are cleared
-		// again while the map is in use: the map must still tell the rows apart.
+		// again while the map is in use: the map must still tell the rows apart. It clears the process-wide caches.
+		[NonParallelizable]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
 		public void IdentityWhenCachesAreCleared()
 		{
