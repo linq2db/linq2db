@@ -223,6 +223,109 @@ namespace Tests.DataProvider
 			await TestType<double, double?>(context, new(typeof(double)), double.NegativeInfinity, double.PositiveInfinity);
 		}
 
+		[Table]
+		sealed class MismatchedNumericInsertRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Single)] public double   DoubleAsSingle          { get; set; }
+			[Column(DataType = DataType.Double)] public float    FloatAsDouble           { get; set; }
+			[Column(DataType = DataType.Double)] public decimal  DecimalAsDouble         { get; set; }
+			[Column(DataType = DataType.Single)] public decimal  DecimalAsSingle         { get; set; }
+			[Column(DataType = DataType.Single)] public int      IntAsSingle             { get; set; }
+			[Column(DataType = DataType.Double)] public long     LongAsDouble            { get; set; }
+			[Column(DataType = DataType.Single)] public double?  NullableDoubleAsSingle  { get; set; }
+			[Column(DataType = DataType.Double)] public float?   NullableFloatAsDouble   { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6908")]
+		public void InsertMismatchedNumericMemberTypes([DuckDBDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<MismatchedNumericInsertRow>();
+
+			db.Insert(new MismatchedNumericInsertRow
+			{
+				Id                     = 1,
+				DoubleAsSingle         = 2.5,
+				FloatAsDouble          = 1.25f,
+				DecimalAsDouble        = 3.5m,
+				DecimalAsSingle        = 4.25m,
+				IntAsSingle            = 7,
+				LongAsDouble           = 11,
+				NullableDoubleAsSingle = 6.5,
+				NullableFloatAsDouble  = 8.5f,
+			});
+
+			db.Insert(new MismatchedNumericInsertRow
+			{
+				Id                     = 2,
+				DoubleAsSingle         = 0,
+				FloatAsDouble          = 0,
+				DecimalAsDouble        = 0,
+				DecimalAsSingle        = 0,
+				IntAsSingle            = 0,
+				LongAsDouble           = 0,
+				NullableDoubleAsSingle = null,
+				NullableFloatAsDouble  = null,
+			});
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			rows.Count.ShouldBe(2);
+
+			rows[0].DoubleAsSingle.ShouldBe(2.5);
+			rows[0].FloatAsDouble.ShouldBe(1.25f);
+			rows[0].DecimalAsDouble.ShouldBe(3.5m);
+			rows[0].DecimalAsSingle.ShouldBe(4.25m);
+			rows[0].IntAsSingle.ShouldBe(7);
+			rows[0].LongAsDouble.ShouldBe(11);
+			rows[0].NullableDoubleAsSingle.ShouldBe(6.5);
+			rows[0].NullableFloatAsDouble.ShouldBe(8.5f);
+
+			rows[1].NullableDoubleAsSingle.ShouldBeNull();
+			rows[1].NullableFloatAsDouble.ShouldBeNull();
+		}
+
+		[Table]
+		sealed class SingleFromDoubleOverflowRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column(DataType = DataType.Single)] public double V { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6908")]
+		public void InsertOutOfRangeDoubleIntoSingleThrows([DuckDBDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<SingleFromDoubleOverflowRow>();
+
+			Assert.That(
+				() => db.Insert(new SingleFromDoubleOverflowRow { Id = 1, V = 1e300 }),
+				Throws.TypeOf<OverflowException>());
+
+			Assert.That(
+				() => db.Insert(new SingleFromDoubleOverflowRow { Id = 2, V = -1e300 }),
+				Throws.TypeOf<OverflowException>());
+
+			table
+				.Count()
+				.ShouldBe(0);
+
+			db.Insert(new SingleFromDoubleOverflowRow { Id = 3, V = float.MaxValue });
+			db.Insert(new SingleFromDoubleOverflowRow { Id = 4, V = double.PositiveInfinity });
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			rows.Count.ShouldBe(2);
+			rows[0].V.ShouldBe((double)float.MaxValue);
+			double.IsPositiveInfinity(rows[1].V).ShouldBeTrue();
+		}
+
 		#endregion
 
 		#region Decimal
