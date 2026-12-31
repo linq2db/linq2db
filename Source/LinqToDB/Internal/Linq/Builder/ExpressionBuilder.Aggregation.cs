@@ -60,7 +60,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var translated = builder.BuildSqlExpression(contextToUse, expressionToTranslate);
 
-				if (translated is not SqlPlaceholderExpression placeholder)
+				if (translated is not SqlPlaceholderExpression placeholder || builder.IsComparedStoredEnumArgument(expression, placeholder))
 				{
 					error = SqlErrorExpression.EnsureError(expression);
 					return false;

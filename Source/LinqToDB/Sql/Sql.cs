@@ -133,8 +133,15 @@ namespace LinqToDB
 		{
 			public void Build(ISqlExtensionBuilder builder)
 			{
-				var left  = builder.GetExpression(0)!;
-				var right = builder.GetExpression(1)!;
+				var left  = builder.GetExpression(0);
+				var right = builder.GetExpression(1);
+
+				if (left == null || right == null)
+				{
+					builder.IsConvertible = false;
+					return;
+				}
+
 				var isNot = string.Equals(builder.Expression, "NOT", StringComparison.Ordinal);
 
 				var nullability = NullabilityContext.GetContext(builder.Query);

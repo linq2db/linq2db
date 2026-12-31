@@ -299,7 +299,42 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		public StateHolder<BuildFlags> UsingOutsideProjectionValue()
 		{
-			return UsingBuildFlags(_buildFlags & ~BuildFlags.ValueOfProjection);
+			return UsingBuildFlags(_buildFlags & ~(BuildFlags.ValueOfProjection | BuildFlags.FunctionArgument));
+		}
+
+		internal bool IsBuildingForKeys => _buildFlags.HasFlag(BuildFlags.ForKeys);
+
+		// The operand of a comparison, also of one within a function's argument.
+		StateHolder<BuildFlags> UsingComparedOperand()
+		{
+			return UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.FunctionArgument);
+		}
+
+		// Beside another value, NULLIF((E)x, E.A), nothing writes that value in x's terms, and an E calculated from (E)x shows no
+		// column. Two kinds of call read the column itself: one that takes the cast alone and returns another type, ToString, and a
+		// function of a set that returns a number, ROW_NUMBER, to which the cast is a key.
+		BuildFlags WithFunctionArgument(Expression member, bool isSetFunction, BuildFlags flags)
+		{
+			if (member is not MethodCallExpression call)
+				return flags;
+
+			var takesColumn = isSetFunction
+				? IsNumber(call.Type)
+				: call.Arguments.Count + (call.Object == null ? 0 : 1) == 1 && !IsRegisteredEnum(call.Type.UnwrapNullableType());
+
+			return takesColumn
+				? flags & ~BuildFlags.FunctionArgument
+				: flags |  BuildFlags.FunctionArgument;
+
+			static bool IsNumber(Type type) => type is { IsNumberType: true } && !type.UnwrapNullableType().IsEnum;
+		}
+
+		// A function's argument whose cast was read as the column below: a group's key, a member behind DISTINCT.
+		internal bool IsStoredEnumArgument(Expression argument, SqlPlaceholderExpression placeholder)
+		{
+			return _buildFlags.HasFlag(BuildFlags.FunctionArgument)
+				&& IsRegisteredEnumColumn(placeholder, out _, out var descriptor, out var sourceEnum, argument.UnwrapConvertToObject().Type)
+				&& !StoresOrdinals(descriptor, sourceEnum);
 		}
 
 		// The build reads a value of the projection as the reader reads it: the scope holds, and neither a conversion to a
@@ -1349,7 +1384,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			var isPassThrough = IsIdentityTemplate(attr) || IsPassThroughCall(attr, expr);
 			var keepsSqlNull  = (isSetFunction || isServerSideOnly) && !isPassThrough;
 
-			using var saveFlags = UsingBuildFlags(keepsSqlNull ? _buildFlags & ~BuildFlags.ValueOfProjection : _buildFlags);
+			var argumentFlags = keepsSqlNull ? _buildFlags & ~BuildFlags.ValueOfProjection : _buildFlags;
+
+			using var saveFlags = UsingBuildFlags(isPassThrough ? argumentFlags : WithFunctionArgument(expr, IsSetFunctionCall(expr), argumentFlags));
 
 			var argumentsAreOperands = !keepsSqlNull && !isPassThrough;
 
@@ -1463,6 +1500,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (result is SqlPlaceholderExpression placeholder)
 						{
+							if (context.buildVisitor.IsStoredEnumArgument(e, placeholder))
+								return SqlErrorExpression.EnsureError(e);
+
 							context.translatedToSql.Add(e);
 
 							if (context.argumentsAreOperands)
@@ -2313,10 +2353,14 @@ namespace LinqToDB.Internal.Linq.Builder
 					return null;
 				}
 
+				// Visiting the arms again compounds at every nesting level, so only a conditional that can hold a registered enum pays for it.
+				if (!IsRegisteredEnum(node.Type.UnwrapNullableType()))
+					return null;
+
 				Expression keyTrue, keyFalse;
 
 				using (UsingBuildPurpose(BuildPurpose.Sql))
-				using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+				using (UsingComparedOperand())
 				{
 					keyTrue  = Builder.CanBeEvaluatedOnClient(node.IfTrue)  ? ifTrue  : Visit(node.IfTrue);
 					keyFalse = Builder.CanBeEvaluatedOnClient(node.IfFalse) ? ifFalse : Visit(node.IfFalse);
@@ -2452,8 +2496,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		static bool IsEnumComparedAsNumber(Expression left, Expression right)
 		{
 			return IsEnumAsNumber(left, out var enumType)
-				&& (IsEnumAsNumber(right, out var otherEnum) ? otherEnum == enumType : right is ConstantExpression)
-				|| IsEnumAsNumber(right, out _) && left is ConstantExpression;
+				&& (IsEnumAsNumber(right, out var otherEnum) ? otherEnum == enumType : IsNumberOf(enumType, right))
+				|| IsEnumAsNumber(right, out enumType) && IsNumberOf(enumType, left);
 
 			static bool IsEnumAsNumber(Expression expression, [NotNullWhen(true)] out Type? enumType)
 			{
@@ -2463,6 +2507,27 @@ namespace LinqToDB.Internal.Linq.Builder
 						: null;
 
 				return enumType != null;
+			}
+
+			// 1.4 is no member's number, and neither is a number the enum cannot hold.
+			static bool IsNumberOf(Type enumType, Expression expression)
+			{
+				if (expression is not ConstantExpression constant)
+					return false;
+
+				if (constant.Value is not IConvertible value || value is Enum)
+					return true;
+
+				try
+				{
+					var number = Convert.ChangeType(value, Enum.GetUnderlyingType(enumType), CultureInfo.InvariantCulture);
+
+					return Convert.ChangeType(number, value.GetType(), CultureInfo.InvariantCulture).Equals(value);
+				}
+				catch (Exception ex) when (ex is OverflowException or FormatException or InvalidCastException)
+				{
+					return false;
+				}
 			}
 		}
 
@@ -3372,6 +3437,9 @@ namespace LinqToDB.Internal.Linq.Builder
 								{
 									if (_buildPurpose is BuildPurpose.Sql
 									    && _buildFlags.HasFlag(BuildFlags.ForKeys)
+									    && (!_buildFlags.HasFlag(BuildFlags.FunctionArgument)
+									        || (IsRegisteredEnumColumn(placeholder, out _, out var argumentDescriptor, out var argumentSource, node.Type)
+									            && StoresOrdinals(argumentDescriptor, argumentSource)))
 									    && enumMappingType.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType()
 									    // With no column to type the other side, the source's stored value would meet the target enum's ordinal.
 									    && (QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) != null
@@ -3567,8 +3635,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					for (var i = startIndex; i < inputArguments.Count; i++)
 					{
+						// The stored value would be formatted in place of E's.
+						using var saveFlags = UsingBuildFlags(_buildFlags | BuildFlags.FunctionArgument);
+
 						var expr = BuildSqlExpression(inputArguments[i]);
-						if (expr is not SqlPlaceholderExpression sqlPlaceholder)
+						if (expr is not SqlPlaceholderExpression sqlPlaceholder || IsStoredEnumArgument(inputArguments[i], sqlPlaceholder))
 							return false;
 
 						var sql = ReadAsTheReaderReads(inputArguments[i], sqlPlaceholder).Sql;
@@ -4167,7 +4238,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression left;
 			Expression right;
 			using (UsingAlias(null))
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			using (UsingColumnDescriptor(null))
 			{
 				left  = Visit(node.Left);
@@ -4750,6 +4821,22 @@ namespace LinqToDB.Internal.Linq.Builder
 				var receiverEnum = guarded && receiver.Type.UnwrapNullableType() is { IsEnum: true } re ? re : null;
 				var argumentEnum = guarded && argument is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsValueType: false } convert && convert.Operand.Type.UnwrapNullableType() is { IsEnum: true } ae ? ae : null;
 
+				// A registered cast is its column only in SQL, so outside it the call is built whole in SQL, or left as written: in a
+				// projection as == is, and in an eager load because its key is the predicate, not the columns it reads.
+				if (_buildPurpose is not BuildPurpose.Sql && (IsRegisteredEnum(receiverEnum) || IsRegisteredEnum(argumentEnum)))
+				{
+					var clientSide = (_preferClientSide && !_buildFlags.HasFlag(BuildFlags.ForSetProjection)) || PreferClientCalculation(node);
+
+					if (!clientSide && BuildSqlExpression(node) is SqlPlaceholderExpression sql)
+					{
+						result = sql;
+						return true;
+					}
+
+					result = node;
+					return false;
+				}
+
 				if (receiverEnum != null)
 					argument = AsRegisteredEnumValue(argument, receiverEnum) ?? GuardEnumEqualsValue(argument, receiverEnum);
 
@@ -4768,7 +4855,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return !IsSame(result, node);
 			}
 
-			using (UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.ForMemberRoot))
+			using (UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~(BuildFlags.ForMemberRoot | BuildFlags.FunctionArgument)))
 			{
 				switch (node)
 				{
@@ -4889,6 +4976,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return BuildUnderValueMarker(value, v => Expression.Call(CheckEnumEqualsArgumentMethod.MakeGenericMethod(enumType), v));
+		}
+
+		bool IsRegisteredEnum(Type? enumType)
+		{
+			return enumType is { IsEnum: true }
+				&& Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is { IsEnum: true } mapped
+				&& mapped != enumType;
 		}
 
 		internal static readonly MethodInfo ToRegisteredEnumMethod = MemberHelper.MethodOfGeneric(() => ToRegisteredEnum<DataType>(null));
@@ -5364,8 +5458,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				var searchCondition = new SqlSearchCondition(isNot);
 				var usedMembers     = new HashSet<MemberInfo>(MemberInfoEqualityComparer.Default);
 
-				// The members as written, parsed only for a pair holding a registered enum's column: a client value beside it was
-				// built on its own, without the column it is compared with.
+				// The members as written, parsed only for a pair of nested objects or one holding a registered enum's column: a client
+				// value beside it was built on its own, without the column it is compared with.
 				SqlGenericConstructorExpression? writtenLeft  = null;
 				SqlGenericConstructorExpression? writtenRight = null;
 				var                              written      = false;
@@ -5529,18 +5623,26 @@ namespace LinqToDB.Internal.Linq.Builder
 			left  = CollapseNullableConvert(left);
 			right = CollapseNullableConvert(right);
 
-			if (!TryCompareInRegisteredEnum(ref left, ref right))
-				TryCompareInRegisteredEnum(ref right, ref left);
-
 			if (BuildContext == null)
 				throw new InvalidOperationException();
+
+			// SQL orders a registered cast by the stored values, C# by E's numbers: refused, as a number read off the cast is.
+			// Before TryCompareInRegisteredEnum, which takes the cast off.
+			if (nodeType is ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+				&& (OrdersRegisteredEnum(left) || OrdersRegisteredEnum(right)))
+			{
+				return SqlErrorExpression.EnsureError(GetOriginalExpression(), typeof(bool));
+			}
+
+			if (!TryCompareInRegisteredEnum(ref left, ref right))
+				TryCompareInRegisteredEnum(ref right, ref left);
 
 			var nullability = NullabilityContext.GetContext(BuildContext.SelectQuery);
 
 			// C# compares two values of one enum as numbers, (int?)x == (int?)e: that number is not a number read off the column.
 			using var saveEnumsAsNumbers = new StateHolder<bool>(this, IsEnumComparedAsNumber(left, right), static v => v._comparesEnumsAsNumbers, static (v, f) => v._comparesEnumsAsNumbers = f);
 
-			using var saveFlags      = UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.ForMemberRoot);
+			using var saveFlags      = UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~(BuildFlags.ForMemberRoot | BuildFlags.FunctionArgument));
 			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right));
 
 			var leftExpr = Visit(left);
@@ -6746,7 +6848,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		bool ReadsMixedStoredForms(Expression operand, Type sourceEnum)
 		{
 			using (UsingBuildPurpose(BuildPurpose.Sql))
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			{
 				return Visit(operand) is SqlPlaceholderExpression placeholder && MixesStoredForms(placeholder.Sql, sourceEnum);
 			}
@@ -6764,7 +6866,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			ColumnDescriptor? first = null;
 
 			using (UsingBuildPurpose(BuildPurpose.Sql))
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			{
 				foreach (var expression in (Expression[])[value, .. inline.Expressions])
 				{
@@ -6788,7 +6890,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? DescriptorOfColumn(Expression column)
 		{
 			using (UsingBuildPurpose(BuildPurpose.Sql))
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			{
 				return Visit(column) is SqlPlaceholderExpression placeholder ? QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) : null;
 			}
@@ -6802,9 +6904,29 @@ namespace LinqToDB.Internal.Linq.Builder
 				return false;
 
 			using (UsingBuildPurpose(BuildPurpose.Sql))
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			{
 				return IsRegisteredEnumColumn(Visit(expression), out _, out _, out _, expression.Type);
+			}
+		}
+
+		// The operand of an ordering, with the number C# compares it as, reads a registered enum's column that holds no ordinals.
+		bool OrdersRegisteredEnum(Expression operand)
+		{
+			while (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert && !operand.Type.UnwrapNullableType().IsEnum)
+				operand = convert.Operand;
+
+			if (!IsRegisteredEnum(operand.Type.UnwrapNullableType()))
+				return false;
+
+			if (Builder.CanBeEvaluatedOnClient(operand))
+				return false;
+
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingComparedOperand())
+			{
+				return IsRegisteredEnumColumn(Visit(operand), out _, out var descriptor, out var sourceEnum, operand.Type)
+					&& !StoresOrdinals(descriptor, sourceEnum);
 			}
 		}
 
@@ -6897,7 +7019,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& Builder.CanBeEvaluatedOnClient(value)
 				&& mappableInline.Expressions.FirstOrDefault(e => !Builder.CanBeEvaluatedOnClient(e)) is { } columnItem)
 			{
-				using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+				using (UsingComparedOperand())
 				{
 					if (Visit(columnItem) is SqlPlaceholderExpression itemPlaceholder
 						&& QueryHelper.GetColumnDescriptorForComparedValue(itemPlaceholder.Sql) is { MemberType: var memberType } itemDescriptor
@@ -6914,7 +7036,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression builtExpr;
 
-			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			using (UsingComparedOperand())
 			using (besideDescriptor != null ? UsingColumnDescriptorBeside(besideDescriptor, besideSql!) : null)
 			{
 				builtExpr = Visit(value);
@@ -7340,9 +7462,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				// A translator translating its own arguments: PreferClientCalculation must not leave them client-side.
 				var translated = Builder.BuildSqlExpression(CurrentContext, expression, buildPurpose, BuildFlags.InsideTranslation, alias: CurrentAlias);
 
-				return translated is SqlPlaceholderExpression placeholder
-					? Visitor.ReadAsTheReaderReads(expression, placeholder)
-					: translated;
+				if (translated is not SqlPlaceholderExpression placeholder)
+					return translated;
+
+				if (Visitor.IsStoredEnumArgument(expression, placeholder))
+					return CreateErrorExpression(expression);
+
+				return Visitor.ReadAsTheReaderReads(expression, placeholder);
 			}
 
 			public bool TranslateExpression(Expression expression, [NotNullWhen(true)] out ISqlExpression? sql, [NotNullWhen(false)] out SqlErrorExpression? error)
@@ -7551,9 +7677,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			    or BinaryExpression)
 			{
 				// A function of a set is given its values as the rows have them: NULL is how it learns that a row has none.
-				using var saveFlags = UsingBuildFlags(_buildFlags.HasFlag(BuildFlags.ValueOfProjection) && IsSetFunctionCall(memberExpression)
+				var isSetFunction = IsSetFunctionCall(memberExpression);
+
+				using var saveFlags = UsingBuildFlags(WithFunctionArgument(memberExpression, isSetFunction, isSetFunction
 					? _buildFlags & ~BuildFlags.ValueOfProjection
-					: _buildFlags);
+					: _buildFlags));
 
 				if (context?.SelectQuery != null)
 				{

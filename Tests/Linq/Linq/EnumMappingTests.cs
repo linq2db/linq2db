@@ -3195,6 +3195,212 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		public enum EqualsInSelectShape
+		{
+			NullableEnum,
+			BoxedEnum,
+			NullLiteral,
+			NullNullableEnum,
+			NullObject,
+			Value,
+			Mirrored,
+			NotBoxedEnum,
+			NotNullObject,
+			DistinctNullObject,
+			DistinctBoxedEnum,
+			CastOverConditional,
+			OtherCast,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsInSelect([DataSources] string context, [Values] EqualsInSelectShape shape, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var        api          = ApiGender.Female;
+			ApiGender? nullable     = ApiGender.Female;
+			ApiGender? nullNullable = null;
+			object     boxed        = ApiGender.Female;
+			object?    nothing      = null;
+
+			var persons = db.Person;
+			var cast    = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
+
+			var query = (shape, projected) switch
+			{
+				(EqualsInSelectShape.NullableEnum,        false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(nullable) }),
+				(EqualsInSelectShape.BoxedEnum,           false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(boxed) }),
+				(EqualsInSelectShape.NullLiteral,         false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals((object?)null) }),
+				(EqualsInSelectShape.NullNullableEnum,    false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(nullNullable) }),
+				(EqualsInSelectShape.NullObject,          false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(nothing) }),
+				(EqualsInSelectShape.Value,               false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(api) }),
+				(EqualsInSelectShape.Mirrored,            false) => persons
+					.Select(p => new { p.ID, IsSame = boxed.Equals((ApiGender)p.Gender) }),
+				(EqualsInSelectShape.NotBoxedEnum,        false) => persons
+					.Select(p => new { p.ID, IsSame = !((ApiGender)p.Gender).Equals(boxed) }),
+				(EqualsInSelectShape.NotNullObject,       false) => persons
+					.Select(p => new { p.ID, IsSame = !((ApiGender)p.Gender).Equals(nothing) }),
+				(EqualsInSelectShape.DistinctNullObject,  false) => persons
+					.Select(p => new { ID = 0, IsSame = ((ApiGender)p.Gender).Equals(nothing) })
+					.Distinct(),
+				(EqualsInSelectShape.DistinctBoxedEnum,   false) => persons
+					.Select(p => new { ID = 0, IsSame = ((ApiGender)p.Gender).Equals(boxed) })
+					.Distinct(),
+				(EqualsInSelectShape.CastOverConditional, false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female)).Equals(boxed) }),
+				(_,                                       false) => persons
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals((ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female)) }),
+				(EqualsInSelectShape.NullableEnum,        true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(nullable) }),
+				(EqualsInSelectShape.BoxedEnum,           true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(boxed) }),
+				(EqualsInSelectShape.NullLiteral,         true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals((object?)null) }),
+				(EqualsInSelectShape.NullNullableEnum,    true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(nullNullable) }),
+				(EqualsInSelectShape.NullObject,          true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(nothing) }),
+				(EqualsInSelectShape.Value,               true)  => cast
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(api) }),
+				(EqualsInSelectShape.Mirrored,            true)  => cast
+					.Select(p => new { p.ID, IsSame = nullable.Equals(p.Gender) }),
+				(EqualsInSelectShape.NotBoxedEnum,        true)  => cast
+					.Select(p => new { p.ID, IsSame = !p.Gender.Equals(boxed) }),
+				(EqualsInSelectShape.NotNullObject,       true)  => cast
+					.Select(p => new { p.ID, IsSame = !p.Gender.Equals(nothing) }),
+				(EqualsInSelectShape.DistinctNullObject,  true)  => cast
+					.Select(p => new { ID = 0, IsSame = p.Gender.Equals(nothing) })
+					.Distinct(),
+				(EqualsInSelectShape.DistinctBoxedEnum,   true)  => cast
+					.Select(p => new { ID = 0, IsSame = p.Gender.Equals(boxed) })
+					.Distinct(),
+				(EqualsInSelectShape.CastOverConditional, true)  => persons
+					.Select(p => new { p.ID, Gender = (ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female) })
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(boxed) }),
+				_                                                => persons
+					.Select(p => new { p.ID, Gender = (ApiGender)p.Gender, Other = (ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female) })
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(p.Other) }),
+			};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsOverNullableColumnInSelect([DataSources] string context, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+			using var tb = db.CreateLocalTable(NullableGenderCastRow.Data);
+
+			object  boxed   = ApiGender.Female;
+			object? nothing = null;
+
+			var query = projected
+				? tb
+					.Select(r => new { r.Id, Gender = (ApiGender?)r.Gender })
+					.Select(r => new { r.Id, Same = r.Gender.Equals(boxed), NotSame = !r.Gender.Equals(boxed), IsNull = r.Gender.Equals(nothing) })
+				: tb
+					.Select(r => new { r.Id, Same = ((ApiGender?)r.Gender).Equals(boxed), NotSame = !((ApiGender?)r.Gender).Equals(boxed), IsNull = ((ApiGender?)r.Gender).Equals(nothing) });
+
+			var result = query.ToList();
+
+			// Spelled out: AssertQuery answers a call on a null receiver with the default value, where C# compares the nulls.
+			result.ShouldBe(
+				[
+					new { Id = 1, Same = false, NotSame = true,  IsNull = false },
+					new { Id = 2, Same = true,  NotSame = false, IsNull = false },
+					new { Id = 3, Same = false, NotSame = true,  IsNull = true  },
+				],
+				ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsObjectOfOtherTypeInSelectThrows([DataSources] string context, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			object one = 1;
+
+			// Refused in a projection as it is in a filter.
+			var query = projected
+				? db.Person
+					.Select(p => new { p.ID, Gender = (ApiGender)p.Gender })
+					.Select(p => new { p.ID, IsSame = p.Gender.Equals(one) })
+				: db.Person
+					.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(one) });
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBConvertException>().With.Message.Contains("Cannot convert value '1: System.Int32' to type 'Tests.Linq.EnumMappingTests+ApiGender'"));
+		}
+
+		// SQLite only: the client runs the call, on every provider alike.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsInSelectOnClient([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseMappingSchema(CreateApiGenderSchema())
+				.UsePreferClientCalculation(true));
+
+			object boxed = ApiGender.Female;
+			object one   = 1;
+
+			// The client answers false for a value of another type instead of refusing it.
+			var query = db.Person
+				.Select(p => new { p.ID, IsSame = ((ApiGender)p.Gender).Equals(boxed), IsOther = ((ApiGender)p.Gender).Equals(one) });
+
+			AssertQuery(query);
+		}
+
+		// SQLite only: the call is built before any provider code.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsInEagerLoad(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values] EagerLoadingStrategy strategy,
+			[Values] bool outer)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseMappingSchema(CreateApiGenderSchema())
+				.UseDefaultEagerLoadingStrategy(strategy));
+
+			object boxed = ApiGender.Female;
+
+			// KeyedQuery takes an outer column only when the child's filter compares it too.
+			var query = outer
+				? db.Person
+					.Select(p => new
+					{
+						p.ID,
+						Same = db.Person
+							.Where(c => c.ID == p.ID && c.Gender == p.Gender)
+							.Select(c => new { c.ID, IsSame = ((ApiGender)p.Gender).Equals(boxed) })
+							.ToList(),
+						Differs = db.Person
+							.Where(c => c.ID == p.ID && c.Gender == p.Gender)
+							.Select(c => new { c.ID, IsSame = !((ApiGender)p.Gender).Equals(boxed) })
+							.ToList(),
+					})
+				: db.Person
+					.Select(p => new
+					{
+						p.ID,
+						Same = db.Person
+							.Where(c => c.ID == p.ID)
+							.Select(c => new { c.ID, IsSame = ((ApiGender)c.Gender).Equals(boxed) })
+							.ToList(),
+						Differs = db.Person
+							.Where(c => c.ID == p.ID)
+							.Select(c => new { c.ID, IsSame = !((ApiGender)c.Gender).Equals(boxed) })
+							.ToList(),
+					});
+
+			AssertQuery(query);
+		}
+
 		enum ByteApiGender : byte
 		{
 			Male,
@@ -4165,25 +4371,307 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		public enum FilterOrderingShape
+		{
+			Enum,
+			Nullable,
+			Int,
+			Projected,
+			Conditional,
+			Arithmetic,
+			Any,
+			Count,
+			Method,
+			Sum,
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
-		public void DirectEnumCastOrderedComparisonMatchesColumn([DataSources] string context)
+		public void RegisteredEnumCastOrderedInFilterThrows([DataSources] string context, [Values] FilterOrderingShape shape)
 		{
 			using var db = GetDataContext(context, CreateApiGenderSchema());
 
-			// Both compare the stored values, not C#'s ordinals.
-			var cast = db.Person
-				.Where(p => (ApiGender)p.Gender > ApiGender.Female)
-				.Select(p => p.ID)
-				.OrderBy(id => id)
-				.ToArray();
+			var projected = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
 
-			var column = db.Person
-				.Where(p => p.Gender > Gender.Female)
-				.Select(p => p.ID)
-				.OrderBy(id => id)
-				.ToArray();
+			// The database orders the stored 'M' and 'F', C# the members' numbers.
+			var query = shape switch
+			{
+				FilterOrderingShape.Enum        => db.Person
+					.Where(p => (ApiGender)p.Gender > ApiGender.Male),
+				FilterOrderingShape.Nullable    => db.Person
+					.Where(p => (ApiGender?)p.Gender >= ApiGender.Female),
+				FilterOrderingShape.Int         => db.Person
+					.Where(p => (int)(ApiGender)p.Gender < 1),
+				FilterOrderingShape.Projected   => db.Person
+					.Where(p => projected
+						.Where(r => r.Gender > ApiGender.Male)
+						.Select(r => r.ID)
+						.Contains(p.ID)),
+				FilterOrderingShape.Conditional => db.Person
+					.Where(p => (p.ID > 1 ? (ApiGender)p.Gender : ApiGender.Male) > ApiGender.Male),
+				FilterOrderingShape.Arithmetic  => db.Person
+					.Where(p => (ApiGender)p.Gender + 1 > ApiGender.Female),
+				FilterOrderingShape.Any         => db.Person
+					.Where(p => db.Person.Any(r => r.ID == p.ID && (ApiGender)r.Gender > ApiGender.Male)),
+				FilterOrderingShape.Count       => db.Person
+					.Where(p => db.Person.Count(r => (ApiGender)r.Gender > ApiGender.Male) == p.ID),
+				FilterOrderingShape.Method      => db.Person
+					.Where(p => Math.Abs((ApiGender)p.Gender > ApiGender.Male ? 2 : 1) > 1),
+				_                               => db.Person
+					.Where(p => db.Person
+						.GroupBy(r => r.ID)
+						.Where(g => g.Sum(r => (ApiGender)r.Gender > ApiGender.Male ? 1 : 0) == 1)
+						.Select(g => g.Key)
+						.Contains(p.ID)),
+			};
 
-			cast.ShouldBe(column);
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOrderedInKeyThrows([DataSources] string context, [Values] bool grouped)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// Grouped or sorted by the stored value, the rows would be in the wrong groups or order.
+			var query = grouped
+				? db.Person
+					.GroupBy(p => (ApiGender)p.Gender >= ApiGender.Male)
+					.Select(g => g.Key ? g.Count() : 0)
+				: db.Person
+					.OrderBy(p => (ApiGender)p.Gender > ApiGender.Male)
+					.Select(p => p.ID);
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
+		public enum FunctionArgumentShape
+		{
+			NullIf,
+			NullIfOfKey,
+			Between,
+			BetweenCompared,
+			Format,
+			ToNullable,
+			GetValueOrDefault,
+			IsDistinctFrom,
+			MaxOrdered,
+			MaxOfKey,
+			Max,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastInFunctionArgumentThrows([DataSources] string context, [Values] FunctionArgumentShape shape)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// The function returns the stored 'F' as an ApiGender, and nothing says which column it came from.
+			var query = shape switch
+			{
+				FunctionArgumentShape.NullIf            => db.Person
+					.Where(p => Sql.NullIf((ApiGender?)p.Gender, ApiGender.Other) == ApiGender.Female)
+					.Select(p => p.ID),
+				FunctionArgumentShape.NullIfOfKey       => db.Person
+					.GroupBy(p => (ApiGender?)p.Gender)
+					.Where(g => Sql.NullIf(g.Key, ApiGender.Other) == ApiGender.Female)
+					.Select(g => g.Count()),
+				FunctionArgumentShape.Between           => db.Person
+					.Where(p => Sql.Between((ApiGender)p.Gender, ApiGender.Male, ApiGender.Female))
+					.Select(p => p.ID),
+				FunctionArgumentShape.BetweenCompared   => db.Person
+					.Where(p => Sql.Between((ApiGender)p.Gender, ApiGender.Male, ApiGender.Female) == true)
+					.Select(p => p.ID),
+				FunctionArgumentShape.Format            => db.Person
+					.Where(p => string.Format("{0}!", (ApiGender)p.Gender) == "F!")
+					.Select(p => p.ID),
+				FunctionArgumentShape.ToNullable        => db.Person
+					.Where(p => Sql.ToNullable((ApiGender)p.Gender) == ApiGender.Female)
+					.Select(p => p.ID),
+				FunctionArgumentShape.GetValueOrDefault => db.Person
+					.Where(p => ((ApiGender?)p.Gender).GetValueOrDefault() == ApiGender.Female)
+					.Select(p => p.ID),
+				FunctionArgumentShape.IsDistinctFrom    => db.Person
+					.GroupBy(p => (ApiGender?)p.Gender)
+					.Where(g => g.Key.IsDistinctFrom(ApiGender.Male))
+					.Select(g => g.Count()),
+				FunctionArgumentShape.MaxOfKey          => db.Person
+					.GroupBy(p => (ApiGender)p.Gender)
+					.Select(g => new { g.Key, Count = g.Count() })
+					.GroupBy(r => r.Count)
+					.Where(g => g.Max(r => r.Key) == ApiGender.Female)
+					.Select(g => g.Key),
+				FunctionArgumentShape.MaxOrdered        => db.Person
+					.GroupBy(p => p.ID)
+					.Where(g => g.Max(p => (ApiGender)p.Gender) > ApiGender.Male)
+					.Select(g => g.Key),
+				_                                       => db.Person
+					.GroupBy(p => p.ID)
+					.Where(g => g.Max(p => (ApiGender)p.Gender) == ApiGender.Female)
+					.Select(g => g.Key),
+			};
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
+		public enum SelectedFunctionShape
+		{
+			Between,
+			BetweenOfKey,
+			BetweenDistinct,
+			Format,
+			FormatOfCompositeKey,
+			ToNullableCompared,
+			GetValueOrDefault,
+			IsDistinctFromOfKey,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastInSelectedFunction([DataSources] string context, [Values] SelectedFunctionShape shape)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// Selected, the client calculates the function from the cast itself.
+			switch (shape)
+			{
+				case SelectedFunctionShape.Between:
+					AssertQuery(db.Person
+						.Select(p => new { p.ID, Value = Sql.Between((ApiGender)p.Gender, ApiGender.Female, ApiGender.Female) }));
+					break;
+				case SelectedFunctionShape.BetweenOfKey:
+					AssertQuery(db.Person
+						.GroupBy(p => (ApiGender)p.Gender)
+						.Select(g => new { Value = Sql.Between(g.Key, ApiGender.Female, ApiGender.Female), Count = g.Count() }));
+					break;
+				case SelectedFunctionShape.BetweenDistinct:
+					AssertQuery(db.Person
+						.Select(p => new { p.ID, Value = Sql.Between((ApiGender)p.Gender, ApiGender.Female, ApiGender.Female) })
+						.Distinct());
+					break;
+				case SelectedFunctionShape.Format:
+					AssertQuery(db.Person
+						.Select(p => new { p.ID, Value = string.Format("{0}!", (ApiGender)p.Gender) }));
+					break;
+				case SelectedFunctionShape.FormatOfCompositeKey:
+					AssertQuery(db.Person
+						.GroupBy(p => new { Gender = (ApiGender)p.Gender, p.LastName })
+						.Select(g => new { g.Key.LastName, Value = string.Format("{0}!", g.Key.Gender), IsFemale = g.Key.Gender == ApiGender.Female }));
+					break;
+				case SelectedFunctionShape.ToNullableCompared:
+					AssertQuery(db.Person
+						.Select(p => new { p.ID, Value = Sql.ToNullable((ApiGender)p.Gender), IsFemale = Sql.ToNullable((ApiGender)p.Gender) == ApiGender.Female }));
+					break;
+				case SelectedFunctionShape.GetValueOrDefault:
+					AssertQuery(db.Person
+						.Select(p => new { p.ID, Value = ((ApiGender?)p.Gender).GetValueOrDefault() }));
+					break;
+				default:
+					AssertQuery(db.Person
+						.GroupBy(p => (ApiGender?)p.Gender)
+						.Select(g => new { Value = g.Key.IsDistinctFrom(ApiGender.Male), Count = g.Count() }));
+					break;
+			}
+		}
+
+		[Sql.Expression("({0})", ServerSideOnly = true)]
+		static string StoredGender(ApiGender gender) => throw new ServerSideOnlyException(nameof(StoredGender));
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastInOwnFunction([DataSources] string context)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// A function of the cast alone reads the column, 'F' for Female.
+			var ids = db.Person
+				.Where(p => StoredGender((ApiGender)p.Gender) == "F")
+				.Select(p => p.ID)
+				.ToList();
+
+			var expected = Person
+				.Where(p => p.Gender == Gender.Female)
+				.Select(p => p.ID);
+
+			ids.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOrderedOverStoredNumbers([DataSources] string context)
+		{
+			var ms = CreateApiGenderSchema();
+
+			ms.SetDefaultFromEnumType(typeof(ApiLevel), typeof(StoredLevel));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(StoredLevelRow.Data);
+
+			// StoredLevel stores ApiLevel's numbers, so the database orders them as C# does.
+			AssertQuery(tb.Where(r => (ApiLevel)r.Level > ApiLevel.Low));
+			AssertQuery(tb.Select(r => new { r.Id, IsAbove = (ApiLevel)r.Level > ApiLevel.Low }));
+			AssertQuery(tb.Where(r => Sql.Between((ApiLevel)r.Level, ApiLevel.High, ApiLevel.High) == true));
+			AssertQuery(tb
+				.GroupBy(r => r.Id)
+				.Where(g => g.Max(r => (ApiLevel)r.Level) > ApiLevel.Low)
+				.Select(g => g.Key));
+		}
+
+		public enum SelectedOrderingShape
+		{
+			Enum,
+			Int,
+			Long,
+			Nullable,
+			Projected,
+			Combined,
+			Arithmetic,
+			Method,
+			Any,
+			Divisor,
+			Distinct,
+			Concat,
+			Conditional,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOrderedInSelect([DataSources] string context, [Values] SelectedOrderingShape shape)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// Selected, the client orders the cast by C#'s numbers.
+			var query = shape switch
+			{
+				SelectedOrderingShape.Enum        => db.Person
+					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender > ApiGender.Male }),
+				SelectedOrderingShape.Int         => db.Person
+					.Select(p => new { p.ID, IsAbove = (int)(ApiGender)p.Gender >= 1 }),
+				SelectedOrderingShape.Long        => db.Person
+					.Select(p => new { p.ID, IsAbove = (long)(ApiGender)p.Gender > 0L }),
+				SelectedOrderingShape.Nullable    => db.Person
+					.Select(p => new { p.ID, IsAbove = (ApiGender?)p.Gender > ApiGender.Male }),
+				SelectedOrderingShape.Projected   => db.Person
+					.Select(p => new { p.ID, Gender = (ApiGender)p.Gender })
+					.Select(p => new { p.ID, IsAbove = p.Gender > ApiGender.Male }),
+				SelectedOrderingShape.Combined    => db.Person
+					.Select(p => new { p.ID, IsAbove = p.ID > 1 && (ApiGender)p.Gender > ApiGender.Male }),
+				SelectedOrderingShape.Arithmetic  => db.Person
+					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender + 1 > ApiGender.Female }),
+				SelectedOrderingShape.Method      => db.Person
+					.Select(p => new { p.ID, IsAbove = Math.Max((ApiGender)p.Gender > ApiGender.Male ? 1 : 2, 0) == 1 }),
+				SelectedOrderingShape.Any         => db.Person
+					.Select(p => new { p.ID, IsAbove = db.Person.Any(r => r.ID == p.ID && (ApiGender)r.Gender > ApiGender.Male) }),
+				SelectedOrderingShape.Divisor     => db.Person
+					.Select(p => new { p.ID, IsAbove = p.ID / ((ApiGender)p.Gender > ApiGender.Male ? 1 : 2) > p.ID / 2 }),
+				SelectedOrderingShape.Distinct    => db.Person
+					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender > ApiGender.Male })
+					.Distinct(),
+				SelectedOrderingShape.Concat      => db.Person
+					.SelectMany(p => db.Person.Where(n => n.ID == p.ID + 1), (p, n) => new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender })
+					.Concat(db.Person
+						.Where(p => p.ID > 2)
+						.SelectMany(p => db.Person.Where(n => n.ID == p.ID + 1), (p, n) => new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender })),
+				_                                 => db.Person
+					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender > ApiGender.Male ? p.ID > 2 : p.ID > 3 }),
+			};
+
+			AssertQuery(query);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -4963,7 +5451,7 @@ namespace Tests.Linq
 					.Where(p => p.Gender == api)
 					.Select(p => p.ID),
 				ConditionalArmShape.NullableArm => tb
-					.Select(r => new { r.Id, Gender = r.Id > 2 ? (ApiGender?)r.Gender : nullable })
+					.Select(r => new { r.Id, Gender = r.Id > 1 ? (ApiGender?)r.Gender : nullable })
 					.Where(r => r.Gender == api)
 					.Select(r => r.Id),
 				ConditionalArmShape.Mirrored    => db.Person
@@ -5215,7 +5703,7 @@ namespace Tests.Linq
 					.Where(p => new object[] { (ApiGender)p.Gender }.Contains(ApiGender.Female))
 					.Select(p => p.ID),
 				BoxedListShape.ClientItem    => db.Person
-					.Where(p => new object[] { (ApiGender)p.Gender, ApiGender.Other }.Contains(api))
+					.Where(p => new object[] { (ApiGender)p.Gender, ApiGender.Male }.Contains(api))
 					.Select(p => p.ID),
 				BoxedListShape.Shuffled      => db.Person
 					.Where(p => new object[] { (ShuffledGender)p.Gender }.Contains(shuffled))
@@ -5241,6 +5729,7 @@ namespace Tests.Linq
 		{
 			Filter,
 			ProjectedFilter,
+			Concat,
 			GroupKey,
 			Selected,
 		}
@@ -5273,6 +5762,11 @@ namespace Tests.Linq
 					AssertWithSecondValue(db.Person
 						.Select(p => new { p.ID, Gender = (ShuffledGender)p.Gender })
 						.Where(p => p.Gender.ToString() == name)
+						.Select(p => p.ID));
+					break;
+				case ToStringShape.Concat:
+					AssertWithSecondValue(db.Person
+						.Where(p => "!" + ((ShuffledGender)p.Gender).ToString() == "!" + name)
 						.Select(p => p.ID));
 					break;
 				case ToStringShape.GroupKey:
@@ -5402,6 +5896,14 @@ namespace Tests.Linq
 			IntColumn,
 			IntSubquery,
 			IntStoredToString,
+			LongOrdering,
+			ByteOrdering,
+			DoubleOrdering,
+			Fraction,
+			WideNumber,
+			FractionLeft,
+			WideNumberLeft,
+			EnumArithmetic,
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -5422,29 +5924,53 @@ namespace Tests.Linq
 			// Gender stores 'M' and 'F', and StoredLevel its numbers: neither column holds the text or number C# reads off the cast.
 			var query = shape switch
 			{
-				NumberReadShape.Direct      => db.Person
+				NumberReadShape.Direct         => db.Person
 					.Where(p => (int)(ApiGender)p.Gender == one)
 					.Select(p => p.ID),
-				NumberReadShape.Projected   => projected
+				NumberReadShape.Projected      => projected
 					.Where(p => (int)p.Gender == one)
 					.Select(p => p.ID),
-				NumberReadShape.Arithmetic  => projected
+				NumberReadShape.Arithmetic     => projected
 					.Where(p => (int)p.Gender + 1 == 2)
 					.Select(p => p.ID),
-				NumberReadShape.List        => projected
+				NumberReadShape.List           => projected
 					.Where(p => new[] { one }.Contains((int)p.Gender))
 					.Select(p => p.ID),
-				NumberReadShape.IntColumn   =>
+				NumberReadShape.IntColumn      =>
 					from p in db.Person
 					from r in db.Person
 					where (ApiGender)p.Gender == (ApiGender)r.ID
 					select p.ID * 10 + r.ID,
-				NumberReadShape.IntSubquery => db.Person
+				NumberReadShape.IntSubquery    => db.Person
 					.Where(p => db.Person
 						.Select(r => (ApiGender)r.ID)
 						.Contains((ApiGender)p.Gender))
 					.Select(p => p.ID),
-				_                           => tb
+				NumberReadShape.LongOrdering   => db.Person
+					.Where(p => (long)(ApiGender)p.Gender > 0L)
+					.Select(p => p.ID),
+				NumberReadShape.ByteOrdering   => db.Person
+					.Where(p => (byte)(ApiGender)p.Gender > 0)
+					.Select(p => p.ID),
+				NumberReadShape.DoubleOrdering => projected
+					.Where(p => (double)p.Gender > 0.0)
+					.Select(p => p.ID),
+				NumberReadShape.Fraction       => projected
+					.Where(p => (double)p.Gender == 1.4)
+					.Select(p => p.ID),
+				NumberReadShape.WideNumber     => projected
+					.Where(p => (long)p.Gender == 0x1_0000_0001L)
+					.Select(p => p.ID),
+				NumberReadShape.FractionLeft   => projected
+					.Where(p => 1.4 == (double)p.Gender)
+					.Select(p => p.ID),
+				NumberReadShape.WideNumberLeft => projected
+					.Where(p => 0x1_0000_0001L == (long)p.Gender)
+					.Select(p => p.ID),
+				NumberReadShape.EnumArithmetic => db.Person
+					.Where(p => (ApiGender)p.Gender + 1 == ApiGender.Female)
+					.Select(p => p.ID),
+				_                              => tb
 					.Where(r => ((ApiLevel)r.Level).ToString() == nameof(ApiLevel.High))
 					.Select(r => r.Id),
 			};
@@ -6018,7 +6544,7 @@ namespace Tests.Linq
 			{
 				Assert.That(
 					() => query.ToArray(),
-					Throws.TypeOf<LinqToDBException>());
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 			}
 		}
 
@@ -6086,9 +6612,15 @@ namespace Tests.Linq
 			}
 
 			// Two columns with the same conversion share one list.
-			AssertQuery(tb.Where(r => new[] { (ApiNamedLevel)r.Short, (ApiNamedLevel)r.OtherShort }.Contains(level)).Select(r => r.Id));
-			AssertQuery(tb.Where(r => new[] { (ApiNamedLevel)r.Short }.Contains((ApiNamedLevel)r.OtherShort)).Select(r => r.Id));
-			AssertQuery(tb.Where(r => (ApiNamedLevel)(r.Id > 2 ? r.Short : r.OtherShort) == level).Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => new[] { (ApiNamedLevel)r.Short, (ApiNamedLevel)r.OtherShort }.Contains(level))
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => new[] { (ApiNamedLevel)r.Short }.Contains((ApiNamedLevel)r.OtherShort))
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel)(r.Id > 2 ? r.Short : r.OtherShort) == level)
+				.Select(r => r.Id));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -6140,8 +6672,12 @@ namespace Tests.Linq
 
 			var level = ApiNamedLevel.High;
 
-			AssertQuery(tb.Where(r => (ApiNamedLevel)r.Level!.Value == level).Select(r => r.Id));
-			AssertQuery(tb.Where(r => (ApiNamedLevel)r.Level!.Value == ApiNamedLevel.High).Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel)r.Level!.Value == level)
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel)r.Level!.Value == ApiNamedLevel.High)
+				.Select(r => r.Id));
 		}
 
 		[Table]
@@ -6191,6 +6727,7 @@ namespace Tests.Linq
 				new () { Id = 1, Number = 1, Text = "2" },
 				new () { Id = 2, Number = 2, Text = "1" },
 				new () { Id = 3, Number = 1, Text = "2" },
+				new () { Id = 4 },
 			];
 		}
 
@@ -6308,8 +6845,12 @@ namespace Tests.Linq
 			}
 
 			// One column that holds the number, beside NULL or a value written as it is.
-			AssertQuery(tb.Where(r => (ApiWideNumberLevel?)(r.Id > 2 ? r.Number : null) == level).Select(r => r.Id));
-			AssertQuery(tb.Where(r => (ApiWideNumberLevel?)(r.Number ?? stored) == level).Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiWideNumberLevel?)(r.Id > 1 ? r.Number : null) == level)
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiWideNumberLevel?)(r.Number ?? stored) == level)
+				.Select(r => r.Id));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -6587,7 +7128,9 @@ namespace Tests.Linq
 			var                 level    = ApiWideNumberLevel.High;
 			ApiWideNumberLevel? nullable = ApiWideNumberLevel.High;
 
-			AssertQuery(tb.Where(r => (ApiWideNumberLevel)r.Wide == level).Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiWideNumberLevel)r.Wide == level)
+				.Select(r => r.Id));
 
 			// Only WideNumberLevel? is written by name, and the column holds the number.
 			foreach (var query in new[]
@@ -6603,7 +7146,7 @@ namespace Tests.Linq
 			}
 		}
 
-		// A number compared with a text column: only SQLite and DuckDB compare the two without a cast.
+		// SQLite and DuckDB only: a number is compared with a text column, which a strict server refuses.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void RegisteredEnumOverNullableNameStoredColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
@@ -6613,9 +7156,15 @@ namespace Tests.Linq
 			var            tb    = db.GetTable<NullableNamedLevelRow>();
 			ApiNamedLevel? level = ApiNamedLevel.Low;
 
-			AssertQuery(tb.Where(r => (ApiNamedLevel?)r.Level == level).Select(r => r.Id));
-			AssertQuery(tb.Where(r => (ApiNamedLevel?)r.Level == ApiNamedLevel.Low).Select(r => r.Id));
-			AssertQuery(tb.Where(r => (ApiNamedLevel?)r.Level != ApiNamedLevel.Low).Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel?)r.Level == level)
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel?)r.Level == ApiNamedLevel.Low)
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.Where(r => (ApiNamedLevel?)r.Level != ApiNamedLevel.Low)
+				.Select(r => r.Id));
 
 			// The number searched among text columns: SQLite would find nothing, a server would refuse it.
 			Assert.That(
@@ -7372,6 +7921,10 @@ namespace Tests.Linq
 					select new { p.ID, d.Gender };
 
 				AreEqual(expected, result);
+
+				var sql = result.ToSqlQuery().Sql;
+
+				sql.ShouldNotContain("'F'");
 			}
 			else
 			{
@@ -7386,6 +7939,10 @@ namespace Tests.Linq
 					select p.ID * 100 + d.Id;
 
 				AreEqual(expected, result);
+
+				var sql = result.ToSqlQuery().Sql;
+
+				sql.ShouldNotContain("'F'");
 			}
 		}
 

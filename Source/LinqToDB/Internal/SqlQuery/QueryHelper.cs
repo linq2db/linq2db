@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Diagnostics.CodeAnalysis;
@@ -311,14 +312,17 @@ namespace LinqToDB.Internal.SqlQuery
 				&& !(nullableDefault is { IsNumberType: true } && StoresEnumNumbers(descriptor, sourceEnum));
 		}
 
-		static readonly ConditionalWeakTable<ColumnDescriptor, StrongBox<bool>> _storesEnumNumbers = new();
+		static readonly ConditionalWeakTable<ColumnDescriptor, ConcurrentDictionary<Type, bool>> _storesEnumNumbers = new();
 
 		// A column of the enum stores each member's own number unchanged. Asked of the column's own conversion to the database,
 		// the one a value compared with it goes through: map values, defaults, converters (typed, ToDatabase, nullable), a value
 		// converter and a DataParameter converter all show in what it produces.
 		internal static bool StoresEnumNumbers(ColumnDescriptor descriptor, Type sourceEnum)
 		{
-			return _storesEnumNumbers.GetValue(descriptor, d => new StrongBox<bool>(ConvertsToEnumNumbers(d, sourceEnum))).Value;
+			// The enum can be another column's, so it is part of the key.
+			return _storesEnumNumbers
+				.GetValue(descriptor, static _ => new ())
+				.GetOrAdd(sourceEnum, static (type, d) => ConvertsToEnumNumbers(d, type), descriptor);
 		}
 
 		static bool ConvertsToEnumNumbers(ColumnDescriptor descriptor, Type sourceEnum)

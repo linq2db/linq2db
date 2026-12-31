@@ -28,5 +28,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while the projection of a joined collection is extracted: the join condition filters its rows, so a window
 		// function or an aggregate must reach the caller as a column of the query that computes it
 		ForJoinedProjection = 1 << 12,
+		// set while the arguments of a function are built: a registered enum's cast is no compared value there, and the
+		// function's result does not tell which column's stored values it holds
+		FunctionArgument    = 1 << 13,
 	}
 }
