@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Linq.Builder;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.Mapping;
@@ -373,11 +374,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						var canBeNull = info is { IsGroupBy: true, IsEmptyGroupBy: false } && !hasFilter ? (bool?)null : true;
 
 						// MIN/MAX over a boolean is invalid well beyond the SupportsBooleanType == false set
-						// (MAX(bit), max(boolean), ...), so the flag is folded into 1/0 and the function typed as
-						// int. Done here, where the function's semantics are known, rather than late in the
-						// convert visitor: the argument then reaches SqlExpressionConvertVisitor as a value
-						// expression, so the generic boolean-argument wrapping has nothing left to fold and the
-						// two mechanisms cannot interfere.
+						// (MAX(bit), max(boolean), ...), so the flag is folded into 1/0 (NULL kept, see
+						// QueryHelper.FoldMinMaxBooleanOperand) and the function typed as int. Done here, where
+						// the function's semantics are known, rather than late in the convert visitor: the argument
+						// then reaches SqlExpressionConvertVisitor as a value expression, so the generic
+						// boolean-argument wrapping has nothing left to fold and the two mechanisms cannot interfere.
 						//
 						// Providers that accept the aggregate over a boolean opt out via
 						// IsMinMaxOverBooleanSupported, so they keep the bare operand instead of a redundant CASE.
@@ -386,11 +387,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 						if (!IsMinMaxOverBooleanSupported && functionName is "MIN" or "MAX" && resultType.SystemType?.ToUnderlying() == typeof(bool))
 						{
-							functionType = factory.GetDbDataType(typeof(int));
+							var isNullable = resultType.SystemType.IsNullableOrReferenceType;
 
-							var predicate = argumentValue as ISqlPredicate ?? new SqlPredicate.Expr(argumentValue);
+							functionType = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
 
-							argumentValue = factory.Condition(predicate, factory.Value(functionType, 1), factory.Value(functionType, 0));
+							// Whether a predicate operand can be NULL is a property of its C# expression; where that is not known,
+							// the predicate keeps the two-valued fold.
+							var predicateCanBeNull = (composer.Translator as IAggregationOperandNullability)?.IsNullableInCSharp(value) ?? false;
+
+							argumentValue = QueryHelper.FoldMinMaxBooleanOperand(argumentValue, functionType, isNullable, predicateCanBeNull);
 						}
 
 						var fn = factory.Function(functionType, functionName,

@@ -426,6 +426,17 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected internal override IQueryElement VisitSqlCaseExpression(SqlCaseExpression element)
 		{
+			// Checked before the children are reduced, while the false item is still the negation the fold was built with.
+			if (!NullabilityContext.IsEmpty
+				&& !_doNotOptimizeNulls
+				&& QueryHelper.IsFoldKeepingUnknown(element)
+				&& !element.Cases[0].Condition.CanBeUnknown(NullabilityContext, false))
+			{
+				var twoValued = new SqlConditionExpression(element.Cases[0].Condition, element.Cases[0].ResultExpression, element.Cases[1].ResultExpression);
+
+				return VisitReplacement(NotifyReplaced(twoValued, element));
+			}
+
 			var newExpr = VisitCaseChildren(element);
 
 			if (!ReferenceEquals(newExpr, element))

@@ -2513,12 +2513,11 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					if (func.SystemType == typeof(bool) || func.SystemType == typeof(bool?))
 					{
-						if (func.Parameters[0] is not ISqlPredicate predicate)
-						{
-							predicate = new SqlPredicate.Expr(func.Parameters[0]);
-						}
+						var keepNull = func.SystemType == typeof(bool?);
+						var intType  = MappingSchema.GetDbDataType(keepNull ? typeof(int?) : typeof(int));
 
-						return new SqlFunction(MappingSchema.GetDbDataType(typeof(int)), func.Name, new SqlConditionExpression(predicate, new SqlValue(1), new SqlValue(0)));
+						// A function built by hand carries no C# expression: a predicate argument is two-valued, as before.
+						return new SqlFunction(intType, func.Name, QueryHelper.FoldMinMaxBooleanOperand(func.Parameters[0], intType, keepNull, predicateCanBeNull: false));
 					}
 
 					break;
@@ -2954,14 +2953,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 						// Each item reduces its own copy: reducing one in place would leave the other, and any other slot holding
 						// the same instance (an UPDATE's SET value is also a column of its inner query), folding a reduced predicate.
-						expr = new SqlCaseExpression(
-							toType,
-							new SqlCaseExpression.CaseItem[]
-							{
-								new(CopyForFold(predicate), trueValue),
-								new(NegateForFold(CopyForFold(predicate)), falseValue),
-							},
-							new SqlValue(toType, null));
+						expr = QueryHelper.FoldBooleanKeepingUnknown(toType, CopyForFold(predicate), CopyForFold(predicate), trueValue, falseValue);
 					}
 					else if (!withNull || unknownAsFalse || !SqlProviderFlags.SupportsBooleanType || forceConvert)
 					{
@@ -2973,20 +2965,6 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			return expr;
-		}
-
-		/// <summary>
-		/// The false item of the three-valued fold: the predicate is FALSE, so an UNKNOWN still reaches ELSE NULL. A plain
-		/// <see cref="SqlPredicate.Not"/> would be inverted with C# semantics, which counts NULL as not true.
-		/// </summary>
-		static ISqlPredicate NegateForFold(ISqlPredicate predicate)
-		{
-			return predicate switch
-			{
-				SqlPredicate.IsTrue isTrue                                      => new SqlPredicate.IsTrue(isTrue.Expr1, isTrue.TrueValue, isTrue.FalseValue, isTrue.WithNull, !isTrue.IsNot),
-				SqlSearchCondition { Predicates: [SqlPredicate.IsTrue single] } => NegateForFold(single),
-				_                                                               => new SqlPredicate.Not(predicate),
-			};
 		}
 
 		ISqlPredicate CopyForFold(ISqlPredicate predicate)
