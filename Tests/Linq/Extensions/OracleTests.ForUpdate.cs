@@ -448,7 +448,8 @@ namespace Tests.Extensions
 					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
 		}
 
-		// Only Oracle moves the subquery to a derived table. The locked table is outside of it here
+		// Only Oracle moves the subquery to a derived table. The locked table is outside of it here. Without the lock Oracle 12+
+		// keeps the subquery beside an equality of the two sides, but with it the server refuses that SQL (ORA-02014)
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		public void LockedTableIsJoinedToDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{
@@ -471,17 +472,43 @@ namespace Tests.Extensions
 				.Sql
 				.ShouldContain("NO_MERGE");
 
+			var withEquality =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new { p, c };
+
+			var lockedChildWithEquality = withEquality
+				.AsOracle()
+				.ForUpdateHint(r => r.c.ChildID);
+
+			lockedChildWithEquality
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+
 			// AssertQuery cannot evaluate a provider hint on the client
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+				})
+				.ToList();
+
 			AreEqual(
-				Parent
-					.Select(p => new
-					{
-						p.ParentID,
-						ChildID = Child
-							.Where(x => x.ParentID == p.ParentID)
-							.Max(x => (int?)x.ChildID),
-					}),
+				expected,
 				lockedChild
+					.ToList()
+					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
+
+			AreEqual(
+				expected,
+				lockedChildWithEquality
 					.ToList()
 					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
 		}

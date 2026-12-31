@@ -259,6 +259,40 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			BuildExpression(exprPrecedence, expr.Expr2);
 		}
 
+		protected override void BuildPredicate(ISqlPredicate predicate)
+		{
+			if (predicate is SqlPredicate.IsNull isNull && ReadsRowOfHintedQuery(isNull.Expr1))
+			{
+				StringBuilder.Append("NVL2(");
+				BuildExpression(Precedence.Unknown, isNull.Expr1);
+				StringBuilder
+					.Append(", 1, 0) = ")
+					.Append(isNull.IsNot ? '1' : '0');
+
+				return;
+			}
+
+			base.BuildPredicate(predicate);
+		}
+
+		// Oracle 12 and 18 return the value of another row for a selected subquery with a row limit that checks a column of the
+		// outer row with IS [NOT] NULL. OracleOuterJoinSubqueries makes such subqueries: columns of a derived table with a hint.
+		// The limit is not looked at: for DML it is a ROWNUM condition by now
+		bool ReadsRowOfHintedQuery(ISqlExpression expression)
+		{
+			for (var outer = Statement.ParentStatement; outer != null; outer = outer.ParentStatement)
+			{
+				if (outer.SelectQuery is { SqlQueryExtensions: { } extensions } query
+					&& extensions.Exists(static e => e.Scope == Sql.QueryExtensionScope.QueryHint)
+					&& QueryHelper.IsDependsOnSources(expression, QueryHelper.EnumerateAccessibleSources(query).ToList()))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		protected override void BuildIsDistinctPredicate(SqlPredicate.IsDistinct expr)
 		{
 			StringBuilder.Append("DECODE(");

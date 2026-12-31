@@ -5983,6 +5983,20 @@ namespace Tests.Linq
 
 			AssertQuery(compared);
 
+			var cteCompared =
+				from p in db.Parent
+				from c in children
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(cteCompared);
+
 			var maxValues =
 				from c in db.Child
 				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == c.ParentID)

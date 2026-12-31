@@ -51,10 +51,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		// Oracle 12, 18 and 23 return the right rows for a join of the SELECT statement itself that also compares a column of
 		// each side. Without that equality the subquery's value for one row can be used for the others. In a nested query, or
-		// with a CTE or an APPLY in the statement, the server can refuse the subquery as well.
+		// with a CTE or an APPLY in the statement, the server can refuse the subquery as well. IgnoresComparison names one more case.
 		static bool AcceptsSubqueries(SqlStatement statement)
 		{
-			if (statement is not SqlSelectStatement { With: null, SelectQuery.From.Tables: [{ Joins: var joins }] }
+			if (statement is not SqlSelectStatement { With: null, SelectQuery.From.Tables: [{ Source: var source, Joins: var joins }] }
 				|| statement.Find(joins, static (joins, e) => e is SqlJoinedTable join
 					? join.JoinType is JoinType.CrossApply or JoinType.OuterApply || !joins.Contains(join)
 					: CanActAsJoin(e)) != null)
@@ -62,16 +62,41 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				return false;
 			}
 
-			return joins.TrueForAll(static join =>
+			for (var i = 0; i < joins.Count; i++)
 			{
+				var join = joins[i];
+
 				if (join.JoinType is not (JoinType.Left or JoinType.Right or JoinType.Full))
-					return true;
+					continue;
 
-				var joined = QueryHelper.EnumerateAccessibleSources(join.Table).ToList();
+				var joined     = QueryHelper.EnumerateAccessibleSources(join.Table).ToList();
+				var subQueries = GetComparedSubqueries(join, joined, false);
 
-				return GetComparedSubqueries(join, joined, false).Count == 0 || ComparesColumns(join.Condition, joined);
-			});
+				if (subQueries.Count == 0)
+					continue;
+
+				if (!ComparesColumns(join.Condition, joined) || (subQueries.Exists(HasRowLimit) && IgnoresComparison(i)))
+					return false;
+			}
+
+			return true;
+
+			// Oracle 12 and 18 ignore a comparison of a limited subquery with a column of a derived table that has a limit
+			// or a DISTINCT of its own. In a FULL JOIN they can ignore it for a table too
+			bool IgnoresComparison(int index) => joins[index].JoinType switch
+			{
+				JoinType.Left  => HasModifier(joins[index].Table),
+				JoinType.Right => HasModifier(new SqlTableSource(source, null, joins.GetRange(0, index).ToArray())),
+				_              => true,
+			};
+
+			static bool HasModifier(SqlTableSource table)
+				=> (table.Source is SelectQuery query && (query.Select.HasModifier || query.From.Tables.Exists(HasModifier)))
+					|| table.Joins.Exists(static j => HasModifier(j.Table));
 		}
+
+		static bool HasRowLimit(SelectQuery subQuery)
+			=> subQuery.Find(static e => e is SqlSelectClause { TakeValue: not null } or SqlSelectClause { SkipValue: not null }) != null;
 
 		static bool ComparesColumns(SqlSearchCondition condition, List<ISqlTableSource> joined)
 		{
@@ -308,10 +333,12 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				&& !ReadsColumn(other)
 				&& other.Find(static e => e is SelectQuery) == null;
 
-			// around a function of the subquery, such as COALESCE, the server returns wrong rows
+			// the server loses rows around a function of the subquery, such as COALESCE, and when something is computed from it
+			// on the right side of an operation, as in "c.x - (subquery + 1)"
 			static bool IsArithmetic(ISqlExpression expression) => QueryHelper.UnwrapNullablity(expression) switch
 			{
-				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" } binary => IsArithmetic(binary.Expr1) && IsArithmetic(binary.Expr2),
+				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" } binary => IsArithmetic(binary.Expr1) && IsArithmetic(binary.Expr2)
+					&& (QueryHelper.UnwrapNullablity(binary.Expr2) is SelectQuery || binary.Expr2.Find(static e => e is SelectQuery) == null),
 				SqlField or SqlCteTableField or SqlColumn or SqlValue or SqlParameter or SelectQuery => true,
 				_ => false,
 			};

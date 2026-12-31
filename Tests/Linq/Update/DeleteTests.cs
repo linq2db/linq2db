@@ -1036,7 +1036,8 @@ namespace Tests.xUpdate
 			OverCte,
 		}
 
-		// With the subquery left in the condition, Oracle raises ORA-01799. If Oracle merges it back into the arithmetic, every parent is deleted
+		// With the subquery left in the condition, Oracle raises ORA-01799; only Oracle 11 accepts the arithmetic, so it stays there.
+		// If Oracle merges it back into the arithmetic, every parent is deleted
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		public void DeleteJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context, [Values] JoinedSubqueryForm form)
 		{
