@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Expressions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 
@@ -323,12 +324,14 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (translationFlags.HasFlag(TranslationFlags.Expression) && translationContext.CanBeEvaluatedOnClient(methodCall))
 				return null;
 
-			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedX))
+			// The operands are read as nullable: over a LEFT JOIN row that is not matched they keep SQL's NULL, as for the mapped
+			// Math functions, rather than being read as 0 (0 ^ -1 raises on most servers).
+			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0].EnsureNullable(), out var translatedX))
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
-			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[1], out var translatedY))
+			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[1].EnsureNullable(), out var translatedY))
 				return null;
 
 			var translated = TranslatePow(translationContext, methodCall, translatedX, translatedY);
