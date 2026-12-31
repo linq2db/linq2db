@@ -40,7 +40,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (element is SqlSelectStatement or SqlInsertStatement)
 				_statementQuery = ((SqlStatementWithQueryBase)element).SelectQuery;
 
-			// Some databases accept no ORDER BY in an UPDATE or a DELETE even beside a limit.
+			// A derived table read by an UPDATE or a DELETE is visited as a table source, where the order would be kept.
+			// Most databases reject it there, so only a limited query keeps its order.
 			if (element is SqlUpdateStatement or SqlDeleteStatement && RemoveOrderOfAggregatedGroupsFromSources(((SqlStatementWithQueryBase)element).SelectQuery!))
 				IsOptimized = true;
 
