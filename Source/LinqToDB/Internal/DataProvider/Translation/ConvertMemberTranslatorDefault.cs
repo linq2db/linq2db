@@ -350,7 +350,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			var obj = methodCall.Object!;
 
-			var objPlaceholder = translationContext.TranslateNoRequiredObjectExpression(obj);
+			// The object is not a value of the column the string result is stored in: do not type it from that column.
+			SqlPlaceholderExpression? objPlaceholder;
+			using (translationContext.UsingColumnDescriptor(null))
+				objPlaceholder = translationContext.TranslateNoRequiredObjectExpression(obj);
 
 			if (objPlaceholder == null)
 				return null;
