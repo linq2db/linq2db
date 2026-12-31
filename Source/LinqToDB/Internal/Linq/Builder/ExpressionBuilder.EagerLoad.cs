@@ -66,11 +66,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 
 					// The NULL of a row that is not there is read as the default of the type, which can be a key of another
-					// row. So a key that the load tests is read as a nullable one too. The primary key is taken for a value
-					// that tells the row apart.
+					// row. So a key that the load tests is read as a nullable one too.
 					if (GetTestedForNull(binary) is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsNullableType: true, Operand: MemberExpression { Type.IsNullableType: false } key } tested
-						&& ctx.builder.BuildSqlExpression(ctx.context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression keyPlaceholder
-						&& QueryHelper.GetUnderlyingField(keyPlaceholder.Sql) is { IsPrimaryKey: false })
+						&& ctx.builder.BuildSqlExpression(ctx.context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression)
 					{
 						ctx.dependencies.Add(tested);
 						return false;

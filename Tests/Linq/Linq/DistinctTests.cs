@@ -4245,6 +4245,119 @@ namespace Tests.Linq
 				row.Siblings.ShouldBe(CodedChild.SiblingsOf(row.ParentCode), ignoreOrder: true, customMessage: $"code {row.ParentCode}");
 		}
 
+		[Table]
+		sealed class RegionParent
+		{
+			[PrimaryKey(1)] public int Region { get; set; }
+			[PrimaryKey(2)] public int Code   { get; set; }
+
+			[Association(ThisKey = nameof(Code), OtherKey = nameof(RegionChild.ParentCode))]
+			public List<RegionChild> Children { get; set; } = null!;
+
+			public static readonly RegionParent[] Data =
+			[
+				new() { Region = 1, Code = 10 },
+				new() { Region = 3, Code = 0 },
+			];
+		}
+
+		[Table]
+		sealed class RegionChild
+		{
+			[PrimaryKey] public int  Id           { get; set; }
+			[Column]     public int? ParentRegion { get; set; }
+			[Column]     public int? ParentCode   { get; set; }
+
+			[Association(ThisKey = nameof(ParentCode), OtherKey = nameof(RegionParent.Code), CanBeNull = true)]
+			public RegionParent? ByCode { get; set; }
+
+			[Association(ThisKey = $"{nameof(ParentRegion)},{nameof(ParentCode)}", OtherKey = $"{nameof(RegionParent.Region)},{nameof(RegionParent.Code)}", CanBeNull = true)]
+			public RegionParent? ByKey { get; set; }
+
+			public static readonly RegionChild[] Data =
+			[
+				new() { Id = 1, ParentRegion = 1,    ParentCode = 10 },
+				new() { Id = 4, ParentRegion = null, ParentCode = null },
+				new() { Id = 5, ParentRegion = 9,    ParentCode = 90 },
+				new() { Id = 6, ParentRegion = 3,    ParentCode = 0 },
+			];
+		}
+
+		// A part of the primary key does not tell the row apart.
+		[Test]
+		public void CollectionOfMissingParentWithDefaultPartOfKeyOfAnother([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var parents  = db.CreateLocalTable(RegionParent.Data);
+			using var children = db.CreateLocalTable(RegionChild.Data);
+
+			var rows = children
+				.Select(c => new
+				{
+					c.Id,
+					ByCode = c.ByCode!.Children
+						.Select(s => s.Id)
+						.ToList(),
+					ByKey  = c.ByKey!.Children
+						.Select(s => s.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			rows.Count.ShouldBe(RegionChild.Data.Length);
+
+			foreach (var row in rows)
+			{
+				int[] expected = row.Id is 1 or 6 ? [row.Id] : [];
+
+				row.ByCode.ShouldBe(expected, ignoreOrder: true, customMessage: $"child {row.Id} by the code");
+				row.ByKey .ShouldBe(expected, ignoreOrder: true, customMessage: $"child {row.Id} by the key");
+			}
+		}
+
+		[Table]
+		sealed class PlainParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(PlainChild.ParentId))]
+			public List<PlainChild> Children { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class PlainChild
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int? ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(PlainParent.Id), CanBeNull = true)]
+			public PlainParent? Parent { get; set; }
+		}
+
+		// The primary key of another parent is the default of its type.
+		[Test]
+		public void CollectionOfMissingParentWithDefaultPrimaryKeyOfAnother([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var parents  = db.CreateLocalTable<PlainParent>([new() { Id = 0 }, new() { Id = 10 }]);
+			using var children = db.CreateLocalTable<PlainChild>([new() { Id = 1, ParentId = 10 }, new() { Id = 2, ParentId = null }, new() { Id = 3, ParentId = 0 }]);
+
+			var rows = children
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Id,
+					Siblings = c.Parent!.Children
+						.Select(s => s.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			rows
+				.Select(r => string.Join(",", r.Siblings))
+				.ShouldBe(["1", "", "3"]);
+		}
+
 		static string DescribeObject(object? value) => "<" + value + ">";
 
 		// The conversion asks for the NULL of a row that is not there, also where the value is boxed after it.
