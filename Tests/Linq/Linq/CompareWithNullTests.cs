@@ -1180,6 +1180,7 @@ namespace Tests.Linq
 				(tb.Where(r => (r.A == 3 && r.A != 3) ? r.Id == 1 : r.Id == 2), [2]),
 				(tb.Where(r => !(r.A == 3 || r.A != 3) ? r.Id == 1 : r.Id == 2), [2]),
 				(tb.Where(r => (r.A == 3 && r.A != 3) ? r.B == 1 : (r.B == 2 && r.B != 2)), []),
+				(tb.Where(r => (r.A == 3 && r.A != 3) || (r.B == 2 && r.B != 2)), []),
 				// the pair is complete only in the join condition
 				(
 					from l in tb
@@ -1203,11 +1204,20 @@ namespace Tests.Linq
 			// the FALSE is dropped too, also when the pair is complete only with the value of the parameter
 			var anyValue = false;
 
-			tb
-				.Where(r => r.Id == 2 || ((r.A == 3 || anyValue) && r.A != 3))
+			var late = tb
+				.Where(r => r.Id == 2 || ((r.A == 3 || anyValue) && r.A != 3));
+			var lateSql = late
 				.ToSqlQuery()
-				.Sql
-				.ShouldNotContain("1 = 0");
+				.Sql;
+
+			lateSql.ShouldNotContain("1 = 0");
+
+			// LikeClr has added its IS NULL by then, and the pair stays
+			if (compareNulls != CompareNulls.LikeClr)
+				lateSql.ShouldNotContain("<>");
+
+			SelectIds(late)
+				.ShouldBe([2]);
 
 			// the subquery doesn't keep a column that only the pair read
 			var selected = tb
@@ -1242,7 +1252,6 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.Select(r => r.Id == 1 ? 10 : ((r.A == 3 || anyValue) && r.A != 3) ? 20 : r.Id == 2 ? 30 : 40);
 
-			// LikeClr has added its IS NULL by then, and the pair stays
 			if (compareNulls != CompareNulls.LikeClr)
 			{
 				lateBranches
