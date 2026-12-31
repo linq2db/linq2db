@@ -746,14 +746,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		static bool HasQuery(Expression branch) => branch.Find(static e => typeof(IQueryable).IsAssignableFrom(e.Type)) != null;
 
 		/// <summary>
-		/// Returns the form of <paramref name="test"/> to evaluate on the client when it reads only client values and data
-		/// contexts, otherwise <see langword="null"/>.
+		/// Returns the form of <paramref name="test"/> to evaluate on the client, or <see langword="null"/> when it has none.
+		/// The caller has checked that the visited test reads only client values and data contexts.
 		/// </summary>
-		Expression? GetClientTest(Expression test, Expression visitedTest)
+		Expression? GetClientTest(Expression test)
 		{
-			if (!_optimizationContext.CanBeEvaluatedOnClient(visitedTest, allowDataContext: true))
-				return null;
-
 			// The visited test has a data context without values, so the test as written is used. An [ExpressionMethod] is
 			// expanded there too: its C# body may be a stub.
 			var clientTest = test.Transform(this, static (visitor, e) =>
@@ -791,7 +788,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 				// A test that reads a data context chooses between queries on the client: SQL can choose between values only.
 				// Without a query in a branch the conditional stays in SQL, where one cached query serves both values.
-				if ((HasQuery(node.IfTrue) || HasQuery(node.IfFalse)) && GetClientTest(node.Test, test) is { } clientTest)
+				// Checked first, so that the branches are walked only for a test that can choose: in a chain of conditionals
+				// that walk repeats at every level.
+				var isClientTest = _optimizationContext.CanBeEvaluatedOnClient(test, allowDataContext: true);
+
+				if (isClientTest && (HasQuery(node.IfTrue) || HasQuery(node.IfFalse)) && GetClientTest(node.Test) is { } clientTest)
 				{
 					if (_isCacheKey)
 						return VisitBranch(node, (bool)EvaluateExpression(clientTest)!);
@@ -804,7 +805,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				var ifFalse = Visit(node.IfFalse);
 
 				// a branch can also become a query when it is expanded
-				if ((HasQuery(ifTrue) || HasQuery(ifFalse)) && GetClientTest(node.Test, test) is { } expandedTest)
+				if (isClientTest && (HasQuery(ifTrue) || HasQuery(ifFalse)) && GetClientTest(node.Test) is { } expandedTest)
 				{
 					if (_isCacheKey)
 						return (bool)EvaluateExpression(expandedTest)! ? ifTrue : ifFalse;
