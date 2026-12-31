@@ -872,7 +872,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				expr = expr is SqlPlaceholderExpression placeholder
 					? placeholder.MakeNullable()
-					: Expression.Convert(expr, expr.Type.AsNullable());
+					: expr.EnsureNullable();
 			}
 
 			return Expression.NotEqual(expr, Expression.Default(expr.Type));
