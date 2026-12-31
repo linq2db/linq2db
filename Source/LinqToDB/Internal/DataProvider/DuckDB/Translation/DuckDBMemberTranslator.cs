@@ -21,6 +21,9 @@ namespace LinqToDB.Internal.DataProvider.DuckDB.Translation
 
 		protected class DuckDBMathMemberTranslator : MathMemberTranslatorBase
 		{
+			// value * 0.5 overflows a DECIMAL(18), and round_even returns a DOUBLE
+			protected override bool RoundsToEvenByParity => true;
+
 			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
 			{
 				var factory = translationContext.ExpressionFactory;
