@@ -69,6 +69,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (aggregateRootContext?.FallbackExpression != null)
 			{
+				if (ExpressionEqualityComparer.Instance.Equals(aggregateRootContext.FallbackExpression, methodCall))
+					return BuildSequenceResult.Error(methodCall, "Circular fallback generated");
+
 				// Fallback chaining to allow other builders to process the method call
 				var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, aggregateRootContext.FallbackExpression, new SelectQuery()));
 				return buildResult;

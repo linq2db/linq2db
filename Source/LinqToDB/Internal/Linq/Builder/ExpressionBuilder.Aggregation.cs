@@ -400,26 +400,24 @@ namespace LinqToDB.Internal.Linq.Builder
 				return expression;
 			}
 
+			var arg = SimplifyQueryableCasting(methodCall.Arguments[0]);
+
 			switch (methodCall.Method.Name)
 			{
 				case nameof(Queryable.AsQueryable):
-				{
-					var arg = SimplifyQueryableCasting(methodCall.Arguments[0]);
-
-					if (arg is MethodCallExpression { IsQueryable: true, Method.Name: nameof(Queryable.AsQueryable) or nameof(Enumerable.AsEnumerable) } subQueryable)
-					{
-						arg = subQueryable.Arguments[0];
-					}
-
-					var newMethodCall = methodCall.Update(methodCall.Object, [arg]);
-					return newMethodCall;
-				}
-
 				case nameof(Enumerable.AsEnumerable):
-				{
-					var arg = SimplifyQueryableCasting(methodCall.Arguments[0]);
 					return arg;
+			}
+
+			if (!ReferenceEquals(arg, methodCall.Arguments[0]))
+			{
+				var parameters = methodCall.Method.GetParameters();
+				if (parameters.Length > 0 && !parameters[0].ParameterType.IsAssignableFrom(arg.Type))
+				{
+					arg = BuildExpressionUtils.EnsureEnumerableType(arg, parameters[0].ParameterType);
 				}
+
+				return methodCall.Update(methodCall.Object, [arg, ..methodCall.Arguments.Skip(1)]);
 			}
 
 			return expression;
@@ -442,8 +440,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			body = SimplifyQueryableCasting(body);
 
-			Expression[] arguments = [..methodCall.Arguments.Take(sequenceExpressionIndex).Select(a => a.Unwrap()), body, ..methodCall.Arguments.Skip(sequenceExpressionIndex + 1).Select(a => a.Unwrap())];
-
 			// Reuse the resolved MethodInfo directly — name-based lookup via Expression.Call(Type, name, …)
 			// is ambiguous when a method has both a specialized non-generic overload and a generic one
 			// (e.g. string.Concat(IEnumerable<string?>) vs. string.Concat<T>(IEnumerable<T>)).
@@ -455,6 +451,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					: [sequenceElementType, resultType];
 				aggregationMethod = aggregationMethod.GetGenericMethodDefinition().MakeGenericMethod(typeArguments);
 			}
+
+			var methodParameters = aggregationMethod.GetParameters();
+			if (sequenceExpressionIndex < methodParameters.Length
+				&& !methodParameters[sequenceExpressionIndex].ParameterType.IsAssignableFrom(body.Type))
+			{
+				body = BuildExpressionUtils.EnsureEnumerableType(body, methodParameters[sequenceExpressionIndex].ParameterType);
+			}
+
+			Expression[] arguments = [..methodCall.Arguments.Take(sequenceExpressionIndex).Select(a => a.Unwrap()), body, ..methodCall.Arguments.Skip(sequenceExpressionIndex + 1).Select(a => a.Unwrap())];
 
 			var aggregationBody = Expression.Call(aggregationMethod, arguments);
 
@@ -536,6 +541,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						}
 					}
 
+					ReplaceInChain(chain, current, root);
 					current = root;
 					continue;
 				}
@@ -582,16 +588,52 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					root = root.UnwrapConvert();
 
-					if (chain?.Count > 0)
-					{
-						chain[0] = (MethodCallExpression)chain[0].Replace(current, root);
-					}
+					ReplaceInChain(chain, current, root);
 
 					current = root;
 					continue;
 				}
 
 				break;
+			}
+
+			static void ReplaceInChain(List<MethodCallExpression>? chain, Expression oldExpr, Expression newExpr)
+			{
+				if (chain is not { Count: > 0 })
+					return;
+
+				var hops   = new int[chain.Count];
+				var walker = (Expression)chain[0];
+				var depth  = 0;
+				for (var i = 0; i < chain.Count; i++)
+				{
+					while (walker is MethodCallExpression mc && mc != chain[i])
+					{
+						walker = mc.Arguments[0];
+						depth++;
+					}
+
+					hops[i] = walker == chain[i] ? depth : -1;
+				}
+
+				chain[0] = (MethodCallExpression)chain[0].Replace(oldExpr, newExpr);
+
+				walker = chain[0];
+				depth  = 0;
+				for (var i = 1; i < chain.Count; i++)
+				{
+					if (hops[i] < 0)
+						continue;
+
+					while (depth < hops[i] && walker is MethodCallExpression mc)
+					{
+						walker = mc.Arguments[0];
+						depth++;
+					}
+
+					if (depth == hops[i] && walker is MethodCallExpression updated)
+						chain[i] = updated;
+				}
 			}
 
 			if (contextRef == null)
@@ -719,7 +761,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else if (method is { IsQueryable: true, Method.Name: nameof(Queryable.AsQueryable) or nameof(Enumerable.AsEnumerable) })
 					{
-						buildRoot = method.Arguments[0];
+						// Pass-through cast; keep buildRoot at the underlying sequence or active fallback boundary.
 					}
 					else
 					{
