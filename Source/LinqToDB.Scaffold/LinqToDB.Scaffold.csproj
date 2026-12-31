@@ -7,7 +7,7 @@
 
 	<ItemGroup>
 		<!--Same as LinqToDB.csproj: $(BaselineVersion) still ships these. Drop once a released baseline no longer carries them.-->
-		<PackageValidationBaselineFrameworkToIgnore Include="net8.0;net9.0" />
+		<PackageValidationBaselineFrameworkToIgnore Include="net462;net8.0;net9.0" />
 	</ItemGroup>
 
 	<PropertyGroup Label="Nuget">

@@ -1364,7 +1364,7 @@ namespace Tests.xUpdate
 			ErrorMessage = "Cannot calculate with different decimals: Decimal(6,2) != Decimal(22,9)",
 			Details = "YDB rejects arithmetic on operands with mismatched decimal facets. Fixable by aligning precision and scale, postponed.")]
 		[ActiveIssue(Configuration = ProviderName.Sybase, ErrorMessage = "Null value is not allowed in BIT TYPE",
-			Details = "unvalidated: ProviderName.Sybase is the netfx-only native provider, so this case does not exist on net10.0 and the declared failure is carried over from the gate's own prose rather than harvested.")]
+			Details = "unvalidated: ProviderName.Sybase is the netfx-only native provider, so this case does not exist on .NET and the declared failure is carried over from the gate's own prose rather than harvested.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/321")]
 		public void UpdateArithmeticOperationOrder([DataSources(ProviderName.DB2, TestProvName.AllInformix, TestProvName.AllFirebird)] string context)
 		{
