@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
@@ -25,14 +26,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			var collectionSelector = SequenceHelper.GetArgumentLambda(methodCall, "collectionSelector") ??
 			                         SequenceHelper.GetArgumentLambda(methodCall, "selector");
 
+			var selector       = SequenceHelper.GetArgumentLambda(methodCall, "selector");
+			var resultSelector = SequenceHelper.GetArgumentLambda(methodCall, "resultSelector");
+
+			var outerJoin = collectionSelector == null
+				? null
+				: OuterJoinCollection.Find(builder, sequence, collectionSelector);
+
+			if (outerJoin != null)
+			{
+				var source = new ContextRefExpression(typeof(IQueryable<>).MakeGenericType(genericArguments[0]), new SourceAnchorContext(sequence));
+				var lifted = outerJoin.Lift(sequence.MappingSchema, source, resultSelector, genericArguments[^1]);
+
+				if (lifted != null)
+					return builder.TryBuildSequence(new BuildInfo(buildInfo, lifted));
+			}
+
 			if (collectionSelector == null)
 			{
 				var param            = Expression.Parameter(genericArguments[0], "source");
 				collectionSelector   = Expression.Lambda(Expression.Convert(param, typeof(IEnumerable<>).MakeGenericType(genericArguments[1])), param);
 			}
-
-			var selector       = SequenceHelper.GetArgumentLambda(methodCall, "selector");
-			var resultSelector = SequenceHelper.GetArgumentLambda(methodCall, "resultSelector");
 
 			sequence = new SubQueryContext(sequence);
 
@@ -56,6 +70,46 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (collectionResult.BuildContext == null)
 				return collectionResult;
+
+			var keepsDefaultRow = false;
+
+			// an operator hides the outer join, so the collection has to return the default row itself, unless it drops that row
+			if (outerJoin != null
+				&& collectionInfo is { IsOuterJoinRequested: true, JoinType: not (JoinType.Left or JoinType.Right or JoinType.Full) }
+				&& SequenceHelper.GetDefaultIfEmptyContext(collectionResult.BuildContext) == null)
+			{
+				if (outerJoin.IsRightOrFull)
+					return BuildSequenceResult.Error(methodCall, outerJoin.HiddenJoinError);
+
+				var defaultRowInfo = new BuildInfo(sequence, expr, new SelectQuery())
+				{
+					CreateSubQuery    = true,
+					SourceCardinality = SourceCardinality.Many,
+					KeepsDefaultRow   = true,
+				};
+
+				var tagLines   = builder.Tag?.Lines.Count          ?? 0;
+				var extensions = builder.SqlQueryExtensions?.Count ?? 0;
+
+				var defaultRowResult = builder.TryBuildJoinedSequence(defaultRowInfo, out var defaultRowOrderBy);
+
+				if (defaultRowResult.BuildContext == null)
+					return defaultRowResult;
+
+				// the first build has recorded the query tags and hints of the collection already
+				builder.Tag?.Lines.RemoveRange(tagLines, builder.Tag.Lines.Count - tagLines);
+				builder.SqlQueryExtensions?.RemoveRange(extensions, builder.SqlQueryExtensions.Count - extensions);
+
+				keepsDefaultRow = defaultRowInfo.DefaultRowJoin is not { } defaultRowJoin
+					|| !OuterJoinDefaultRow.IsDropped(builder, sequence.SelectQuery, defaultRowResult.BuildContext.SelectQuery, defaultRowJoin);
+
+				if (keepsDefaultRow)
+				{
+					collectionInfo    = defaultRowInfo;
+					collectionResult  = defaultRowResult;
+					collectionOrderBy = defaultRowOrderBy;
+				}
+			}
 
 			builder.AppendJoinedOrderBy(collectionOrderBy, joinedFirst: collectionInfo.JoinType is JoinType.Right);
 
@@ -114,7 +168,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (resultSelector == null)
 			{
-				resultExpression = expanded;
+				// a null check of the default row is right only inside the collection
+				resultExpression = keepsDefaultRow ? new ContextRefExpression(collection.ElementType, collection) : expanded;
 			}
 			else
 			{
@@ -125,7 +180,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			var context = new SelectContext(sequence.TranslationModifier, buildInfo.Parent, builder, resultSelector == null ? collection : null, resultExpression, sequence.SelectQuery, buildInfo.IsSubQuery);
+			var context = new SelectContext(sequence.TranslationModifier, buildInfo.Parent, builder, resultSelector == null && !keepsDefaultRow ? collection : null, resultExpression, sequence.SelectQuery, buildInfo.IsSubQuery);
 			context.SetAlias(collectionSelector.Parameters[0].Name);
 
 			string? collectionAlias = null;
@@ -148,7 +203,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (buildInfo.Parent == null && !builder.IsSupportedSubquery(sequence, collection, loadedSeparately: false, out var errorMessage))
 			{
 				collection.Detach();
-				return BuildSequenceResult.Error(methodCall, errorMessage);
+				return BuildSequenceResult.Error(methodCall, keepsDefaultRow ? outerJoin!.HiddenJoinError + " " + errorMessage : errorMessage);
 			}
 
 			snapshot.Accept();

@@ -191,6 +191,10 @@
 			"Implicit eager loading is not allowed (LinqOptions.ImplicitCollectionLoading = Throw): a collection was projected without an explicit eager-load request. "
 			+ "To allow it, request the load explicitly with LoadWith()/ThenLoad(), or opt the whole query in with WithUnionLoadStrategy()/WithKeyedLoadStrategy()/WithSeparateLoadStrategy() — or set ImplicitCollectionLoading = Allow to turn the guard off.";
 
+		public const string Error_OuterJoin_HiddenByOperator =
+			"The outer join of '{0}' cannot be kept when '{1}' follows it inside a SelectMany collection. "
+			+ "Apply '{1}' before '{0}', or to the result of the join, if that is what the query has to return.";
+
 		public const string Error_Cte_OuterReference =
 			"A common table expression cannot reference the query it is used in. "
 			+ "Call AsCte() before any operator that refers to the outer query, or remove it.";

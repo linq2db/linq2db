@@ -22,12 +22,6 @@ type private FreeVarMarker =
     static member Get<'T> (index: int) : 'T =
         raise (NotSupportedException(sprintf "F# free variable marker %d was not substituted" index))
 
-/// Signals that the chained-group-join flatten produced a tree still referencing the outer element, i.e. the
-/// rewrite is wrong rather than the input unsupported. Excluded from the decline handler on purpose: a decline
-/// leaves the un-flattened shape in place, which renders as INNER JOIN LATERAL and drops rows silently.
-type private FlattenInvariantException(message: string) =
-    inherit InvalidOperationException(message)
-
 /// Rewrites F#-specific expression-tree shapes the core translator does not understand:
 ///   * reduces the F# quotation machinery a captured-variable lambda compiles to -
 ///       LeafExpressionConverter.QuotationToLambdaExpression(SubstHelper(quotation, freeVars, capturedValues))
@@ -35,11 +29,6 @@ type private FlattenInvariantException(message: string) =
 ///     the plain `Quote(lambda)` a C# `y => ...` would emit, with the free vars replaced by the captured outer
 ///     value-expressions. Without this the translator's UnwrapLambda casts the raw MethodCallExpression to
 ///     LambdaExpression and throws (issue #1813).
-///   * flattens the nested bind F# emits for chained `groupJoin ... into g; for x in g.DefaultIfEmpty()` -
-///       X.SelectMany(a => a.grp.DefaultIfEmpty().GroupJoin(...).tail, (a, r) => r)
-///     into the flat C#-equivalent chain X.SelectMany(a => a.grp.DefaultIfEmpty(), (a, x) => new(a, x)).GroupJoin(...).tail
-///     so the leading DefaultIfEmpty becomes a LEFT JOIN instead of being buried in a correlated subquery
-///     (rendered as INNER JOIN LATERAL, dropping rows, or untranslatable without LATERAL) - issue #1813.
 ///   * inlines the unnecessary block F# emits for record construction
 ///       { var x = expr1; new type(x, expr2) }  ->  new type(expr1, expr2)
 ///   * turns an F# record-copy update (`q.Update(p, fun r -> { r with Field = v })`) into the explicit
@@ -253,145 +242,11 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
                     Some (Expression.Quote(this.Visit lam))
             // Fail safe: any unexpected shape/evaluation surprise leaves the node untouched (no worse than
             // before this rewrite existed), so only genuinely-matching F# quotation predicates are transformed.
-            // A flatten-invariant violation raised by the nested Visit is not such a surprise - it must stay
-            // loud, exactly as it does when the flatten runs outside a quotation reduction.
-            with
-            | :? FlattenInvariantException -> reraise()
-            | _                            -> None
-
-    // Unwrap a Quote'd lambda argument (Queryable methods) or return a bare lambda (Enumerable methods).
-    member private _.AsLambda (e: Expression) : LambdaExpression =
-        match e with
-        | :? UnaryExpression as u when u.NodeType = ExpressionType.Quote -> u.Operand :?> LambdaExpression
-        | :? LambdaExpression as l                                       -> l
-        | other                                                          -> other :?> LambdaExpression
-
-    // Flatten the nested bind F# emits for chained `groupJoin ... into g; for x in g.DefaultIfEmpty()`:
-    //   X.SelectMany(a => a.<grp>.DefaultIfEmpty().GroupJoin(...).<tail>, (a, r) => r)
-    // becomes the flat, C#-equivalent chain
-    //   X.SelectMany(a => a.<grp>.DefaultIfEmpty(), (a, x) => AnonObj(a, x)).GroupJoin(...).<tail>
-    // so the leading DefaultIfEmpty translates to a LEFT JOIN instead of being buried in a correlated
-    // enumerable subquery (which linq2db renders as INNER JOIN LATERAL - dropping unmatched rows - or cannot
-    // translate at all on providers without LATERAL). The hoisted tail operators, which F# emits as
-    // Enumerable.* over the group, are re-expressed as Queryable.* so they translate at the top level. One
-    // level per call; the visitor re-processes the result, so N chained joins normalize recursively (#1813).
-    member private this.TryFlattenNestedGroupJoin (node: MethodCallExpression) : Expression option =
-        if node.Method.Name <> "SelectMany" || node.Arguments.Count <> 3 then None
-        else
-        try
-            let res = this.AsLambda node.Arguments.[2]
-            // result selector must be the identity `(a, r) => r` (F#'s `for x in g.DefaultIfEmpty()` bind)
-            if res.Parameters.Count <> 2 || not (obj.ReferenceEquals(res.Body, res.Parameters.[1])) then None
-            else
-                let source = node.Arguments.[0]
-                let coll   = this.AsLambda node.Arguments.[1]
-                let a      = coll.Parameters.[0]
-
-                let rec findGj (e: Expression) : MethodCallExpression option =
-                    match e with
-                    | :? MethodCallExpression as mc when mc.Arguments.Count >= 1 ->
-                        let sourcedFromA =
-                            match mc.Arguments.[0] with
-                            | :? MethodCallExpression as dfe when dfe.Method.Name = "DefaultIfEmpty" && dfe.Arguments.Count >= 1 ->
-                                match dfe.Arguments.[0] with
-                                | :? MemberExpression as me -> obj.ReferenceEquals(me.Expression, a)
-                                | _                         -> false
-                            | _ -> false
-                        if mc.Method.Name = "GroupJoin" && mc.Arguments.Count = 5 && sourcedFromA then Some mc
-                        else findGj mc.Arguments.[0]
-                    | _ -> None
-
-                match findGj coll.Body with
-                | None -> None
-                | Some g ->
-                    let leftJoinSeq = g.Arguments.[0]                          // a.<member>.DefaultIfEmpty()
-                    let xType       = g.Method.GetGenericArguments().[0]       // element of leftJoinSeq
-                    let x           = Expression.Parameter(xType, "x")
-                    // The pair always carries exactly two fields, but a.Type's own arity grows with the number of
-                    // range variables in scope (F# widens AnonymousObject`2 to `4, `6, ... from the third chained
-                    // join onwards), so re-close the two-argument definition from the same assembly rather than
-                    // a.Type's. Closing a.Type's own definition over two arguments throws for any wider arity,
-                    // which the handler below swallows - leaving the un-flattened shape that #1813 is about.
-                    let pairDef     =
-                        let d = a.Type.GetGenericTypeDefinition()
-                        if d.GetGenericArguments().Length = 2 then d
-                        else d.Assembly.GetType((nonNull d.FullName).Substring(0, (nonNull d.FullName).LastIndexOf '`') + "`2") |> nonNull
-                    let pairType    = pairDef.MakeGenericType([| a.Type; xType |])
-                    let pairCtor    = pairType.GetConstructors() |> Array.find (fun c -> c.GetParameters().Length = 2)
-
-                    let flatMethod  = Methods.Queryable.SelectManyProjection.MakeGenericMethod(a.Type, xType, pairType)
-                    let collLambda  = Expression.Lambda(leftJoinSeq, [| a |])
-                    let resLambda   = Expression.Lambda(Expression.New(pairCtor, [| (a :> Expression); (x :> Expression) |]), [| a; x |])
-                    let flatSM      = Expression.Call(flatMethod, source, Expression.Quote collLambda, Expression.Quote resLambda) :> Expression
-
-                    // rebuild the GroupJoin over the pair sequence as Queryable, remapping a -> p.Item1, x -> p.Item2
-                    let p           = Expression.Parameter(pairType, "p")
-                    let pItem1      = Expression.Property(p, "Item1") :> Expression
-                    let pItem2      = Expression.Property(p, "Item2") :> Expression
-                    let ko          = this.AsLambda g.Arguments.[2]
-                    let ki          = this.AsLambda g.Arguments.[3]
-                    let kr          = this.AsLambda g.Arguments.[4]
-                    let ko'         = Expression.Lambda(ko.Body.Replace(a, pItem1).Replace(ko.Parameters.[0], pItem2), [| p |])
-                    let kr'         = Expression.Lambda(kr.Body.Replace(a, pItem1).Replace(kr.Parameters.[0], pItem2), [| p; kr.Parameters.[1] |])
-                    let gjArgs      = g.Method.GetGenericArguments()
-                    let gjMethod    = Methods.Queryable.GroupJoin.MakeGenericMethod(pairType, gjArgs.[1], gjArgs.[2], gjArgs.[3])
-                    let gPrime      = Expression.Call(gjMethod, flatSM, g.Arguments.[1], Expression.Quote ko', Expression.Quote ki, Expression.Quote kr') :> Expression
-
-                    // An unsupported operator or tail shape is an ordinary decline, so it returns None rather
-                    // than routing through the handler below.
-                    let toQueryable (mc: MethodCallExpression) (newSource: Expression) : Expression option =
-                        let def  = mc.Method.GetGenericMethodDefinition()
-                        let qDef =
-                            if   def = Methods.Enumerable.SelectManyProjection then Some Methods.Queryable.SelectManyProjection
-                            elif def = Methods.Enumerable.SelectManySimple     then Some Methods.Queryable.SelectManySimple
-                            elif def = Methods.Enumerable.GroupJoin            then Some Methods.Queryable.GroupJoin
-                            elif def = Methods.Enumerable.Select               then Some Methods.Queryable.Select
-                            elif def = Methods.Enumerable.Where                then Some Methods.Queryable.Where
-                            else None
-                        qDef |> Option.map (fun qDef ->
-                            let qMethod = qDef.MakeGenericMethod(mc.Method.GetGenericArguments())
-                            let args    =
-                                [| for i in 0 .. mc.Arguments.Count - 1 ->
-                                     if i = 0 then newSource
-                                     else match mc.Arguments.[i] with
-                                          | :? LambdaExpression as l -> Expression.Quote l :> Expression
-                                          | other                    -> other |]
-                            Expression.Call(qMethod, args) :> Expression)
-
-                    let rec requery (e: Expression) : Expression option =
-                        if obj.ReferenceEquals(e, g) then Some gPrime
-                        else
-                            match e with
-                            | :? MethodCallExpression as mc when mc.Arguments.Count >= 1 ->
-                                requery mc.Arguments.[0] |> Option.bind (toQueryable mc)
-                            | _ -> None
-
-                    // Only ko/kr are remapped off a; the inner sequence and any hoisted tail lambda are re-quoted
-                    // verbatim, so a correlated one carries a above the lambda that bound it (#5790), reaching
-                    // the translator as "'_arg1.Item1.Id' could not be converted to SQL". flatSM's own lambdas
-                    // still bind a, hence the comparison against its count rather than zero.
-                    match requery coll.Body with
-                    | None           -> None
-                    | Some flattened ->
-                        let countA (e: Expression) = e.GetCount(a, (fun v n -> obj.ReferenceEquals(n, v)))
-                        if countA flattened <> countA flatSM then
-                            raise (FlattenInvariantException
-                                       "F# chained group join could not be flattened: the group join's inner sequence or a hoisted tail operator is correlated to the outer element. See https://github.com/linq2db/linq2db/issues/5790")
-
-                        Some (this.Visit flattened)
-        // Stays broad: AsLambda's cast and the pair-type construction still signal an unsupported shape by
-        // throwing (a non-lambda argument, a non-generic outer element). It therefore also swallows a genuine
-        // rewrite bug, whose fallback here is the un-flattened INNER JOIN LATERAL shape - silent row loss.
-        with
-        | :? FlattenInvariantException -> reraise()
-        | _                            -> None
+            with _ -> None
 
     override this.VisitMethodCall(node: MethodCallExpression) =
         match this.TryReduceFSharpQuotation node with
         | Some reduced -> reduced
-        | None ->
-        match this.TryFlattenNestedGroupJoin node with
-        | Some flattened -> flattened
         | None ->
             let visited = base.VisitMethodCall node
             match visited with

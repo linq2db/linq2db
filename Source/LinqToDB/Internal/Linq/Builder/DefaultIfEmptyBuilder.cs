@@ -85,7 +85,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var defaultValue = methodCall.Arguments.Count == 1 ? null : methodCall.Arguments[1].Unwrap();
 
 			// Generating LEFT JOIN from one record resultset
-			if (buildInfo.SourceCardinality == SourceCardinality.Unknown || (defaultValue != null && buildInfo.SourceCardinality.HasFlag(SourceCardinality.Zero)))
+			if (buildInfo.KeepsDefaultRow || buildInfo.SourceCardinality == SourceCardinality.Unknown || (defaultValue != null && buildInfo.SourceCardinality.HasFlag(SourceCardinality.Zero)))
 			{
 				var sequenceResult = builder.TryBuildSequence(new BuildInfo(buildInfo, methodCall.Arguments[0], new SelectQuery()));
 				if (sequenceResult.BuildContext == null)
@@ -93,7 +93,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var sequence = sequenceResult.BuildContext;
 
-				defaultValue ??= Expression.Default(methodCall.Method.GetGenericArguments()[0]);
+				var elementType = methodCall.Method.GetGenericArguments()[0];
+				var isNullRow   = defaultValue == null && elementType.IsNullableOrReferenceType;
+
+				defaultValue ??= Expression.Default(elementType);
 
 				var defaultValueContext = new SelectContext(
 					builder.GetTranslationModifier(),
@@ -108,6 +111,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				var joinedTable = new SqlJoinedTable(JoinType.Left, sequence.SelectQuery, "d", false);
 
 				subqueryContext.SelectQuery.From.Tables[0].Joins.Add(joinedTable);
+				buildInfo.SetDefaultRowJoin(joinedTable);
 
 				var defaultRef = new ContextRefExpression(defaultValueContext.ElementType, defaultValueContext);
 
@@ -127,9 +131,14 @@ namespace LinqToDB.Internal.Linq.Builder
 					defaultValue: null,
 					isNullValidationDisabled: false);
 
+				var defaultIfEmptyRef = new ContextRefExpression(defaultIfEmptyContext.ElementType, defaultIfEmptyContext);
+
+				// the context reads the members of a missing row as null
+				if (buildInfo.KeepsDefaultRow && isNullRow)
+					return BuildSequenceResult.FromContext(new SubQueryContext(new SelectContext(buildInfo.Parent, defaultIfEmptyRef, subqueryContext, buildInfo.IsSubQuery)));
+
 				var notNullConditions = defaultIfEmptyContext.GetNotNullConditions();
 
-				var defaultIfEmptyRef = new ContextRefExpression(defaultIfEmptyContext.ElementType, defaultIfEmptyContext);
 				var defaultRefExpr    = (Expression)defaultRef;
 				if (defaultRefExpr.Type != defaultIfEmptyRef.Type)
 				{
@@ -156,6 +165,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (buildResult.BuildContext == null)
 					return buildResult;
 				var sequence = buildResult.BuildContext;
+
+				buildInfo.RequestOuterJoin();
 
 				return BuildSequenceResult.FromContext(new DefaultIfEmptyContext(buildInfo.Parent, sequence, sequence, defaultValue, false));
 			}

@@ -359,9 +359,7 @@ let JoinPredicateOverStringProjectedRangeVariable(db : IDataContext) =
     Assert.That(result[1], Is.EqualTo( ("other", null) ) )
 
 // Regression pin: THREE chained groupJoin/DefaultIfEmpty blocks. From the third join onwards F# widens the
-// accumulated element from AnonymousObject`2 to `4, so a flatten that re-closes the outer element's own
-// generic definition over two arguments throws and silently leaves the un-flattened shape - which drops
-// unmatched rows on providers with LATERAL and does not translate at all on those without.
+// accumulated element from AnonymousObject`2 to `4.
 let ThreeChainedGroupJoinsKeepUnmatchedRows(db : IDataContext) =
     use table1 = db.CreateLocalTable<TradeValid>()
     use table2 = db.CreateLocalTable<NominationValid>()
@@ -405,9 +403,7 @@ let ThreeChainedGroupJoinsKeepUnmatchedRows(db : IDataContext) =
     Assert.That(actual, Is.EqualTo "1-1-0-2,1-4-0-2,2-0-2-3,2-0-3-3,3-0-0-0,4-3-4-0")
 
 // ThreeChainedGroupJoinsKeepUnmatchedRows's chain with the third groupJoin replaced by a plain inner `join`. The trailing join puts a further
-// range variable in scope, so F# re-projects the accumulated element instead of passing it through, the
-// flatten declines the shape, and the second DefaultIfEmpty is emitted as an INNER JOIN - silently dropping
-// the rows it should have kept. Gated on #5794.
+// range variable in scope, so F# re-projects the accumulated element instead of passing it through (#5794).
 let ChainedGroupJoinsFollowedByInnerJoin(db : IDataContext) =
     use table1 = db.CreateLocalTable<TradeValid>()
     use table2 = db.CreateLocalTable<NominationValid>()
@@ -449,9 +445,7 @@ let ChainedGroupJoinsFollowedByInnerJoin(db : IDataContext) =
 
 // ChainedGroupJoinDeliveryThenReceipt's chain with the second groupJoin's INNER SEQUENCE correlated to the outer range variable
 // (`.Where(fun z -> z.Id > tr.Id)` reads tr). Queryable.GroupJoin's inner is a plain sequence with no
-// lambda slot to bind the outer element, so the flatten cannot express the shape: it hoists the group
-// join above the SelectMany while passing the inner sequence through unchanged, leaving a reference to
-// an element that is no longer in scope. Gated on #5790.
+// lambda slot to bind the outer element (#5790).
 let ChainedGroupJoinWithCorrelatedInnerSequence(db : IDataContext) =
     use table1 = db.CreateLocalTable<TradeValid>()
     use table2 = db.CreateLocalTable<NominationValid>()
@@ -484,30 +478,184 @@ let ChainedGroupJoinWithCorrelatedInnerSequence(db : IDataContext) =
     // has to reach the SQL for the assertion to hold, and both joins still have to stay LEFT.
     Assert.That(encodeJoins result, Is.EqualTo "1-1-0,1-4-0,2-0-3,3-0-0,4-3-0")
 
-// F# on net462 cannot resolve the arity of `System.Action` at a constructor application (FS1124), so
-// the parameterless one is named once here, in type position, where the resolution is unambiguous.
-type private VoidAction = System.Action
+[<Table("LeftJoinCustomer")>]
+type JoinCustomer =
+    { [<PrimaryKey>]
+      Id: int }
 
-// ChainedGroupJoinWithCorrelatedInnerSequence is [ActiveIssue]-gated and so never runs, leaving the flatten's fail-loud refusal itself
-// unexecuted. This pins the refusal, so downgrading the invariant back to a silent decline is caught.
-// Delete together with the gate when #5790 is fixed.
-let ChainedGroupJoinWithCorrelatedInnerSequenceIsRefused(db : IDataContext) =
-    use table1 = db.CreateLocalTable<TradeValid>()
-    use table2 = db.CreateLocalTable<NominationValid>()
+[<Table("LeftJoinOrder")>]
+type JoinOrder =
+    { [<PrimaryKey>]
+      Id: int
+      [<Column>]
+      CustomerId: int }
+
+[<Table("LeftJoinOrderLine")>]
+type JoinOrderLine =
+    { [<PrimaryKey>]
+      Id: int
+      [<Column>]
+      OrderId: int }
+
+let private orderKey (o: JoinOrder | null) = match o with | null -> 0 | oo -> oo.Id
+let private lineKey (l: JoinOrderLine | null) = match l with | null -> 0 | ll -> ll.Id
+
+let private encodeRows (rows: string[]) =
+    rows
+    |> Array.sort
+    |> String.concat ","
+
+// Customer 3 has no order, orders 2 and 3 have no line: every left join below has a row without a match.
+type private CustomerOrders(db : IDataContext) =
+    let customers = db.CreateLocalTable<JoinCustomer>([| {JoinCustomer.Id=1}; {JoinCustomer.Id=2}; {JoinCustomer.Id=3} |])
+    let orders = db.CreateLocalTable<JoinOrder>([| {JoinOrder.Id=1; CustomerId=1}; {JoinOrder.Id=2; CustomerId=1}; {JoinOrder.Id=3; CustomerId=2} |])
+    let lines = db.CreateLocalTable<JoinOrderLine>([| {JoinOrderLine.Id=1; OrderId=1}; {JoinOrderLine.Id=2; OrderId=1} |])
+
+    interface System.IDisposable with
+        member _.Dispose() =
+            lines.Dispose()
+            orders.Dispose()
+            customers.Dispose()
+
+let TwoLeftOuterJoins(db : IDataContext) =
+    use _ = new CustomerOrders(db)
 
     let query = query {
-        for tr in db.GetTable<TradeValid>() do
-        groupJoin n_del in db.GetTable<NominationValid>()
-            on ((tr.DealNumber,tr.ParcelGroupID, tr.ParcelID) = (n_del.DeliveryDealNumber, n_del.DeliveryParcelGroup, n_del.DeliveryParcelID)) into n_del_g
-        for x in n_del_g.DefaultIfEmpty() do
-        groupJoin n_rec in db.GetTable<NominationValid>().Where(fun z -> z.Id > tr.Id)
-            on ((tr.DealNumber,tr.ParcelGroupID, tr.ParcelID) = (n_rec.ReceiptDealNumber, n_rec.ReceiptParcelGroup, n_rec.ReceiptParcelID)) into n_rec_g
-        for y in n_rec_g.DefaultIfEmpty() do
-        sortBy tr.Id
-        yield (tr, x, y)
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os do
+        leftOuterJoin l in db.GetTable<JoinOrderLine>() on (o.Id = l.OrderId) into ls
+        for l in ls do
+        select (c, o, l)
     }
 
-    Assert.That(
-        VoidAction(fun () -> query.Take(90) |> Seq.toArray |> ignore),
-        Throws.InstanceOf<System.InvalidOperationException>().And.Message.Contains("5790"))
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (c, o, l) -> sprintf "%d-%d-%d" c.Id (orderKey o) (lineKey l))
+        |> encodeRows
 
+    Assert.That(actual, Is.EqualTo "1-1-1,1-1-2,1-2-0,2-3-0,3-0-0")
+
+let LeftOuterJoinThenJoin(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os do
+        join d in db.GetTable<JoinCustomer>() on (c.Id = d.Id)
+        select (d, o)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (d, o) -> sprintf "%d-%d" d.Id (orderKey o))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1,1-2,2-3,3-0")
+
+let ThreeLeftOuterJoins(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os do
+        leftOuterJoin l in db.GetTable<JoinOrderLine>() on (o.Id = l.OrderId) into ls
+        for l in ls do
+        leftOuterJoin p in db.GetTable<JoinOrder>() on (l.Id = p.Id) into ps
+        for p in ps do
+        select (c, o, l, p)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (c, o, l, p) -> sprintf "%d-%d-%d-%d" c.Id (orderKey o) (lineKey l) (orderKey p))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1-1-1,1-1-2-2,1-2-0-0,2-3-0-0,3-0-0-0")
+
+let LeftOuterJoinsAroundJoin(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os do
+        leftOuterJoin l in db.GetTable<JoinOrderLine>() on (o.Id = l.OrderId) into ls
+        for l in ls do
+        join d in db.GetTable<JoinCustomer>() on (c.Id = d.Id)
+        leftOuterJoin p in db.GetTable<JoinOrder>() on (c.Id = p.CustomerId) into ps
+        for p in ps do
+        select (d, o, l, p)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (d, o, l, p) -> sprintf "%d-%d-%d-%d" d.Id (orderKey o) (lineKey l) (orderKey p))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1-1-1,1-1-1-2,1-1-2-1,1-1-2-2,1-2-0-1,1-2-0-2,2-3-0-3,3-0-0-0")
+
+let TwoLeftOuterJoinsReadWithDefaultIfEmpty(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os.DefaultIfEmpty() do
+        leftOuterJoin p in db.GetTable<JoinOrder>() on (c.Id = p.CustomerId) into ps
+        for p in ps.DefaultIfEmpty() do
+        select (c, o, p)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (c, o, p) -> sprintf "%d-%d-%d" c.Id (orderKey o) (orderKey p))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1-1,1-1-2,1-2-1,1-2-2,2-3-3,3-0-0")
+
+let SortByBetweenLeftOuterJoins(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        leftOuterJoin o in db.GetTable<JoinOrder>() on (c.Id = o.CustomerId) into os
+        for o in os do
+        sortBy c.Id
+        leftOuterJoin l in db.GetTable<JoinOrderLine>() on (o.Id = l.OrderId) into ls
+        for l in ls do
+        select (c, o, l)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (c, o, l) -> sprintf "%d-%d-%d" c.Id (orderKey o) (lineKey l))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1-1,1-1-2,1-2-0,2-3-0,3-0-0")
+
+let LeftJoinExtensionThenJoin(db : IDataContext) =
+    use _ = new CustomerOrders(db)
+
+    let query = query {
+        for c in db.GetTable<JoinCustomer>() do
+        for o in db.GetTable<JoinOrder>().LeftJoin(fun o -> o.CustomerId = c.Id) do
+        join d in db.GetTable<JoinCustomer>() on (c.Id = d.Id)
+        select (d, o)
+    }
+
+    let actual =
+        query
+        |> Seq.toArray
+        |> Array.map (fun (d, o) -> sprintf "%d-%d" d.Id (orderKey o))
+        |> encodeRows
+
+    Assert.That(actual, Is.EqualTo "1-1,1-2,2-3,3-0")
