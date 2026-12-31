@@ -4173,7 +4173,24 @@ namespace LinqToDB.Internal.Linq.Builder
 				case ExpressionType.AddChecked     : translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "+", r, Precedence.Additive), node); break;
 				case ExpressionType.And            : translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "&", r, Precedence.Bitwise),        node); break;
 				case ExpressionType.Divide         : translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "/", r, Precedence.Multiplicative), node); break;
-				case ExpressionType.ExclusiveOr    : translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "^", r, Precedence.Bitwise),        node); break;
+				case ExpressionType.ExclusiveOr    :
+					// Boolean XOR is inequality, including three-valued XOR over bool?.
+					// Bitwise ^ is invalid or wrongly parenthesized for predicates on several providers.
+					if (node.Left.Type.UnwrapNullableType() == typeof(bool)
+						&& node.Right.Type.UnwrapNullableType() == typeof(bool))
+					{
+						translated = CreatePlaceholder(
+							new SqlSearchCondition(
+								false,
+								canBeUnknown: null,
+								new SqlPredicate.ExprExpr(l, SqlPredicate.Operator.NotEqual, r, unknownAsValue: null)),
+							node);
+					}
+					else
+					{
+						translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "^", r, Precedence.Bitwise), node);
+					}
+					break;
 				case ExpressionType.Modulo         : translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "%", r, Precedence.Multiplicative), node); break;
 				case ExpressionType.Multiply       :
 				case ExpressionType.MultiplyChecked: translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "*", r, Precedence.Multiplicative), node); break;
