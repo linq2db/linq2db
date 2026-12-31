@@ -351,6 +351,7 @@ What the types cannot express is checked when the query is translated, before an
 
 - A function or clause the current database does not support, e.g. `NTH_VALUE is not supported by current provider.` on SQL Server, or `KEEP clause is not supported by current provider.` on any database but Oracle. Some clauses are emulated rather than rejected: `Filter(...)` becomes a `CASE WHEN` inside the aggregate, and `NULLS FIRST` / `NULLS LAST` become an extra sort key.
 - A `RANGE` frame with a value offset, such as `RangeBetween.ValuePreceding(1)`, with more than one sort key, or a `RANGE` or `GROUPS` frame with a value offset and no sort key, as in `w.PartitionBy(x).GroupsBetweenValues(1, 1)`: `A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one.`
+- An explicit `Sql.NullsPosition` under a `RANGE` frame with a value offset, on a database without `NULLS FIRST` / `NULLS LAST`, may be refused when the sort key can be `NULL`, also through an outer join. The position needs an extra sort key there, and such a frame takes only one. Drop the position or use a `ROWS` frame.
 - A window function in a `where` condition: `Window functions cannot be used in search condition.` See [Filtering by a Window Function](#filtering-by-a-window-function).
 
 Two shapes compile without an ordering and are not rejected: a frame given before `OrderBy`, as in `w.PartitionBy(x).RowsBetweenValues(1, 1)` (a `RANGE` or `GROUPS` frame with a value offset is the exception above), and a `DefineWindow` window without `OrderBy` passed to a ranking function. Databases that require an ordering there get a constant stand-in, such as `ORDER BY (SELECT 1)` on SQL Server, and the others run the window unordered. Either way the rows are taken in whatever order the database reads them, so add an `OrderBy` when the result depends on it.
@@ -535,4 +536,4 @@ Not every database in the list has every function and clause. The complete pictu
 | `g.Rank(value, ...)` and the other hypothetical-set forms | Oracle, PostgreSQL |
 | `REGR_*` | Oracle, PostgreSQL, DuckDB, DB2, Access (LibRed) |
 | `Filter(...)` | all; native on PostgreSQL, DuckDB and Access (LibRed), emulated elsewhere |
-| `Sql.NullsPosition` | all; emulated where the database has no `NULLS FIRST` / `NULLS LAST` |
+| `Sql.NullsPosition` | all; emulated where the database has no `NULLS FIRST` / `NULLS LAST`, except under some `RANGE` frames with a value offset |
