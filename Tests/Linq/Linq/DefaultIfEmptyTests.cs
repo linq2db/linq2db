@@ -327,7 +327,12 @@ namespace Tests.Linq
 
 			// native Access rejects LEFT JOIN followed by INNER JOIN on the optional table
 			if (context.IsAnyOf(TestProvName.AllSQLite, TestProvName.AllDuckDB))
-				query.ToSqlQuery().Sql.ShouldNotContain("LEFT JOIN");
+			{
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldNotContain("LEFT JOIN");
+			}
 		}
 
 		[Test]
