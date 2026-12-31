@@ -79,7 +79,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void NestedFirstOrDefaultScalar1([DataSources(
-			TestProvName.AllInformix, TestProvName.AllSybase, TestProvName.AllSapHana)]
+			TestProvName.AllInformix, TestProvName.AllSybase)]
 			string context)
 		{
 			using var db = GetDataContext(context);

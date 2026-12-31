@@ -944,13 +944,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				// Predicate translation for boolean method calls. TryConvertPredicate gives a
 				// user-registered MemberTranslator (issue #5347) the first shot — so a custom
 				// Contains/Equals/etc. wins over the built-in predicate path — then falls back to
-				// the built-in translation. Must run in every build purpose that reaches this branch
-				// (not just Sql/Expression) or predicates inside generic helpers, MergeInto
-				// subqueries and EF.Core query filters survive untranslated and produce `WHERE NULL`.
+				// the built-in translation. Runs before HandleSubquery, so a predicate over a query
+				// (`list.Contains(x)`) is translated as a predicate rather than as a subquery.
+				// Only when SQL or an expression is asked for, or in Expand, which collects the keys of an
+				// eager load: the key must be the predicate, not the columns it reads, which can be a
+				// large-text column that SELECT DISTINCT refuses. Extract or SubQuery translating it would
+				// decide, ahead of the context that owns the value, which query computes it (#6326).
 				// Gated on `node.Type == typeof(bool)` so it doesn't pre-empt the
 				// ConvertSingleExpression wrapper-unwrap (e.g. `Sql.ConvertTo<string>.From(...)`) in
 				// the IsSqlOrExpression block below.
-				if (node.Type == typeof(bool) && TryConvertPredicate(node, out var translatedPredicate))
+				if (node.Type == typeof(bool) && (IsSqlOrExpression() || _buildPurpose is BuildPurpose.Expand) && TryConvertPredicate(node, out var translatedPredicate))
 					return Visit(translatedPredicate);
 
 				if (HandleSubquery(node, out var translated))
@@ -2107,10 +2110,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			if (!notNullPath.Type.IsNullableOrReferenceType)
-			{
-				notNullPath = Expression.Convert(notNullPath, typeof(Nullable<>).MakeGenericType(notNullPath.Type));
-			}
+			notNullPath = notNullPath.EnsureNullable();
 
 			var notNullExpression = Expression.NotEqual(notNullPath, Expression.Constant(null, notNullPath.Type));
 
@@ -3960,7 +3960,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (clientItems?.Count > 1)
 			{
-				var clientCondition = clientItems.Aggregate(node.NodeType == ExpressionType.AndAlso ? Expression.AndAlso : Expression.OrElse);
+				var clientCondition = clientItems.Aggregate(node.NodeType is ExpressionType.OrElse or ExpressionType.Or ? Expression.OrElse : Expression.AndAlso);
 
 				if (HandleValue(clientCondition, out var translatedValue))
 				{
@@ -4375,9 +4375,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			// predicate translation below.
 			if (BuildContext != null && TranslateMember(BuildContext, node, out var translatedMember))
 			{
-				// Outside Sql / Expression a refusal is not the last word: the operands can still be parameters of a
-				// lambda that only a later pass binds to a sequence (an association filter in an eager load, #6643).
-				// The call is kept for that pass, which translates it or reports the error itself.
+				// In Expand a refusal is not the last word: the operands can still be parameters of a lambda that only a
+				// later pass binds to a sequence (an association filter in an eager load, #6643). The call is kept for that
+				// pass, which translates it or reports the error itself.
 				if (IsSqlOrExpression() || !SequenceHelper.HasError(translatedMember))
 				{
 					result = translatedMember;

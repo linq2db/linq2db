@@ -1498,7 +1498,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefaultWithNullCheck([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{
@@ -1532,7 +1531,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefaultWithCoalesce([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{
@@ -1566,7 +1564,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefault([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{

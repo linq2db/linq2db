@@ -762,5 +762,5 @@ Still have questions left? Check out our [documentation site](https://linq2db.gi
 
 Bug reports, fixes and features are welcome. See [CONTRIBUTING.md](https://github.com/linq2db/linq2db/blob/master/CONTRIBUTING.md) for building, testing and the pull request process. Authors without write access to the repository: read *Pull requests from outside contributors* there before opening a pull request — the description has to show that you understand the problem and have verified the change, and has to state any AI assistance.
 
-### Supported by
+## Supported by
 [![JetBrains logo.](https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg)](https://jb.gg/OpenSource)
