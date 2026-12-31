@@ -880,6 +880,21 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[Test]
+		public void DistinctByOverGroupingKeepsRowsOfGroup([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderBy(g => g.Key)
+				.DistinctBy(g => g.Key)
+				.SelectMany(g => g.Select(c => c.ChildID));
+
+			AssertQuery(query);
+		}
+
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterGroupByKeepsKeyOrdering([DataSources] string context)
 		{

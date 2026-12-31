@@ -2,6 +2,7 @@
 using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlQuery;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -18,18 +19,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		protected override BuildSequenceResult BuildMethodCall(ExpressionBuilder builder, MethodCallExpression methodCall, BuildInfo buildInfo)
 		{
-			var argument = methodCall.Arguments[0];
-			if (buildInfo.Parent != null)
-			{
-				argument = SequenceHelper.MoveToScopedContext(argument, buildInfo.Parent);
-			}
-
-			var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, argument));
-			if (buildResult.BuildContext == null)
-				return buildResult;
-
-			var sequence = buildResult.BuildContext;
-
 			JoinType joinType;
 			var conditionIndex = 1;
 
@@ -52,6 +41,26 @@ namespace LinqToDB.Internal.Linq.Builder
 					};
 					break;
 			}
+
+			var argument = methodCall.Arguments[0];
+			if (buildInfo.Parent != null)
+			{
+				argument = SequenceHelper.MoveToScopedContext(argument, buildInfo.Parent);
+			}
+
+			if (joinType == JoinType.Left && buildInfo.KeepsDefaultRow)
+			{
+				var elementType = methodCall.Method.GetGenericArguments()[0];
+				var matched     = Expression.Call(Methods.Queryable.Where.MakeGenericMethod(elementType), argument, methodCall.Arguments[conditionIndex]);
+
+				return builder.TryBuildSequence(new BuildInfo(buildInfo, Expression.Call(Methods.Queryable.DefaultIfEmpty.MakeGenericMethod(elementType), matched)));
+			}
+
+			var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, argument));
+			if (buildResult.BuildContext == null)
+				return buildResult;
+
+			var sequence = buildResult.BuildContext;
 
 			buildInfo.JoinType = joinType;
 

@@ -72,5 +72,30 @@ namespace LinqToDB.Internal.Linq.Builder
 				info.IsOuterJoinRequested = true;
 		}
 
+		/// <summary>
+		/// An outer join source below returns its default row itself, instead of leaving the outer join to the <c>SelectMany</c>
+		/// that builds this sequence.
+		/// </summary>
+		public bool KeepsDefaultRow
+		{
+			get => field || SequenceInfo?.KeepsDefaultRow == true;
+			set;
+		}
+
+		/// <summary>
+		/// The join that returns the default row for <see cref="KeepsDefaultRow"/>, <see langword="null"/> when there are several of them.
+		/// </summary>
+		public SqlJoinedTable? DefaultRowJoin { get; private set; }
+
+		bool _hasDefaultRowJoin;
+
+		public void SetDefaultRowJoin(SqlJoinedTable join)
+		{
+			for (var info = this; info != null; info = info.SequenceInfo)
+			{
+				info.DefaultRowJoin     = info._hasDefaultRowJoin ? null : join;
+				info._hasDefaultRowJoin = true;
+			}
+		}
 	}
 }

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -42,10 +43,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			_isRightOrFull      = isRightOrFull;
 		}
 
-		public string RootName => _root.Method.Name;
+		public bool IsRightOrFull => _isRightOrFull;
 
-		/// <summary>The operator to name when the outer join is lost.</summary>
-		public string HidingOperatorName => (_unsupported ?? _operators.Find(HidesRoot) ?? _operators.LastOrDefault() ?? _root).Method.Name;
+		/// <summary>Names the operator that hides the outer join.</summary>
+		public string HiddenJoinError => string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_OuterJoin_HiddenByOperator, _root.Method.Name, HidingOperatorName);
+
+		string HidingOperatorName => (_unsupported ?? _operators.Find(static o => !KeepsRootVisible(o) && !IsLiftableWhere(o)) ?? _operators.LastOrDefault() ?? _root).Method.Name;
 
 		public static OuterJoinCollection? Find(ExpressionBuilder builder, IBuildContext sequence, LambdaExpression collectionSelector)
 		{
@@ -183,21 +186,45 @@ namespace LinqToDB.Internal.Linq.Builder
 			return MakeSelect(result, pair, body, resultType);
 		}
 
-		/// <summary>The operators are certain to drop the default row, so the query needs no outer join.</summary>
-		public bool IsDefaultRowDropped(MappingSchema mappingSchema) => IsDefaultRowDropped(mappingSchema, _operators);
-
+		/// <summary>The next join compares a column of the default row, which is null, with a column of a table.</summary>
 		bool IsDefaultRowDroppedByJoin(MappingSchema mappingSchema)
-			=> _root.Method.Name is nameof(Queryable.DefaultIfEmpty)
-				&& _operators[0].Method.Name is nameof(Queryable.Join)
-				&& IsDefaultRowDropped(mappingSchema, _operators.Take(1));
-
-		bool IsDefaultRowDropped(MappingSchema mappingSchema, IEnumerable<MethodCallExpression> operators)
 		{
-			// with a default value the row is not null, and a right or full join has rows without a match on the other side
-			if (_isRightOrFull || _root is { Method.Name: nameof(Queryable.DefaultIfEmpty), Arguments.Count: > 1 })
-				return false;
+			return _root is { Method.Name: nameof(Queryable.DefaultIfEmpty), Arguments.Count: 1 }
+				&& _root.Method.GetGenericArguments()[0].IsNullableOrReferenceType
+				&& _operators[0] is { Method.Name: nameof(Queryable.Join) } join
+				&& IsColumn(join.Arguments[2].UnwrapLambda())
+				&& IsColumn(join.Arguments[3].UnwrapLambda())
+				&& IsTable(join.Arguments[1].Unwrap());
 
-			return OuterJoinDefaultRow.IsDropped(mappingSchema, _root.Method.GetGenericArguments()[0], operators);
+			// null members of a composite key match, and a computed member can have a value for a null column
+			bool IsColumn(LambdaExpression key)
+			{
+				var current = key.Body.UnwrapConvert();
+
+				if (!mappingSchema.IsScalarType(current.Type))
+					return false;
+
+				while (current is MemberExpression { Expression: { } instance } member)
+				{
+					if (!member.Member.IsNullableValueMember()
+						&& (mappingSchema.IsScalarType(instance.Type) || mappingSchema.HasAttribute<ExpressionMethodAttribute>(instance.Type, member.Member)))
+					{
+						return false;
+					}
+
+					current = instance.UnwrapConvert();
+				}
+
+				return current == key.Parameters[0];
+			}
+
+			static bool IsTable(Expression source)
+			{
+				while (source is MethodCallExpression { IsBuiltInQueryable: true, Method.Name: nameof(Queryable.Where) } where)
+					source = where.Arguments[0].Unwrap();
+
+				return typeof(ITable<>).IsSameOrParentOf(source.Type);
+			}
 		}
 
 		Expression LiftOperator(MappingSchema mappingSchema, Expression source, MethodCallExpression call)
@@ -252,7 +279,7 @@ namespace LinqToDB.Internal.Linq.Builder
 							Expression.Quote(Expression.Lambda(MakePair(Item1(pair), BindFirst(selector), types[3]), pair, inner)));
 					}
 
-					var matched = FilterByKey(call, types[1], excludeNullKey: true);
+					var matched = FilterByKey(call, types[1]);
 
 					return MakeSelectMany(source, pair, inner, matched, BindFirst(selector), types[3]);
 				}
@@ -275,7 +302,7 @@ namespace LinqToDB.Internal.Linq.Builder
 							Expression.Quote(Expression.Lambda(MakePair(Item1(pair), BindFirst(selector), types[3]), pair, group)));
 					}
 
-					var matched = FilterByKey(call, types[1], excludeNullKey: false);
+					var matched = FilterByKey(call, types[1]);
 
 					var grouped = MakePair(Item1(pair), BindFirst(selector).Replace(group, matched), types[3]);
 
@@ -294,16 +321,21 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			bool IsCorrelated(Expression expression) => expression.Find(outer) != null;
 
-			Expression FilterByKey(MethodCallExpression join, Type innerType, bool excludeNullKey)
+			Expression FilterByKey(MethodCallExpression join, Type innerType)
 			{
 				var innerKey = join.Arguments[3].UnwrapLambda();
 				var left     = Bind(join.Arguments[2]);
 				var right    = BindOuter(innerKey.Body);
 				var filter   = (Expression)ExpressionBuilder.Equal(mappingSchema, left, right);
 
-				// a join never matches a null key, but does match null members of a composite one
-				if (excludeNullKey && left.Type.IsNullableOrReferenceType && mappingSchema.IsScalarType(left.Type))
-					filter = Expression.AndAlso(Expression.NotEqual(left, Expression.Constant(null, left.Type)), filter);
+				// a join never matches a null key, but does match null members of a composite one; the default row has a null for a not nullable key too
+				if (mappingSchema.IsScalarType(left.Type))
+				{
+					var keyType = left.Type.MakeNullable();
+					var key     = left.Type == keyType ? left : Expression.Convert(left, keyType);
+
+					filter = Expression.AndAlso(Expression.NotEqual(key, Expression.Constant(null, keyType)), filter);
+				}
 
 				var innerSource = BindOuter(join.Arguments[1]);
 				var lambda      = Expression.Lambda(filter, innerKey.Parameters[0]);

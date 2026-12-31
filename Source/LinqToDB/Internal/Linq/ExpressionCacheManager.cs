@@ -161,6 +161,9 @@ namespace LinqToDB.Internal.Linq
 			_parameterEntries.Add(entry.ParameterId, (paramExpr, entry));
 		}
 
+		public ParameterCacheEntry? FindParameterEntry(int parameterId)
+			=> _parameterEntries != null && _parameterEntries.TryGetValue(parameterId, out var pair) ? pair.entry : null;
+
 		public bool TryFindParameterEntry(Expression paramExpr, [NotNullWhen(true)] out ParameterCacheEntry? entry)
 		{
 			if (_parameterEntries == null)

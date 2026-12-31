@@ -3,274 +3,323 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 
-using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
-using LinqToDB.Mapping;
+using LinqToDB.Internal.SqlProvider;
+using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Internal.SqlQuery.Visitors;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
 	/// <summary>
-	/// Tells whether the operators after an outer join source are certain to drop its default row, so that an inner join gives the same rows.
+	/// Proves that a query drops the default row of an outer join below it, so that an inner join gives the same rows.
 	/// </summary>
 	/// <remarks>
-	/// Follows the default row, which is the only row of the collection for an outer row without a match, through the operators.
-	/// Everything that is not recognized counts as "keeps the row".
+	/// Evaluates the conditions above the join for a row whose joined columns are all <c>NULL</c>. The row is dropped when one of them
+	/// cannot be true. A condition that is not recognized can have any result, so it proves nothing.
 	/// </remarks>
 	sealed class OuterJoinDefaultRow
 	{
-		readonly MappingSchema       _mappingSchema;
-		readonly ParameterExpression _defaultRow;
-
-		OuterJoinDefaultRow(MappingSchema mappingSchema, Type rowType)
+		[Flags]
+		enum Results
 		{
-			_mappingSchema = mappingSchema;
-			_defaultRow    = Expression.Parameter(rowType, "defaultRow");
+			True    = 0x1,
+			False   = 0x2,
+			Unknown = 0x4,
+
+			NotTrue = False | Unknown,
+			Any     = True | False | Unknown,
 		}
 
-		/// <param name="mappingSchema">The mapping schema of the query.</param>
-		/// <param name="rowType">The row type of a source whose default row is <see langword="null"/>.</param>
-		/// <param name="operators">The operators after the source, the one next to it is first.</param>
-		public static bool IsDropped(MappingSchema mappingSchema, Type rowType, IEnumerable<MethodCallExpression> operators)
+		readonly ExpressionCacheManager _parameters;
+		readonly SqlProviderFlags       _providerFlags;
+		readonly SelectQuery            _outerQuery;
+		readonly ISqlTableSource        _joined;
+		readonly List<SelectQuery>      _queries = [];
+
+		OuterJoinDefaultRow(ExpressionBuilder builder, SelectQuery outerQuery, ISqlTableSource joined)
 		{
-			return !rowType.IsValueType || rowType.IsNullableType
-				? new OuterJoinDefaultRow(mappingSchema, rowType).IsDropped(operators)
-				: false;
+			_parameters    = builder.ParametersContext.CacheManager;
+			_providerFlags = builder.DataContext.SqlProviderFlags;
+			_outerQuery    = outerQuery;
+			_joined        = joined;
 		}
 
-		bool IsDropped(IEnumerable<MethodCallExpression> operators)
-		{
-			var row         = (Expression)_defaultRow;
-			var isSingleRow = true;
+		/// <param name="builder">The builder of the query.</param>
+		/// <param name="outerQuery">The query that <paramref name="query"/> is going to be joined to.</param>
+		/// <param name="query">The query that reads the joined rows, directly or through sub-queries.</param>
+		/// <param name="join">The outer join that returns the default row.</param>
+		public static bool IsDropped(ExpressionBuilder builder, SelectQuery outerQuery, SelectQuery query, SqlJoinedTable join)
+			=> new OuterJoinDefaultRow(builder, outerQuery, join.Table.Source).IsDropped(query, join);
 
-			foreach (var call in operators)
+		bool IsDropped(SelectQuery query, SqlJoinedTable join)
+		{
+			while (true)
 			{
-				if (call.Method.DeclaringType == typeof(LinqExtensions) && call is { Method.Name: nameof(LinqExtensions.InnerJoin), Arguments.Count: 4 })
-				{
-					if (GetLambda(call, 2, 2) is not { } predicate || GetLambda(call, 3, 2) is not { } selector)
-						return false;
-
-					if (IsRejectedBy(predicate.GetBody(row, predicate.Parameters[1])))
-						return true;
-
-					row         = selector.GetBody(row, selector.Parameters[1]);
-					isSingleRow = false;
-
-					continue;
-				}
-
-				if (call.Method.DeclaringType != typeof(Queryable) && call.Method.DeclaringType != typeof(Enumerable))
+				if (query.HasSetOperators || query.From.Tables is not [var table])
 					return false;
 
-				switch (call.Method.Name)
-				{
-					case nameof(Queryable.AsQueryable):
-					case nameof(Enumerable.AsEnumerable):
-					case nameof(Queryable.OrderBy):
-					case nameof(Queryable.OrderByDescending):
-					case nameof(Queryable.ThenBy):
-					case nameof(Queryable.ThenByDescending):
-					case nameof(Queryable.Distinct):
-					case nameof(Queryable.Take):
-						break;
+				_queries.Add(query);
 
-					case nameof(Queryable.Skip):
-						if (isSingleRow && call.Arguments[1] is ConstantExpression { Value: > 0 })
-							return true;
+				if (table.Joins.Contains(join))
+					break;
 
-						break;
+				if (table.Source is not SelectQuery source)
+					return false;
 
-					case nameof(Queryable.Where):
-					{
-						if (GetLambda(call, 1, 1) is not { } predicate)
-							return false;
+				query = source;
+			}
 
-						if (IsRejectedBy(predicate.GetBody(row)))
-							return true;
+			return _queries.Exists(q => IsRejectedBy(q, q.Where.SearchCondition) || q.From.Tables[0].Joins.Exists(j => IsRejectedBy(q, j)))
+				|| IsSkipped();
+		}
 
-						break;
-					}
+		/// <summary>The default row is the only row until something else is joined.</summary>
+		bool IsSkipped()
+		{
+			for (var i = _queries.Count - 1; i >= 0; i--)
+			{
+				if (_queries[i].From.Tables[0].Joins.Count > (i == _queries.Count - 1 ? 1 : 0))
+					return false;
 
-					case nameof(Queryable.Select):
-					{
-						if (GetLambda(call, 1, 1) is not { } selector)
-							return false;
-
-						row = selector.GetBody(row);
-
-						break;
-					}
-
-					case nameof(Queryable.SelectMany):
-					{
-						if (GetLambda(call, 1, 1) is not { } collection || GetLambda(call, 2, 2) is not { } selector)
-							return false;
-
-						if (IsRejectedByFilter(collection.GetBody(row)))
-							return true;
-
-						row         = selector.GetBody(row, selector.Parameters[1]);
-						isSingleRow = false;
-
-						break;
-					}
-
-					case nameof(Queryable.Join):
-					{
-						if (GetLambda(call, 2, 1) is not { } key)
-							return false;
-
-						// null members of a composite key match
-						if (_mappingSchema.IsScalarType(key.Body.Type) && IsNull(key.GetBody(row)))
-							return true;
-
-						if (GetLambda(call, 4, 2) is not { } selector)
-							return false;
-
-						row         = selector.GetBody(row, selector.Parameters[1]);
-						isSingleRow = false;
-
-						break;
-					}
-
-					case nameof(Queryable.GroupJoin):
-					{
-						if (GetLambda(call, 4, 2) is not { } selector)
-							return false;
-
-						row = selector.GetBody(row, selector.Parameters[1]);
-
-						break;
-					}
-
-					default:
-						return false;
-				}
+				if (_queries[i].Select.SkipValue is SqlValue { Value: > 0 })
+					return true;
 			}
 
 			return false;
 		}
 
-		static LambdaExpression? GetLambda(MethodCallExpression call, int index, int parameterCount)
-			=> index < call.Arguments.Count && call.Arguments[index].Unwrap() is LambdaExpression lambda && lambda.Parameters.Count == parameterCount
-				? lambda
-				: null;
+		bool IsRejectedBy(SelectQuery query, SqlSearchCondition condition) => !Evaluate(query, condition).HasFlag(Results.True);
 
-		/// <summary>A joined sequence that starts with filters has no rows when one of them reads the default row and rejects it.</summary>
-		bool IsRejectedByFilter(Expression sequence)
+		bool IsRejectedBy(SelectQuery query, SqlJoinedTable join)
 		{
-			while (sequence.Unwrap() is MethodCallExpression { IsBuiltInQueryable: true, Method.Name: nameof(Queryable.Where) } call && GetLambda(call, 1, 1) is { } predicate)
+			if (join.JoinType is not (JoinType.Inner or JoinType.CrossApply))
+				return false;
+
+			return IsRejectedBy(query, join.Condition) || IsEmpty(join.Table.Source as SelectQuery);
+		}
+
+		/// <summary>A query that reads the default row returns nothing for it. An aggregate returns a row anyway.</summary>
+		bool IsEmpty(SelectQuery? source)
+		{
+			while (source is { HasSetOperators: false, GroupBy.IsEmpty: true, Having.IsEmpty: true, From.Tables: [var table] }
+				&& !source.Select.Columns.Exists(static c => QueryHelper.ContainsAggregationOrWindowFunction(c.Expression)))
 			{
-				if (IsRejectedBy(predicate.Body))
+				if (IsRejectedBy(source, source.Where.SearchCondition))
 					return true;
 
-				sequence = call.Arguments[0];
+				// the other side of these joins keeps its rows when the table has none
+				if (table.Joins.Exists(static j => j.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply))
+					return false;
+
+				source = table.Source as SelectQuery;
 			}
 
 			return false;
 		}
 
-		bool IsRejectedBy(Expression predicate)
+		Results Evaluate(SelectQuery query, ISqlPredicate predicate)
 		{
-			return predicate switch
+			switch (predicate)
 			{
-				BinaryExpression { NodeType: ExpressionType.AndAlso } both =>
-					IsRejectedBy(both.Left) || IsRejectedBy(both.Right),
+				case SqlSearchCondition condition:
+				{
+					// AND of nothing is true
+					if (condition.Predicates.Count == 0)
+						return Results.True;
 
-				BinaryExpression { NodeType: ExpressionType.OrElse } any =>
-					IsRejectedBy(any.Left) && IsRejectedBy(any.Right),
+					var result = Evaluate(query, condition.Predicates[0]);
 
-				BinaryExpression { NodeType: ExpressionType.NotEqual } notEqual =>
-					IsNull(notEqual.Left) && IsNullConstant(notEqual.Right) || IsNull(notEqual.Right) && IsNullConstant(notEqual.Left),
+					for (var i = 1; i < condition.Predicates.Count; i++)
+						result = Combine(result, Evaluate(query, condition.Predicates[i]), condition.IsOr);
 
-				// two nulls are equal, so the other side has to be a value
-				BinaryExpression { NodeType: ExpressionType.Equal } equal =>
-					IsNull(equal.Left) && IsNotNull(equal.Right) || IsNull(equal.Right) && IsNotNull(equal.Left),
+					return result;
+				}
 
-				BinaryExpression { NodeType: ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual } compare =>
-					IsNull(compare.Left) || IsNull(compare.Right),
+				case SqlPredicate.Not not:
+					return Negate(Evaluate(query, not.Predicate));
 
-				MemberExpression { Member.Name: nameof(Nullable<>.HasValue), Expression: { } value } when value.Type.IsNullableType =>
-					IsNull(value),
+				case SqlPredicate.IsTrue { WithNull: not true, Expr1: SqlSearchCondition nested } isTrue:
+					return isTrue.IsNot ? Negate(Evaluate(query, nested)) : Evaluate(query, nested);
 
-				_ => false,
+				case SqlPredicate.IsNull isNull when IsNullForDefaultRow(isNull.Expr1):
+					return isNull.IsNot ? Results.False : Results.True;
+
+				case SqlPredicate.Expr { ElementType: QueryElementType.ExprPredicate } flag when IsNullForDefaultRow(flag.Expr1):
+					return Results.Unknown;
+
+				// a converter can write true as null
+				case SqlPredicate.IsTrue { WithNull: not true } isTrue
+					when IsNullForDefaultRow(isTrue.Expr1) && QueryHelper.UnwrapNullablity(isTrue.IsNot ? isTrue.FalseValue : isTrue.TrueValue) is SqlValue { Value: not (null or "") }:
+					return Results.NotTrue;
+
+				// a comparison with null becomes a null check, or stays as it is
+				case SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual } nullCheck
+					when IsNullForDefaultRow(nullCheck.Expr1) && IsNullValue(nullCheck.Expr2) || IsNullForDefaultRow(nullCheck.Expr2) && IsNullValue(nullCheck.Expr1):
+					return Results.Unknown | (nullCheck.Operator == SqlPredicate.Operator.Equal ? Results.True : Results.False);
+
+				case SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal
+					when IsNullForDefaultRow(equal.Expr1) && IsNotNull(query, equal.Expr2, equal) || IsNullForDefaultRow(equal.Expr2) && IsNotNull(query, equal.Expr1, equal):
+					return Results.NotTrue;
+
+				// with UnknownAsValue == true a null check is added that accepts the row
+				case SqlPredicate.ExprExpr
+					{
+						Operator: SqlPredicate.Operator.Greater or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.Less or SqlPredicate.Operator.LessOrEqual,
+						UnknownAsValue: not true,
+					} compare
+					when IsNullForDefaultRow(compare.Expr1) && IsNotNull(query, compare.Expr2, compare) || IsNullForDefaultRow(compare.Expr2) && IsNotNull(query, compare.Expr1, compare):
+					return Results.NotTrue;
+
+				// a null string is less than any other
+				case SqlPredicate.ExprExpr
+					{
+						Operator: SqlPredicate.Operator.Equal or SqlPredicate.Operator.Greater or SqlPredicate.Operator.GreaterOrEqual,
+						Expr2: SqlValue { Value: 0 },
+					} stringCompare
+					when QueryHelper.UnwrapNullablity(stringCompare.Expr1) is SqlCompareToExpression compareTo && IsNullForDefaultRow(compareTo.Expression1) && IsNotNullValue(compareTo.Expression2):
+					return Results.NotTrue;
+
+				case SqlPredicate.Like like when IsNullForDefaultRow(like.Expr1):
+					return Results.Unknown;
+
+				case SqlPredicate.Between between when IsNullForDefaultRow(between.Expr1):
+					return Results.Unknown;
+
+				case SqlPredicate.Exists exists when IsEmpty(exists.SubQuery):
+					return exists.IsNot ? Results.True : Results.False;
+
+				// a pattern that is null in some execution is replaced with true
+				case SqlPredicate.SearchString { IsNot: false } search when IsNullForDefaultRow(search.Expr1) && IsNotNullValue(search.Expr2):
+					return Results.NotTrue;
+
+				case SqlPredicate.InList { IsNot: false, WithNull: not true } inList when IsNullForDefaultRow(inList.Expr1) && inList.Values.TrueForAll(v => IsNotNullValue(v) || IsNotNullParameter(v, isList: true)):
+					return Results.NotTrue;
+
+				default:
+					return Results.Any;
+			}
+		}
+
+		static Results Negate(Results results)
+		{
+			return (results & Results.Unknown)
+				| (results.HasFlag(Results.True)  ? Results.False : 0)
+				| (results.HasFlag(Results.False) ? Results.True  : 0);
+		}
+
+		static Results Combine(Results left, Results right, bool isOr)
+		{
+			if (isOr)
+				return Negate(Combine(Negate(left), Negate(right), isOr: false));
+
+			var result = (left | right) & Results.False;
+
+			if (left.HasFlag(Results.True) && right.HasFlag(Results.True))
+				result |= Results.True;
+
+			if ((left | right).HasFlag(Results.Unknown) && (left & (Results.True | Results.Unknown)) != 0 && (right & (Results.True | Results.Unknown)) != 0)
+				result |= Results.Unknown;
+
+			return result;
+		}
+
+		/// <summary>The expression reads the joined table and is <c>NULL</c> when all columns of that table are.</summary>
+		bool IsNullForDefaultRow(ISqlExpression expression)
+		{
+			expression = ReadFromJoin(expression);
+
+			return !IsNullValue(expression)
+				&& expression.Find(static e => ReplacesNull(e)) == null
+				&& SelectQueryOptimizerVisitor.IsNullPropagating(expression, [_joined], _providerFlags);
+
+			// a null check of an asserted value is removed, and TryConvertOrDefault is declared as null for a null value
+			static bool ReplacesNull(IQueryElement element)
+				=> element is SqlNullabilityExpression { CanBeNull: false } or SqlFunction { Name: PseudoFunctions.TRY_CONVERT_OR_DEFAULT };
+		}
+
+		/// <summary>Replaces the columns of the queries above the join with their expressions.</summary>
+		ISqlExpression ReadFromJoin(ISqlExpression expression)
+		{
+			return expression.Convert(
+				this,
+				static (visitor, e) => e is SqlColumn { Parent: { } parent } column && visitor.Context._queries.Contains(parent)
+					? visitor.Context.ReadFromJoin(column.Expression)
+					: e);
+		}
+
+		/// <summary>The other side of a comparison is certain not to turn the comparison into a null check.</summary>
+		bool IsNotNull(SelectQuery query, ISqlExpression value, SqlPredicate.ExprExpr comparison)
+		{
+			// an ordering comparison with a null parameter is never true
+			if (IsNotNullValue(value) || IsNotNullParameter(value, isList: false, canBeNull: comparison.Operator != SqlPredicate.Operator.Equal))
+				return true;
+
+			// a column can be null too, unless the comparison ignores nulls, as in a join
+			return IsTableColumn(value)
+				&& (comparison.UnknownAsValue == null || IsNotNullColumnOf(query, value) || IsNotNullColumnOf(_outerQuery, value));
+		}
+
+		/// <summary>The nullability is known only for a source of the query: a row of another one can be missing.</summary>
+		static bool IsNotNullColumnOf(SelectQuery query, ISqlExpression expression)
+		{
+			var source = QueryHelper.UnwrapNullablity(expression) switch
+			{
+				SqlField field   => field.Table,
+				SqlColumn column => column.Parent,
+				_                => null,
+			};
+
+			return source != null
+				&& !ReferenceEquals(source, query)
+				&& QueryHelper.EnumerateAccessibleSources(query).Contains(source, QueryElement.ReferenceComparer)
+				&& !expression.CanBeNullable(NullabilityContext.GetContext(query));
+		}
+
+		static bool IsTableColumn(ISqlExpression expression)
+		{
+			expression = QueryHelper.UnwrapNullablity(expression);
+
+			return expression is SqlField || expression is SqlColumn { Parent.HasSetOperators: false } column && IsTableColumn(column.Expression);
+		}
+
+		static bool IsNullValue(ISqlExpression expression) => QueryHelper.UnwrapNullablity(expression) is SqlValue { Value: null };
+
+		/// <summary>A value, or a function of such values. Oracle reads an empty string as null.</summary>
+		static bool IsNotNullValue(ISqlExpression expression)
+		{
+			return QueryHelper.UnwrapNullablity(expression) switch
+			{
+				SqlValue { Value: { } value }           => value is string { Length: > 0 } || IsNotNullType(value.GetType()),
+				SqlFunction { IsAggregate: false } func => !func.CanBeNullable(NullabilityContext.NonQuery) && Array.TrueForAll(func.Parameters, IsNotNullValue),
+				SqlConcatExpression concat              => Array.TrueForAll(concat.Expressions, IsNotNullValue),
+				_                                       => false,
 			};
 		}
 
-		/// <summary>The default row itself, or a column of it.</summary>
-		bool IsNull(Expression expression)
+		/// <summary>
+		/// The types whose values are always written as a value. Not an enum, which can be mapped to null, not a structure, which can have a
+		/// null value of its own, and not a boolean, because a comparison with it can be rewritten to a negation.
+		/// </summary>
+		static bool IsNotNullType(Type? type)
 		{
-			expression = Resolve(expression);
-
-			if (expression == _defaultRow)
-				return true;
-
-			return expression is MemberExpression { Expression: { } instance }
-				&& !_defaultRow.Type.IsValueType
-				&& _mappingSchema.IsScalarType(expression.Type)
-				&& Resolve(instance) == _defaultRow;
+			return type is { IsEnum: false }
+				&& (Type.GetTypeCode(type) is not (TypeCode.Empty or TypeCode.Object or TypeCode.DBNull or TypeCode.Boolean or TypeCode.String)
+					|| type == typeof(Guid) || type == typeof(DateTimeOffset) || type == typeof(TimeSpan));
 		}
 
-		static bool IsNullConstant(Expression expression)
-			=> RemoveConversions(expression) is ConstantExpression { Value: null } or DefaultExpression { Type.IsNullableOrReferenceType: true };
-
-		// Not a string: Oracle reads an empty one as null. Not a bool: a comparison with it can be rewritten to a negation.
-		// Not a value of another row: that row can be the default row of another outer join.
-		static bool IsNotNull(Expression expression)
+		/// <summary>The parameter has a value in each execution: its client value is not nullable, and no conversion replaces it.</summary>
+		bool IsNotNullParameter(ISqlExpression expression, bool isList, bool canBeNull = false)
 		{
-			expression = RemoveConversions(expression);
+			if (QueryHelper.UnwrapNullablity(expression) is not SqlParameter { AccessorId: { } id } || _parameters.FindParameterEntry(id) is not { ClientToProviderConverter: null, ItemAccessor: null } entry)
+				return false;
 
-			return expression.Type.IsValueType
-				&& !expression.Type.IsNullableType
-				&& expression.Type != typeof(bool)
-				&& expression.Find(static e => e is ParameterExpression or ContextRefExpression) == null;
-		}
+			var getter = entry.ClientValueGetter;
 
-		/// <summary>Reads a member of an object that is constructed in the query from the arguments of its constructor.</summary>
-		static Expression Resolve(Expression expression)
-		{
-			expression = RemoveConversions(expression);
+			while (getter is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion && getter.Type.IsNullableOrReferenceType)
+				getter = conversion.Operand;
 
-			if (expression is not MemberExpression { Expression: { } instance } member)
-				return expression;
-
-			var resolved = Resolve(instance);
-
-			switch (resolved)
-			{
-				case NewExpression { Members: { } members } construction:
-				{
-					for (var i = 0; i < members.Count; i++)
-					{
-						if (members[i] == member.Member)
-							return Resolve(construction.Arguments[i]);
-					}
-
-					break;
-				}
-
-				case MemberInitExpression initialization:
-				{
-					foreach (var binding in initialization.Bindings)
-					{
-						if (binding is MemberAssignment assignment && assignment.Member == member.Member)
-							return Resolve(assignment.Expression);
-					}
-
-					break;
-				}
-			}
-
-			return expression;
-		}
-
-		// a conversion operator of the user can return a value for null
-		static Expression RemoveConversions(Expression expression)
-		{
-			while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion)
-				expression = conversion.Operand;
-
-			return expression;
+			return IsNotNullType(isList ? getter.Type.GetItemType() : canBeNull ? getter.Type.UnwrapNullableType() : getter.Type);
 		}
 	}
 }
