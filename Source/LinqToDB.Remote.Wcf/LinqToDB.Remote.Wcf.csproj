@@ -4,9 +4,14 @@
 		<AssemblyName>linq2db.Remote.Wcf</AssemblyName>
 		<RootNamespace>LinqToDB.Remote.Wcf</RootNamespace>
 
-		<TargetFrameworks>net462</TargetFrameworks>
+		<TargetFrameworks>$(NetFxTargetFramework)</TargetFrameworks>
 	</PropertyGroup>
-	
+
+	<ItemGroup>
+		<!--Same as LinqToDB.csproj, except that no other asset is left for a net462 consumer. Drop once a released baseline no longer carries it.-->
+		<PackageValidationBaselineFrameworkToIgnore Include="net462" />
+	</ItemGroup>
+
 	<PropertyGroup Label="Nuget">
 		<Title>LINQ to DB remote data context over WCF</Title>
 		<Description>LINQ to DB Remote WCF package provides client and server classes to query database remotely using WCF.</Description>
