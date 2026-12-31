@@ -110,6 +110,8 @@ namespace Tests.Linq
 			kind.ShouldBe(Enum.ToObject(typeof(TKind), 2));
 		}
 
+		// The Any() over the association is a correlated subquery, which YDB refuses.
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6933")]
 		public void AssociationWithLoadWithIsUnloaded([DataSources(false)] string context, [Values] Schema schema)
 		{
@@ -336,7 +338,8 @@ namespace Tests.Linq
 			typeof(CollectibleTypeTests)
 				.GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)!
 				.MakeGenericMethod(types)
-				.Invoke(null, arguments);
+				// Unwrapped, so that a provider's refusal reaches the test as the exception the provider throws.
+				.Invoke(null, BindingFlags.DoNotWrapExceptions, null, arguments, null);
 
 			return new WeakReference(types[0]);
 		}
