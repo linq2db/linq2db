@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<Import Project="Tests.NHibernate.props" />
+
+	<PropertyGroup>
+		<!-- Opts out of $(TestTargetFrameworks): the NHibernate tests run on net10.0 and .NET Framework only (the netfx
+		     leg is Windows-only). A -c Testing build stays on $(LatestTargetFramework), the only TFM linq2db builds there. -->
+		<TargetFrameworks>$(NetFxTargetFramework);net10.0</TargetFrameworks>
+		<TargetFrameworks Condition="'$(Configuration)'=='Testing'">$(LatestTargetFramework)</TargetFrameworks>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\Source\LinqToDB.NHibernate\LinqToDB.NHibernate.NH5.csproj" />
+	</ItemGroup>
+
+</Project>
