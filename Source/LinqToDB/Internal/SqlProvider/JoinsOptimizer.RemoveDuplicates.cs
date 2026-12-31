@@ -111,9 +111,17 @@ namespace LinqToDB.Internal.SqlProvider
 			if (statement.IsDependedOn(t))
 				return false;
 
+			var join2Nullability = nullability.WithJoinSource(join2.Table.Source);
+
 			List<EqualityFields> foundPairs;
 			if (join1 != null)
 			{
+				var join1Nullability = nullability.WithJoinSource(join1.Table.Source);
+
+				// an earlier join cannot drop the rows that a RIGHT or FULL JOIN adds, as join2 does
+				if (fromTable.Joins.SkipWhile(j => j != join1).TakeWhile(j => j != join2).Any(AddsRows))
+					return false;
+
 				var found1 = SearchForJoinEqualityFields(manySource, join1);
 				if (found1 == null)
 					return false;
@@ -143,10 +151,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 					var found = false;
 					for (var j = 0; !found && j < found1.Count; j++)
-					{
-						var f1 = found1[j];
-						found = IsSimilarFields(f1.RightField, f2.RightField) && IsSimilarFields(f1.LeftField!, f2.LeftField!);
-					}
+						found = IsSameComparison(found1[j], f2);
 
 					if (!found)
 					{
@@ -163,12 +168,26 @@ namespace LinqToDB.Internal.SqlProvider
 					if (found2.Count != join1.Condition.Predicates.Count)
 						return false;
 
+					// join2 can repeat one comparison of join1 and lack another one, and a left join1 would find fewer rows then
+					if (join1.JoinType == JoinType.Left && found1.Any(f1 => !found2.Exists(f2 => IsSameComparison(f1, f2))))
+						return false;
+
 					// currently no dependencies in search condition allowed for left join
 					if (IsDepended(statement, join1, join2))
 						return false;
 				}
 
 				foundPairs = found2;
+
+				bool IsSameComparison(EqualityFields f1, EqualityFields f2)
+				{
+					return IsSimilarFields(f1.RightField, f2.RightField)
+						&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
+						// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
+						&& (RejectsNull(f1, join1Nullability)
+							? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
+							: !RejectsNull(f2, join2Nullability));
+				}
 			}
 			else
 			{
@@ -218,6 +237,54 @@ namespace LinqToDB.Internal.SqlProvider
 			if (uniqueFields == null)
 				return false;
 
+			// the rest of the condition moves to join1, which cannot read a table joined after it
+			if (join1 != null)
+			{
+				var laterSources = fromTable.Joins
+					.SkipWhile(j => j != join1)
+					.Skip(1)
+					.TakeWhile(j => j != join2)
+					.SelectMany(j => QueryHelper.EnumerateAccessibleSources(j.Table))
+					.ToList();
+
+				if (QueryHelper.IsDependsOnSources(join2.Condition, laterSources))
+					return false;
+			}
+
+			var notNullPairs = new List<EqualityFields>();
+
+			if (join1 == null)
+			{
+				// the filter repeats what the comparison does to NULL, so a null-safe one needs no filter
+				foreach (var item in foundPairs)
+				{
+					if (item.LeftField!.CanBeNullable(join2Nullability) && RejectsNull(item, join2Nullability))
+						notNullPairs.Add(item);
+				}
+
+				// a filter removes the left row, while a left join keeps it
+				if (join2.JoinType == JoinType.Left && notNullPairs.Count > 0)
+					return false;
+
+				// without a filter the rows an earlier outer join adds with an empty left side would stay
+				if (notNullPairs.Count == 0 && join2Nullability.CanBeNullSource(fromTable.Source) == true)
+					return false;
+
+				// WHERE also sees the rows that a later RIGHT or FULL JOIN adds, so nothing that rejects them can move there
+				if (fromTable.Joins.SkipWhile(j => j != join2).Skip(1).Any(AddsRows)
+					&& (notNullPairs.Count > 0 || join2.Condition.Predicates.Exists(p => !foundPairs.Exists(f => f.Condition == p && (uniqueFields.Contains(f.RightField) || !RejectsNull(f, join2Nullability))))))
+				{
+					return false;
+				}
+			}
+
+			// the merged join has to drop the rows without a match, as the inner join2 does
+			if (join1?.JoinType == JoinType.Left && join2.JoinType == JoinType.Inner)
+			{
+				join1.JoinType = JoinType.Inner;
+				join1.IsWeak   = false;
+			}
+
 			foreach (var item in foundPairs)
 			{
 				if (uniqueFields.Contains(item.RightField))
@@ -242,15 +309,11 @@ namespace LinqToDB.Internal.SqlProvider
 				join1.Table.Joins.AddRange(join2.Table.Joins);
 			else
 			{
-				// add check that previously joined fields is not null
-				foreach (var item in foundPairs)
+				foreach (var item in notNullPairs)
 				{
-					if (item.LeftField!.CanBeNullable(nullability))
-					{
-						var newField = MapToSource(fromTable, item.LeftField, fromTable.SourceID, null)
-							?? throw new InvalidOperationException();
-						AddSearchConditions(selectQuery.Where.EnsureConjunction(), new[] { new SqlPredicate.IsNull(newField, true) });
-					}
+					var newField = MapToSource(fromTable, item.LeftField!, fromTable.SourceID, null)
+						?? throw new InvalidOperationException();
+					AddSearchConditions(selectQuery.Where.EnsureConjunction(), new[] { new SqlPredicate.IsNull(newField, true) });
 				}
 			}
 
@@ -258,6 +321,22 @@ namespace LinqToDB.Internal.SqlProvider
 			ReplaceSource(fromTable, join2, join1?.Table ?? fromTable);
 
 			return true;
+
+			bool RejectsNull(EqualityFields pair, NullabilityContext joinNullability)
+			{
+				var condition = (SqlPredicate.ExprExpr)pair.Condition;
+
+				// the condition can still name a removed table, whose columns would read as never NULL
+				if (_replaceMap?.Count > 0)
+					condition = condition.Convert(this, static (v, e) => e is ISqlExpression expression ? v.Context.GetNewField(expression) : e);
+
+				return condition.Reduce(joinNullability, _evaluationContext, false, _linqOptions) is SqlPredicate.ExprExpr;
+			}
+
+			static bool AddsRows(SqlJoinedTable join)
+			{
+				return join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply;
+			}
 
 			bool IsDepended(SqlStatement statement, SqlJoinedTable join, SqlJoinedTable toIgnore)
 			{
@@ -467,14 +546,7 @@ namespace LinqToDB.Internal.SqlProvider
 				var keys = _equalityMap.Keys.Where(k => GetFieldSourceID(k) == join.Table.SourceID).ToArray();
 
 				foreach (var key in keys)
-				{
-					var newField = MapToSource(fromTable, key, fromTable.SourceID, null);
-
-					if (newField != null)
-						ReplaceField(key, newField);
-
 					_equalityMap.Remove(key);
-				}
 			}
 
 			//TODO: investigate another ways when we can propagate keys up
