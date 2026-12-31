@@ -131,7 +131,7 @@ namespace LinqToDB.Internal.Common
 				new object[] { favorStructuralComparisons });
 		}
 
-		static readonly ConcurrentDictionary<(Type Type, bool FavorStructuralComparisons), ValueComparer> _defaultValueComparers = new();
+		static readonly ReflectionCache<(Type Type, bool FavorStructuralComparisons), ValueComparer> _defaultValueComparers = new();
 
 		public static ValueComparer GetDefaultValueComparer(Type type, bool favorStructuralComparisons)
 		{

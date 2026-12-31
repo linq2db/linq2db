@@ -35,15 +35,22 @@ namespace LinqToDB.Internal.Mapping
 
 		volatile ConcurrentDictionary<Type,object?>? _defaultValues;
 
+		// Values MappingSchema derived from the mapping (enum map values); kept apart from the configured ones, so that
+		// Query.ClearCaches drops only these.
+		volatile ReflectionCache<Type,object?>? _computedDefaultValues;
+
 		public Option<object?> GetDefaultValue(Type type)
 		{
-			if (_defaultValues == null)
-				return Option<object?>.None;
+			if (_defaultValues != null && _defaultValues.TryGetValue(type, out var o))
+				return Option<object?>.Some(o);
 
-			return _defaultValues.TryGetValue(type, out var o) ? Option<object?>.Some(o) : Option<object?>.None;
+			if (_computedDefaultValues != null && _computedDefaultValues.TryGetValue(type, out o))
+				return Option<object?>.Some(o);
+
+			return Option<object?>.None;
 		}
 
-		public void SetDefaultValue(Type type, object? value, bool resetId = true)
+		public void SetDefaultValue(Type type, object? value)
 		{
 			if (_defaultValues == null)
 				lock (_syncRoot)
@@ -51,8 +58,16 @@ namespace LinqToDB.Internal.Mapping
 
 			_defaultValues[type] = value;
 
-			if (resetId)
-				ResetID();
+			ResetID();
+		}
+
+		public void SetComputedDefaultValue(Type type, object? value)
+		{
+			if (_computedDefaultValues == null)
+				lock (_syncRoot)
+					_computedDefaultValues ??= new ();
+
+			_computedDefaultValues[type] = value;
 		}
 
 		#endregion
@@ -61,15 +76,21 @@ namespace LinqToDB.Internal.Mapping
 
 		volatile ConcurrentDictionary<Type,bool>? _canBeNull;
 
+		// Derived from the mapping, as the computed default values are.
+		volatile ReflectionCache<Type,bool>? _computedCanBeNull;
+
 		public Option<bool> GetCanBeNull(Type type)
 		{
-			if (_canBeNull == null)
-				return Option<bool>.None;
+			if (_canBeNull != null && _canBeNull.TryGetValue(type, out var o))
+				return Option<bool>.Some(o);
 
-			return _canBeNull.TryGetValue(type, out var o) ? Option<bool>.Some(o) : Option<bool>.None;
+			if (_computedCanBeNull != null && _computedCanBeNull.TryGetValue(type, out o))
+				return Option<bool>.Some(o);
+
+			return Option<bool>.None;
 		}
 
-		public void SetCanBeNull(Type type, bool value, bool resetId = true)
+		public void SetCanBeNull(Type type, bool value)
 		{
 			if (_canBeNull == null)
 				lock (_syncRoot)
@@ -77,14 +98,25 @@ namespace LinqToDB.Internal.Mapping
 
 			_canBeNull[type] = value;
 
-			if (resetId)
-				ResetID();
+			ResetID();
+		}
+
+		public void SetComputedCanBeNull(Type type, bool value)
+		{
+			if (_computedCanBeNull == null)
+				lock (_syncRoot)
+					_computedCanBeNull ??= new ();
+
+			_computedCanBeNull[type] = value;
 		}
 
 		#endregion
 
 		#region GenericConvertProvider
 
+		// Query.ClearCaches does not clear the instantiation lists: each instantiation has configured the schema through
+		// IGenericInfoProvider.SetInfo, and that configuration keeps the type arguments whatever the list holds. Clearing the
+		// list would only make the provider configure the same types again.
 		volatile Dictionary<Type,List<Type[]>>? _genericConvertProviders;
 
 		public bool InitGenericConvertProvider(Type[] types)
@@ -155,6 +187,13 @@ namespace LinqToDB.Internal.Mapping
 				ResetID();
 		}
 
+		// A conversion MappingSchema compiled from a configured or built one: Query.ClearCaches drops it again.
+		public void SetComputedConvertInfo(DbDataType from, DbDataType to, ConversionType conversionType, ConvertInfo.LambdaInfo expr)
+		{
+			_convertInfo ??= new ();
+			_convertInfo.SetComputed(from, to, conversionType, expr);
+		}
+
 		public void SetConvertInfo(Type from, Type to, ConversionType conversionType, ConvertInfo.LambdaInfo expr)
 		{
 			SetConvertInfo(new DbDataType(from), new DbDataType(to), conversionType, expr, true);
@@ -165,8 +204,8 @@ namespace LinqToDB.Internal.Mapping
 			return _convertInfo?.Get(from, to, conversionType);
 		}
 
-		private ConcurrentDictionary<object,Func<object,object>>? _converters;
-		public  ConcurrentDictionary<object,Func<object,object>>   Converters => _converters ??= new ();
+		private ReflectionCache<object,Func<object,object>>? _converters;
+		public  ReflectionCache<object,Func<object,object>>   Converters => _converters ??= new ();
 
 		#endregion
 

@@ -6,6 +6,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Cache;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Remote
@@ -19,6 +20,11 @@ namespace LinqToDB.Internal.Remote
 		static readonly Type                                                       _stringType            = typeof(string);
 		static readonly MemoryCache<(Type from, int schemaId),Func<object,string>> _serializeConverters   = new (new ());
 		static readonly MemoryCache<(Type to  , int schemaId),Func<string,object>> _deserializeConverters = new (new ());
+
+		static SerializationConverter()
+		{
+			Query.CacheCleaners.Enqueue(ClearCaches);
+		}
 
 		public static void ClearCaches()
 		{

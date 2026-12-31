@@ -25,6 +25,7 @@ using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Interceptors;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Linq.Translation;
@@ -152,6 +153,11 @@ namespace LinqToDB.Remote
 		{
 			static readonly MemoryCache<Type, IMemberTranslator> _cache = new (new ());
 
+			static RemoteMemberTranslator()
+			{
+				Query.CacheCleaners.Enqueue(_cache.Clear);
+			}
+
 			public IMemberTranslator ProviderTranslator { get; }
 
 			public static IMemberTranslator GetOrCreate(Type methodCallTranslatorType)
@@ -178,6 +184,11 @@ namespace LinqToDB.Remote
 		{
 			static readonly MemoryCache<Type, IMemberConverter> _cache = new (new ());
 
+			static RemoteMemberConverter()
+			{
+				Query.CacheCleaners.Enqueue(_cache.Clear);
+			}
+
 			public RemoteMemberConverter(IMemberConverter providerConverter)
 			{
 				ProviderConverter = providerConverter;
@@ -203,6 +214,11 @@ namespace LinqToDB.Remote
 		sealed class RemoteDmlService : IDmlService
 		{
 			static readonly MemoryCache<Type, IDmlService> _cache = new (new ());
+
+			static RemoteDmlService()
+			{
+				Query.CacheCleaners.Enqueue(_cache.Clear);
+			}
 
 			RemoteDmlService(IDmlService providerService)
 			{
@@ -475,7 +491,7 @@ namespace LinqToDB.Remote
 			return null;
 		}
 
-		static readonly ConcurrentDictionary<
+		static readonly ReflectionCache<
 			(Type SqlProviderType, MappingSchema MappingSchema, Type SqlOptimizerType, SqlProviderFlags SqlProviderFlags, DataOptions Options),
 			Func<ISqlBuilder>
 		> _sqlBuilders = new ();
@@ -515,7 +531,7 @@ namespace LinqToDB.Remote
 			}
 		}
 
-		static readonly ConcurrentDictionary<(Type SqlOptimizerType, SqlProviderFlags SqlProviderFlags), Func<DataOptions,ISqlOptimizer>> _sqlOptimizers = new ();
+		static readonly ReflectionCache<(Type SqlOptimizerType, SqlProviderFlags SqlProviderFlags), Func<DataOptions,ISqlOptimizer>> _sqlOptimizers = new ();
 
 		Func<DataOptions,ISqlOptimizer> IDataContext.GetSqlOptimizer
 		{

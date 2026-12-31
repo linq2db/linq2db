@@ -264,7 +264,7 @@ namespace LinqToDB.Mapping
 				{
 					lock (_syncRoot)
 					{
-						Schemas[0].SetDefaultValue(type, value, resetId: false);
+						Schemas[0].SetComputedDefaultValue(type, value);
 					}
 
 					return value;
@@ -321,7 +321,7 @@ namespace LinqToDB.Mapping
 				{
 					lock (_syncRoot)
 					{
-						Schemas[0].SetCanBeNull(type, true, resetId: false);
+						Schemas[0].SetComputedCanBeNull(type, true);
 					}
 
 					return true;
@@ -415,7 +415,7 @@ namespace LinqToDB.Mapping
 			return Converter.ChangeType(value, conversionType, this);
 		}
 
-		Dictionary<Type,Type>? _enumTypeMapping;
+		ReflectionCache<Type,Type>? _enumTypeMapping;
 
 		/// <summary>
 		/// Converts enum value to database value.
@@ -541,7 +541,7 @@ namespace LinqToDB.Mapping
 
 				lock (_syncRoot)
 				{
-					Schemas[0].SetConvertInfo(from, to, conversionType, new (li.CheckNullLambda, null, l, li.IsSchemaSpecific), false);
+					Schemas[0].SetComputedConvertInfo(from, to, conversionType, new (li.CheckNullLambda, null, l, li.IsSchemaSpecific));
 				}
 
 				return l;
@@ -1786,7 +1786,7 @@ namespace LinqToDB.Mapping
 
 		#region GetMapValues
 
-		ConcurrentDictionary<Type,MapValue[]?>? _mapValues;
+		ReflectionCache<Type,MapValue[]?>? _mapValues;
 
 		const FieldAttributes EnumField = FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal;
 
@@ -1800,7 +1800,7 @@ namespace LinqToDB.Mapping
 		{
 			ArgumentNullException.ThrowIfNull(type);
 
-			return (_mapValues ??= new ConcurrentDictionary<Type, MapValue[]?>())
+			return (_mapValues ??= new ReflectionCache<Type, MapValue[]?>())
 				.GetOrAdd(
 					type,
 					static (type, @this) =>

@@ -116,7 +116,7 @@ namespace LinqToDB.Reflection
 
 		#region Static Members
 
-		static readonly ConcurrentDictionary<Type,TypeAccessor> _accessors = new();
+		static readonly ReflectionCache<Type,TypeAccessor> _accessors = new();
 
 		public static TypeAccessor GetAccessor(Type type)
 		{
