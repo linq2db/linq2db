@@ -74,7 +74,8 @@ namespace LinqToDB.Internal.SqlQuery
 		public SqlHavingClause  Having  { get; internal set; } = null!;
 		public SqlOrderByClause OrderBy { get; internal set; } = null!;
 
-		public List<object>     Properties => field ??= new ();
+		List<object>? _properties;
+		public List<object>     Properties => _properties ??= new ();
 
 		public bool             IsParameterDependent { get; set; }
 
@@ -342,6 +343,16 @@ namespace LinqToDB.Internal.SqlQuery
 			GroupBy.Cleanup();
 			Having.Cleanup();
 			OrderBy.Cleanup();
+
+			IsParameterDependent = false;
+			DoNotRemove          = false;
+			QueryName            = null;
+			SqlQueryExtensions   = null;
+			DoNotSetAliases      = false;
+			_properties          = null;
+			_uniqueKeys          = null;
+			_setOperators        = null;
+			All                  = null!;
 		}
 
 		public SelectQuery CloneQuery()

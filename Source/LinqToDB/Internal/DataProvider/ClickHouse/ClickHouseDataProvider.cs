@@ -227,10 +227,8 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 					// https://github.com/DarkWanderer/ClickHouse.Client/issues/145
 					(ClickHouseProvider.ClickHouseDriver, DataType.IPv6, string val)                            => IPAddress.Parse(val).MapToIPv6(),
 					(ClickHouseProvider.ClickHouseDriver, DataType.IPv6, byte[] val)                            => new IPAddress(val).MapToIPv6(),
-#if NETFRAMEWORK
-					// https://github.com/ClickHouse/clickhouse-cs/issues/109
-					(ClickHouseProvider.ClickHouseDriver, DataType.VarBinary, byte[] val) => Encoding.UTF8.GetString(val),
-#endif
+					// drivers before 1.0 write byte[] as "System.Byte[]": https://github.com/ClickHouse/clickhouse-cs/issues/109
+					(ClickHouseProvider.ClickHouseDriver, DataType.VarBinary, byte[] val) when Adapter.CreateDriverClientFactory == null => Encoding.UTF8.GetString(val),
 
 					(ClickHouseProvider.ClickHouseDriver, DataType.NChar or DataType.Char, string val) => FixSize(Encoding.UTF8.GetBytes(val), dataType.Length ?? ClickHouseMappingSchema.DEFAULT_FIXED_STRING_LENGTH),
 					(ClickHouseProvider.ClickHouseDriver, DataType.Binary, byte[] val)                 => FixSize(val, dataType.Length ?? ClickHouseMappingSchema.DEFAULT_FIXED_STRING_LENGTH),
