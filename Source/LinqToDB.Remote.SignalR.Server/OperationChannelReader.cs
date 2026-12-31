@@ -11,7 +11,7 @@ namespace LinqToDB.Remote.SignalR
 	/// stream items.
 	/// <list type="bullet">
 	/// <item>The operation starts on the first read, which Signal/R issues after the hub method returns.</item>
-	/// <item>Every cancellation token a read receives cancels the operation. The .NET 8+ server passes the stream's
+	/// <item>Every cancellation token a read receives cancels the operation. The current server passes the stream's
 	/// token to <see cref="WaitToReadAsync"/> (after a first <see cref="TryRead"/> without one); the legacy server
 	/// passes it to <see cref="ReadAsync"/>. Both tokens fire on the client's cancellation and on disconnect.</item>
 	/// <item>A read finishes only after the operation has finished, cancelled or not, so the operation never
