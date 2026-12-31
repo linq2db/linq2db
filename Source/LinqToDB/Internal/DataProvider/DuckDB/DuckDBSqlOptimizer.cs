@@ -143,7 +143,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 
 			// The moved column would have to become a key, which adds subtotals to ROLLUP, CUBE and GROUPING SETS, and drops the one
 			// row of an aggregate without GROUP BY over an empty input. Such a query keeps DuckDB's own error.
-			if (query.GroupBy.IsEmpty ? mover.HasAggregate : query.GroupBy.GroupingType != GroupingType.Default)
+			if (query.GroupBy.IsEmpty ? mover.HasAggregate || !query.Having.IsEmpty : query.GroupBy.GroupingType != GroupingType.Default)
 				return false;
 
 			for (var i = 0; i < columns.Count; i++)

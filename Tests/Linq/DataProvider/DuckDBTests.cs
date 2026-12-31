@@ -1896,6 +1896,28 @@ namespace Tests.DataProvider
 			query.ToList();
 		}
 
+		// The same with the aggregate only in HAVING.
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = WindowInLateralJoinError)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
+		public void WindowBesideHavingAggregateReadsOuterColumnStaysRefused([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.Having(g => g.Count() > 1)
+					.Select(g => new
+					{
+						Rows = Sql.Window.Count(w => w.PartitionBy(p.ParentID)),
+					})
+				select new { p.ParentID, r.Rows };
+
+			query.ToList();
+		}
+
 		// DuckDB runs a window whose outer column sits in a nested subquery: the rewrite leaves it.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
 		public void WindowReadsOuterColumnInNestedSubquery([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
