@@ -65,7 +65,7 @@ namespace Tests
 					case string prov when prov.IsAnyOf(TestProvName.AllOracle):
 						sql = new[] {
 						"DROP SEQUENCE \"PersonSeq\"",
-						$"CREATE SEQUENCE \"PersonSeq\" MINVALUE 1 START WITH {lastValue + 1}",
+						$"CREATE SEQUENCE \"PersonSeq\" MINVALUE 1 START WITH {lastValue + 1} NOCACHE",
 					};
 						break;
 					case string prov when prov.IsAnyOf(TestProvName.AllPostgreSQL):
@@ -187,7 +187,7 @@ CREATE COLUMN TABLE ""Person"" (
 					case string prov when prov.IsAnyOf(TestProvName.AllOracle):
 						sql = new[] {
 						"DROP SEQUENCE \"AllTypesSeq\"",
-						$"CREATE SEQUENCE \"AllTypesSeq\" MINVALUE 1 START WITH {lastValue + 1}",
+						$"CREATE SEQUENCE \"AllTypesSeq\" MINVALUE 1 START WITH {lastValue + 1} NOCACHE",
 					};
 						break;
 					case string prov when prov.IsAnyOf(TestProvName.AllPostgreSQL):
