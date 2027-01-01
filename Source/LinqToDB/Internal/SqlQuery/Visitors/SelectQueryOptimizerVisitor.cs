@@ -4190,6 +4190,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						if (MoveSingleOuterJoinToSubQuery(selectQuery, join, ref doNotRemoveQueries, processMultiColumn: _isColumnsOptimized, deduplicate: true, out modified))
 						{
 							table.Joins.RemoveAt(index);
+
+							// A column of the removed join is still read until then, and looks never NULL.
+							EnsureReferencesCorrected(selectQuery);
 							OptimizeInnerQueries(selectQuery, doNotRemoveQueries);
 
 							isModified = true;
