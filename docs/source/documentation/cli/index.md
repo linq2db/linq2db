@@ -99,6 +99,7 @@ Both generate a data model from a database, and both are supported.
 | | CLI tool | [T4 templates](xref:scaffold-t4) |
 | --- | --- | --- |
 | Runs on | Windows, Linux, macOS | Visual Studio on Windows |
+| Databases | All with a built-in provider | The same except DuckDB and YDB; Access without the LibRed provider |
 | Output | C# or F#, several files or one | C#, one file; several with the [`MultipleFiles.ttinclude`](xref:scaffold-t4) template |
 | Runs when | You or your build script start it | You save the template in Visual Studio |
 | Customization | A .NET assembly or a T4 template with interceptors | Code in the template itself |

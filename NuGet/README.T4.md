@@ -22,6 +22,8 @@ This package includes only scaffolding functionality. Additionally you will need
 
 ### Supported database providers
 
+There are no T4 templates for DuckDB and YDB. Visual Studio runs templates with .NET Framework, and the clients of these databases don't support it. Use the [command-line tool](https://linq2db.github.io/documentation/cli/index.html) for them.
+
 - MS Access (.NET Core-only)
   - [System.Data.Odbc](https://www.nuget.org/packages/System.Data.Odbc) for ODBC Access provider
   - [System.Data.OleDb](https://www.nuget.org/packages/System.Data.OleDb) for OLE DB Access provider
@@ -76,6 +78,6 @@ This package includes only scaffolding functionality. Additionally you will need
 Both generate a data model from a database, and both are supported.
 
 - T4 templates suit you if you work in Visual Studio on Windows and want to regenerate the model by saving a file.
-- The [command-line tool](https://linq2db.github.io/documentation/cli/index.html) runs on Windows, Linux and macOS without an IDE, generates C# and F#, and gets the new features.
+- The [command-line tool](https://linq2db.github.io/documentation/cli/index.html) runs on Windows, Linux and macOS without an IDE, supports DuckDB and YDB too, generates C# and F#, and gets the new features.
 
 Visual Studio runs T4 templates with .NET Framework, as a 32-bit process up to Visual Studio 2019 and as a 64-bit process since Visual Studio 2022. Native clients (ODBC, OLE DB and some ADO.NET providers) must match it.

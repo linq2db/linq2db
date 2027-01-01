@@ -46,6 +46,22 @@ export default {
         for (const code of document.querySelectorAll('pre > code, pre.demo-code, pre.landing-step-code'))
             scrollers.observe(code);
 
+        // A section with a menu of its own (command-line tool, analyzers, release notes) replaces the
+        // documentation menu: link back to it above the section's menu.
+        const meta = name => document.querySelector(`meta[name="docfx:${name}"]`)?.content;
+        const toc = document.getElementById('toc');
+        if (toc && meta('tocrel')) {
+            const docs = new URL(`${meta('rel') ?? ''}documentation/`, window.location.href);
+            const menu = new URL(meta('tocrel'), window.location.href);
+            if (menu.pathname.startsWith(docs.pathname) && menu.pathname !== `${docs.pathname}toc.html`) {
+                const up = document.createElement('a');
+                up.className = 'toc-up';
+                up.href = `${docs.href}index.html`;
+                up.innerHTML = '<i class="bi bi-arrow-up" aria-hidden="true"></i> Documentation';
+                toc.before(up);
+            }
+        }
+
         // Copy button for the install command on the landing page
         const copyIcon = '<i class="bi bi-clipboard" aria-hidden="true"></i>';
         const doneIcon = '<i class="bi bi-check2" aria-hidden="true"></i>';
