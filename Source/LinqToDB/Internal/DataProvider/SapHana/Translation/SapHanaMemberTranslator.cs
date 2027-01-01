@@ -289,6 +289,15 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			// Sql.RoundToEven(double) rounds through decimal, as Math.Round does not.
+			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundToEven(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => base.TranslateSqlRoundToEven(translationContext, methodCall, v, precision));
+			}
 		}
 
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
