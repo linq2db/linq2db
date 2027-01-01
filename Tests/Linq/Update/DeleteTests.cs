@@ -144,6 +144,39 @@ namespace Tests.xUpdate
 			q.Delete();
 		}
 
+		// `c != null` turns the LEFT JOIN into an INNER one, and the DELETE strategy follows the join type;
+		// a keyed copy of Parent, because a provider without DELETE FROM correlates the target by its key
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6705")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
+		public void DeleteThroughLeftJoinReplacedByNotNullCheck([DataSources(false)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable("ParentCopy", Parent.Select(p => new Parent1 { ParentID = p.ParentID, Value1 = p.Value1 }));
+
+			var query =
+				from p in parents
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c != null
+				select p;
+
+			query.Delete();
+
+			var expected = Parent
+				.Where(p => !Child.Any(c => c.ParentID == p.ParentID))
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			parents
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
