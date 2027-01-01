@@ -485,7 +485,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			var expressions = element.Cases.Select(c => c.ResultExpression);
 			if (element.ElseExpression is {} elseCase)
-				expressions = expressions.Append(elseCase);
+				expressions = expressions.Concat([elseCase]);
 
 			if (MappingSchema.HasInconsistentCharset(expressions))
 			{
