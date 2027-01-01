@@ -685,6 +685,35 @@ namespace Tests.Linq
 				}));
 		}
 
+		[Sql.Function("ABS", PreferServerSide = true)]
+		static double AbsPreferred(double value) => Math.Abs(value);
+
+		// A preference for the server does not bring to SQL what the client calculates: many a server has a remainder of whole
+		// numbers only. Sql.Left has the preference too. Access has no 64-bit integer.
+		[Test]
+		public void PreferredFunctionsOverValueOfClient([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NumberRow.Data);
+
+			var expected = NumberRow.Data
+				.Select(r => new { r.Id, Rest = r.Double % 4, Start = "abcdef".Substring(0, (int)(r.Double % 4 * 2)) })
+				.ToList();
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, int n) => dc.GetTable<NumberRow>()
+				.Select(r => new { r.Id, Rest = AbsPreferred(r.Double % n), Start = Sql.Left("abcdef", (int)(r.Double % n * 2))! }));
+
+			AreEqual(
+				expected,
+				query(db, 4));
+
+			var n = 4;
+
+			AreEqual(
+				expected,
+				table.Select(r => new { r.Id, Rest = AbsPreferred(r.Double % n), Start = Sql.Left("abcdef", (int)(r.Double % n * 2))! }));
+		}
+
 		[Table]
 		sealed class BoundRow
 		{
