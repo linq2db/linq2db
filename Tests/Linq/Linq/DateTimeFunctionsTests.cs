@@ -1708,6 +1708,36 @@ namespace Tests.Linq
 			matched.ShouldBe(0);
 		}
 
+		// The client adds an amount that can hold a fraction: many a server counts whole units, or rounds the months.
+		[Test]
+		public void FractionalAmountFromColumnInProjection([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new EmbargoedReport { Id = 1, Submitted = new DateTime(2026, 5, 4, 10, 0, 0), EmbargoHours = 6.75 },
+				new EmbargoedReport { Id = 2, Submitted = new DateTime(2026, 5, 5, 11, 0, 0), EmbargoHours = -2.75 },
+			});
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					AddHours = r.Submitted.AddHours(r.EmbargoHours),
+					Hours    = Sql.DateAdd(Sql.DateParts.Hour, r.EmbargoHours, r.Submitted),
+					Halves   = Sql.DateAdd(Sql.DateParts.Hour, r.EmbargoHours / 2, r.Submitted),
+					Days     = Sql.DateAdd(Sql.DateParts.Day, r.EmbargoHours, r.Submitted),
+					Weeks    = Sql.DateAdd(Sql.DateParts.Week, r.EmbargoHours, r.Submitted),
+					Months   = Sql.DateAdd(Sql.DateParts.Month, r.EmbargoHours, r.Submitted),
+					Minute   = Sql.DateAdd(Sql.DateParts.Hour, r.EmbargoHours, r.Submitted)!.Value.Minute,
+					IsLater  = Sql.DateAdd(Sql.DateParts.Day, r.EmbargoHours, r.Submitted) > r.Submitted.AddDays(6),
+					Chosen   = Sql.DateAdd(Sql.DateParts.Hour, r.EmbargoHours, r.Submitted) ?? r.Submitted,
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void AddMinutes([DataSources] string context)
 		{

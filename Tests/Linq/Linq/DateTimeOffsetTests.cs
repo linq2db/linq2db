@@ -644,6 +644,39 @@ namespace Tests.Linq
 					from t in db.GetTable<Transaction>()                 select Sql.AsSql(Sql.DateAdd(Sql.DateParts.Second, 41, t.TransactionDate))!.Value.Second);
 		}
 
+		[Table]
+		sealed class DelayedRow
+		{
+			[PrimaryKey] public int            Id    { get; set; }
+			[Column]     public DateTimeOffset Date  { get; set; }
+			[Column]     public double         Delay { get; set; }
+		}
+
+		// The client adds an amount that can hold a fraction: a server that counts whole units drops it.
+		[Test]
+		public void FractionalAmountFromColumnInProjection([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new DelayedRow { Id = 1, Date = new DateTimeOffset(2026, 5, 4, 10, 0, 0, TimeSpan.Zero), Delay = 6.75 },
+				new DelayedRow { Id = 2, Date = new DateTimeOffset(2026, 5, 5, 11, 0, 0, TimeSpan.Zero), Delay = -2.75 },
+			});
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					AddHours = r.Date.AddHours(r.Delay),
+					Hours    = Sql.DateAdd(Sql.DateParts.Hour, r.Delay, r.Date),
+					Halves   = Sql.DateAdd(Sql.DateParts.Hour, r.Delay / 2, r.Date),
+					Days     = Sql.DateAdd(Sql.DateParts.Day, r.Delay, r.Date),
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void AddYears([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
 		{

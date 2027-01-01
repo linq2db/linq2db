@@ -2657,10 +2657,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, converted, methodCall);
 		}
 
-		// In a projection the client calculates with a parameter of a compiled query itself.
+		// In a projection the client calculates with a parameter of a compiled query itself, and adds what can hold a fraction:
+		// many a server counts whole units, and rounds where .NET truncates.
 		static bool IsLeftToClient(Expression amount, TranslationFlags translationFlags)
 		{
-			return translationFlags is not TranslationFlags.Sql && amount.Unwrap() is CompiledParameterExpression;
+			return translationFlags is not TranslationFlags.Sql
+				&& (amount.Unwrap() is CompiledParameterExpression || CanBeFraction(amount));
 		}
 
 		/// <summary>
@@ -2732,7 +2734,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
 				return null;
 
-			if (IsLeftToClient(methodCall.Arguments[0], translationFlags) || (translationFlags is not TranslationFlags.Sql && CanBeFraction(methodCall.Arguments[0])))
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
 				return methodCall;
 
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Object, translationFlags, false);
@@ -2764,7 +2766,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (methodCall.Object != null && translationContext.CanBeEvaluatedOnClient(methodCall.Object) && translationContext.CanBeEvaluatedOnClient(methodCall.Arguments[0]))
 				return null;
 
-			if (IsLeftToClient(methodCall.Arguments[0], translationFlags) || (translationFlags is not TranslationFlags.Sql && CanBeFraction(methodCall.Arguments[0])))
+			if (IsLeftToClient(methodCall.Arguments[0], translationFlags))
 				return methodCall;
 
 			var framed = FrameFromZonedOperand(translationContext, methodCall.Object, out var zone, out var zoned);
@@ -3015,7 +3017,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!translationContext.TryEvaluate<Sql.DateParts>(methodCall.Arguments[0], out var datepart))
 				return null;
 
-			if (IsLeftToClient(methodCall.Arguments[1], translationFlags))
+			// The .NET method adds no part shorter than a day to a date without a time, while many a server does.
+			var hasClientPart = datepart is Sql.DateParts.Year or Sql.DateParts.Quarter or Sql.DateParts.Month or Sql.DateParts.Week or Sql.DateParts.Day;
+
+			if (hasClientPart && IsLeftToClient(methodCall.Arguments[1], translationFlags))
 				return methodCall;
 
 			var datePlaceholder = TranslateNoRequiredExpression(translationContext, methodCall.Arguments[2].UnwrapConvert(), translationFlags, false);

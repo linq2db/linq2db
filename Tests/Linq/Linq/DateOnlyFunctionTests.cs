@@ -252,6 +252,51 @@ namespace Tests.Linq
 					from t in db.GetTable<Transaction>() select Sql.AsSql(Sql.DateAdd(Sql.DateParts.Week, -1, t.TransactionDate))!.Value);
 		}
 
+		[Table]
+		sealed class DelayedRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateOnly Date  { get; set; }
+			[Column]     public double   Delay { get; set; }
+		}
+
+		// A date without a time takes whole days: the client drops the fraction, and many a server rounds it.
+		[Test]
+		public void FractionalAmountFromColumnInProjection([DataSources(DateOnlySkipProviders)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new DelayedRow { Id = 1, Date = new DateOnly(2026, 5, 4), Delay = 6.75 },
+				new DelayedRow { Id = 2, Date = new DateOnly(2026, 5, 5), Delay = -2.75 },
+			});
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					Days   = Sql.DateAdd(Sql.DateParts.Day, r.Delay, r.Date),
+					Weeks  = Sql.DateAdd(Sql.DateParts.Week, r.Delay, r.Date),
+					Months = Sql.DateAdd(Sql.DateParts.Month, r.Delay, r.Date),
+				};
+
+			AssertQuery(query);
+		}
+
+		// The .NET method has no hours for a date without a time, so they stay in SQL.
+		[Test]
+		public void HoursFromColumnInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllMySql)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new DelayedRow { Id = 1, Date = new DateOnly(2026, 5, 4), Delay = 30.75 } });
+
+			table
+				.Select(r => Sql.DateAdd(Sql.DateParts.Hour, r.Delay, r.Date))
+				.Single()
+				.ShouldBe(new DateOnly(2026, 5, 5));
+		}
+
 		[Test]
 		public void AddYears([DataSources(DateOnlySkipProviders)] string context)
 		{
