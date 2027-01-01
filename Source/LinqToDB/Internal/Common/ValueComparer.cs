@@ -105,12 +105,12 @@ namespace LinqToDB.Internal.Common
 			var nonNullabletype = type.UnwrapNullableType();
 
 			// The equality operator returns false for NaNs, but the Equals methods returns true
-			if (nonNullabletype == typeof(double))
+			if (type == typeof(double))
 			{
 				return new DefaultDoubleValueComparer(favorStructuralComparisons);
 			}
 
-			if (nonNullabletype == typeof(float))
+			if (type == typeof(float))
 			{
 				return new DefaultFloatValueComparer(favorStructuralComparisons);
 			}

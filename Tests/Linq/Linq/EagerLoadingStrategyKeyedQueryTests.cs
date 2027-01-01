@@ -4973,6 +4973,75 @@ namespace Tests.Linq
 		}
 
 		[Table]
+		sealed class NullableRealKeyRow
+		{
+			[Column, PrimaryKey] public int     Id    { get; set; }
+			[Column]             public double? Rate  { get; set; }
+			[Column]             public float?  Share { get; set; }
+		}
+
+		// The keys are matched on the client, by a comparer of their nullable type
+		[Test]
+		public void Select_KeyedQuery_NullableRealKeys([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			using var rows = db.CreateLocalTable(
+			[
+				new NullableRealKeyRow { Id = 1, Rate = 1.5,  Share = 0.5f },
+				new NullableRealKeyRow { Id = 2, Rate = 3.0,  Share = 1.0f },
+				new NullableRealKeyRow { Id = 3, Rate = 1.5,  Share = 0.5f },
+				new NullableRealKeyRow { Id = 4, Rate = null, Share = null },
+			]);
+
+			var byColumn =
+				from p in rows
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					SameRate = rows
+						.Where(c => c.Rate == p.Rate)
+						.OrderBy(c => c.Id)
+						.Select(c => c.Id)
+						.ToList(),
+					SameShare = rows
+						.Where(c => c.Share == p.Share)
+						.OrderBy(c => c.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				};
+
+			AssertQuery(byColumn);
+
+			var halves =
+				from r in rows
+				where r.Id != 1
+				select new { Key = r.Id, Rate = r.Rate / 2, Share = r.Share / 2 };
+
+			var byJoinedValue =
+				from p in rows
+				from h in halves.LeftJoin(h => h.Key == p.Id)
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					HalfRate = rows
+						.Where(c => c.Rate == h.Rate && h.Rate != null)
+						.OrderBy(c => c.Id)
+						.Select(c => c.Id)
+						.ToList(),
+					HalfShare = rows
+						.Where(c => c.Share == h.Share && h.Share != null)
+						.OrderBy(c => c.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				};
+
+			AssertQuery(byJoinedValue);
+		}
+
+		[Table]
 		sealed class EagerOrderItem
 		{
 			[Column, PrimaryKey] public int     Id    { get; set; }
