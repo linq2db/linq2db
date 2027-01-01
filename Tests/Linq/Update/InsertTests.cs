@@ -3521,6 +3521,45 @@ namespace Tests.xUpdate
 			}
 		}
 
+		// An aggregate stays a sub-query where a single row becomes a join. The providers of InsertOrUpdateRepeatingSubqueryOverTargetInUpdate, for the same reason.
+		[Test]
+		public void InsertOrUpdateCountOverUpdatedRow([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new RepeatingSubqueryChild { Id = 1, Value = 10 },
+				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
+				new RepeatingSubqueryChild { Id = 4, Value = 40, ParentId = 1 },
+			]);
+
+			// used once
+			Upsert(1, t => new RepeatingSubqueryChild { Value = target.Count(r => r.ParentId == t.Id) });
+			AssertValue(1, 2);
+
+			Upsert(3, t => new RepeatingSubqueryChild { Value = target.Count(r => r.ParentId == t.Id) });
+			AssertValue(3, 0);
+
+			// and twice
+			Upsert(1, t => new RepeatingSubqueryChild { Value = target.Count(r => r.ParentId == t.Id) + target.Count(r => r.ParentId == t.Id) });
+			AssertValue(1, 4);
+
+			// a new row
+			Upsert(50, t => new RepeatingSubqueryChild { Value = target.Count(r => r.ParentId == t.Id) });
+			AssertValue(50, 7);
+
+			void Upsert(int id, Expression<Func<RepeatingSubqueryChild, RepeatingSubqueryChild?>> update)
+				=> target.InsertOrUpdate(() => new RepeatingSubqueryChild { Id = id, Value = 7 }, update);
+
+			void AssertValue(int id, int expected)
+			{
+				target
+					.Single(r => r.Id == id)
+					.Value
+					.ShouldBe(expected);
+			}
+		}
+
 		// The providers of InsertOrUpdateAssociationInUpdate, for the same reason.
 		[Test]
 		public void UpsertAssociationInWhen([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSqlServer2005)] string context)

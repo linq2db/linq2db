@@ -80,7 +80,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		bool _disableAlias;
 
-		// INSERT ... AS t and MERGE INTO ... t hide the table name, so a sub-query must read the upserted row by the alias
+		// INSERT ... AS t, MERGE INTO ... t and UPDATE ... FROM ... t hide the table name, so a sub-query must read the upserted row by the alias
 		bool _isUpsertTargetAliased;
 
 		#endregion
@@ -1509,6 +1509,8 @@ namespace LinqToDB.Internal.SqlProvider
 			// fail loudly rather than silently drop the user's predicate.
 			if (insertOrUpdate.UpdateWhere is { Predicates.Count: > 0 })
 				throw new LinqToDBException(ErrorHelper.Error_Internal_UpdateInsertEmitter_CannotEmitUpdatePredicate);
+
+			_isUpsertTargetAliased = true;
 
 			BuildTag(insertOrUpdate);
 
