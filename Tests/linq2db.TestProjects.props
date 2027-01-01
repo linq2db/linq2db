@@ -36,7 +36,7 @@
 		<PackageReference Include="LinqKit" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="System.Data.Services" />
 		<Reference Include="System.ServiceModel" />
 
@@ -53,7 +53,7 @@
 
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<PackageReference Include="Microsoft.AspNetCore.OData" />
 	</ItemGroup>
 
