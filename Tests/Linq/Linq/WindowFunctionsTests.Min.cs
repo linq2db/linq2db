@@ -210,8 +210,9 @@ namespace Tests.Linq
 		}
 
 		// An all-NULL partition answers NULL, not false: the folded value keeps NULL.
+		// An Access Yes/No column cannot hold NULL.
 		[Test]
-		public void MinMaxNullableBooleanAllNull([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxNullableBooleanAllNull([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[] data =
 			[
@@ -369,8 +370,9 @@ namespace Tests.Linq
 		}
 
 		// A source of a single row, found by its primary key.
+		// An Access Yes/No column cannot hold NULL.
 		[Test]
-		public void MinMaxNullableBooleanOneRow([SupportsAnalyticFunctionsContext] string context, [Values(1, 2, 3)] int id)
+		public void MinMaxNullableBooleanOneRow([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context, [Values(1, 2, 3)] int id)
 		{
 			MinMaxBoolOneRowEntity[] data =
 			[
@@ -445,9 +447,9 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true]);
 		}
 
-		// The same join inside a CTE.
+		// The same join inside a CTE. Access has no CTE support.
 		[Test]
-		public void MinMaxBooleanLeftJoinInCte([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxBooleanLeftJoinInCte([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
 			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
@@ -485,9 +487,134 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true]);
 		}
 
-		// The argument is a condition rather than a value: NULL when its operand is NULL.
+		// The CTE with the join is the second operand of a set operation. Access has no CTE support.
 		[Test]
-		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxBooleanLeftJoinInSetOperation([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
+		{
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
+			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var matched =
+				from t in table
+				join d in joined on t.Id equals d.Id
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo };
+
+			var cte =
+			(
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo }
+			)
+			.AsCte();
+
+			var result =
+			(
+				from r in matched.Concat(cte)
+				select new
+				{
+					Min      = Sql.Window.Min(r.Flag,  w => w.PartitionBy(r.CategoryId)),
+					YesNoMin = Sql.Window.Min(r.YesNo, w => w.PartitionBy(r.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.Min)
+				.ShouldBe([true, true, true, true, true]);
+			result
+				.Select(r => r.YesNoMin)
+				.ShouldBe([true, true, true, true, true]);
+		}
+
+		public enum SetOperand { ConcatSecond, ConcatMiddle, ConcatThird, ConcatNested, UnionSecond, UnionThird }
+
+		// The CTE with the join is a later operand of a set operation, whatever the operation and the position.
+		// Access has no CTE support.
+		[Test]
+		public void MinMaxBooleanLeftJoinInAnySetOperand([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context, [Values] SetOperand operand)
+		{
+			// Category 1 has two matched rows and one without a match, category 2 has only a row without a match.
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }, new() { Id = 4, CategoryId = 2 }];
+			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var matched =
+				from t in table
+				join d in joined on t.Id equals d.Id
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo };
+
+			var first =
+				from t in table
+				join d in joined on t.Id equals d.Id
+				where t.Id == 1
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo };
+
+			var cte =
+			(
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo }
+			)
+			.AsCte();
+
+			var query = operand switch
+			{
+				SetOperand.ConcatSecond => matched.Concat(cte),
+				SetOperand.ConcatMiddle => matched
+					.Concat(cte)
+					.Concat(first),
+				SetOperand.ConcatThird  => matched
+					.Concat(first)
+					.Concat(cte),
+				SetOperand.ConcatNested => matched.Concat(first.Concat(cte)),
+				SetOperand.UnionSecond  => matched.Union(cte),
+				SetOperand.UnionThird   => matched
+					.Union(first)
+					.Union(cte),
+				_                       => throw new InvalidOperationException($"Unexpected operand: {operand}"),
+			};
+
+			var result =
+			(
+				from r in query
+				select new
+				{
+					r.CategoryId,
+					Min              = Sql.Window.Min(r.Flag,         w => w.PartitionBy(r.CategoryId)),
+					YesNoMin         = Sql.Window.Min(r.YesNo,        w => w.PartitionBy(r.CategoryId)),
+					NullableMin      = Sql.Window.Min((bool?)r.Flag,  w => w.PartitionBy(r.CategoryId)),
+					NullableMax      = Sql.Window.Max((bool?)r.Flag,  w => w.PartitionBy(r.CategoryId)),
+					NullableYesNoMin = Sql.Window.Min((bool?)r.YesNo, w => w.PartitionBy(r.CategoryId)),
+				}
+			)
+			.ToList();
+
+			// the row without a match is skipped, so the matched rows decide
+			result
+				.Where(r => r.CategoryId == 1)
+				.Select(r => (r.Min, r.YesNoMin, r.NullableMin, r.NullableMax, r.NullableYesNoMin))
+				.Distinct()
+				.ShouldBe([(true, true, true, true, true)]);
+
+			// no value is left: false for bool, null for bool?
+			result
+				.Where(r => r.CategoryId == 2)
+				.Select(r => (r.Min, r.YesNoMin, r.NullableMin, r.NullableMax, r.NullableYesNoMin))
+				.Distinct()
+				.ShouldBe([(false, false, null, null, null)]);
+		}
+
+		// The argument is a condition rather than a value: NULL when its operand is NULL.
+		// An Access Yes/No column cannot hold NULL.
+		[Test]
+		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[] data =
 			[
@@ -574,6 +701,50 @@ namespace Tests.Linq
 				.ShouldBe(expectedMax);
 		}
 
+		// Both items of the CASE come from one condition, and each one has to keep its own NULL checks.
+		[Test]
+		public void MinMaxNullableBooleanCompoundCondition([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
+			MinMaxCompoundEntity[] details = [new() { Id = 1, Flag = true, Value = 3 }, new() { Id = 2, Flag = true, Value = null }, new() { Id = 3, Flag = false, Value = null }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var rows =
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Value };
+
+			var result =
+			(
+				from r in rows
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					And = Sql.Window.Min((bool?)(r.Flag && r.Value > 2), w => w.PartitionBy(r.Id)),
+					Or  = Sql.Window.Min((bool?)(r.Flag || r.Value > 2), w => w.PartitionBy(r.Id)),
+
+					BoolAnd = Sql.Window.Min(r.Flag && r.Value > 2, w => w.PartitionBy(r.Flag)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.And)
+				.ShouldBe(new bool?[] { true, false, false });
+			result
+				.Select(r => r.Or)
+				.ShouldBe(new bool?[] { true, true, false });
+
+			// the row with the NULL comparison counts as false next to the row that meets the condition
+			result
+				.Select(r => r.BoolAnd)
+				.ShouldBe([false, false, false]);
+		}
+
 		// The result is a boolean value for the outer query too, where it is used as a predicate.
 		[Test]
 		public void MinMaxBooleanInOuterPredicate([SupportsAnalyticFunctionsContext] string context)
@@ -644,7 +815,15 @@ namespace Tests.Linq
 			[Column    ] public int? Value      { get; set; }
 		}
 
+		sealed class MinMaxCompoundEntity
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column    ] public bool Flag  { get; set; }
+			[Column    ] public int? Value { get; set; }
+		}
+
 		// uint and char have no overload of their own, and keep their type.
+		// The MDB format has no type for the uint column.
 		sealed class MinMaxUIntCharEntity
 		{
 			[PrimaryKey        ] public int  Id         { get; set; }
@@ -654,7 +833,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void MinMaxUIntAndChar([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxUIntAndChar([SupportsAnalyticFunctionsContext(TestProvName.AccessLibRedMdb)] string context)
 		{
 			MinMaxUIntCharEntity[] data =
 			[

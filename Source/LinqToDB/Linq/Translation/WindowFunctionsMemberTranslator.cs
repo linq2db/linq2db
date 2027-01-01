@@ -32,7 +32,8 @@ namespace LinqToDB.Linq.Translation
 		protected virtual bool IsFirstLastValueBooleanSupported => true;
 		// MIN/MAX over a boolean is rejected by most databases (MAX(bit), max(boolean)), so the flag is folded into 1/0,
 		// as the ordinary aggregate does (AggregateFunctionsMemberTranslatorBase.IsMinMaxOverBooleanSupported).
-		// A bool column stored as something other than a boolean is folded even when this is true.
+		// A condition written in the call (not a ?: over conditions), and a bool column stored as something other than a
+		// boolean, are folded even when this is true.
 		protected virtual bool IsMinMaxOverBooleanSupported     => false;
 		protected virtual bool IsPercentileContSupported        => true;
 		protected virtual bool IsPercentileDiscSupported           => true;
@@ -1414,7 +1415,7 @@ namespace LinqToDB.Linq.Translation
 			var factory    = translationContext.ExpressionFactory;
 			var dbDataType = factory.GetDbDataType(methodCall.Type);
 
-			if (methodCall.Type.ToUnderlying() != typeof(bool) || IsMinMaxOverBooleanSupported && !IsConvertedBoolean(translationContext, methodCall.Arguments[1]))
+			if (methodCall.Type.ToUnderlying() != typeof(bool) || IsMinMaxOverBooleanSupported && !IsFoldRequired(translationContext, methodCall.Arguments[1]))
 				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, functionName);
 
 			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. NULL stays NULL (a bool?,
@@ -1441,11 +1442,12 @@ namespace LinqToDB.Linq.Translation
 					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
 					// IS NULL. One that is UNKNOWN in SQL but never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
 					else if (isNullable && !IsUnknownErased(translationContext, argumentPredicate))
+						// each item needs its own copy: reducing one changes it in place
 						folded = new SqlCaseExpression(
 							intType,
 							[
 								new(argumentPredicate, factory.Value(intType, 1)),
-								new(SqlExpressionConvertVisitor.NegateForFold(argumentPredicate), factory.Value(intType, 0)),
+								new(SqlExpressionConvertVisitor.NegateForFold(SqlExpressionConvertVisitor.CopyForFold(argumentPredicate)), factory.Value(intType, 0)),
 							],
 							factory.Null(intType));
 
@@ -1477,10 +1479,20 @@ namespace LinqToDB.Linq.Translation
 
 		static bool IsCteField(ISqlExpression expression)
 		{
-			while (expression is SqlColumn column)
-				expression = column.Expression;
+			if (expression is not SqlColumn column)
+				return expression is SqlCteTableField;
 
-			return expression is SqlCteTableField;
+			if (IsCteField(column.Expression))
+				return true;
+
+			// the CTE can be any operand of a set operation
+			if (column.Parent is not { HasSetOperators: true } parent)
+				return false;
+
+			var index = parent.Select.Columns.IndexOf(column);
+
+			return index >= 0
+				&& parent.SetOperators.Exists(o => index < o.SelectQuery.Select.Columns.Count && IsCteField(o.SelectQuery.Select.Columns[index]));
 		}
 
 		static bool IsUnknownErased(ITranslationContext translationContext, ISqlPredicate predicate)
@@ -1491,12 +1503,12 @@ namespace LinqToDB.Linq.Translation
 				&& !predicate.CanBeUnknown(nullability, withoutUnknownErased: false);
 		}
 
-		// MIN/MAX over the raw column compares the stored values, whose order need not be false < true ('J' < 'N').
-		static bool IsConvertedBoolean(ITranslationContext translationContext, Expression argument)
+		// MIN/MAX skips a condition that is NULL in SQL, where C# answers true or false. Over a raw converted column it
+		// compares the stored values, whose order need not be false < true ('J' < 'N').
+		static bool IsFoldRequired(ITranslationContext translationContext, Expression argument)
 		{
 			return translationContext.Translate(argument) is SqlPlaceholderExpression placeholder
-				&& QueryHelper.GetColumnDescriptor(placeholder.Sql) is { } descriptor
-				&& !IsStoredAsBoolean(descriptor);
+				&& (placeholder.Sql is ISqlPredicate || QueryHelper.GetColumnDescriptor(placeholder.Sql) is { } descriptor && !IsStoredAsBoolean(descriptor));
 		}
 
 		static bool IsStoredAsBoolean(ColumnDescriptor descriptor)
