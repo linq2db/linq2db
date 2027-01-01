@@ -44,15 +44,6 @@ namespace LinqToDB.CommandLine.Commands.QueryExecution
 					return false;
 				}
 
-				if (IsInformixProvider(provider))
-				{
-					error = """
-						Cannot locate IBM.Data.Informix.dll provider assembly.
-						You need to install the IBM Informix provider manually and specify provider path using '--provider-location <path_to_assembly>' option.
-						""";
-					return false;
-				}
-
 				return true;
 			}
 
@@ -86,18 +77,6 @@ namespace LinqToDB.CommandLine.Commands.QueryExecution
 
 					DbProviderFactories.RegisterFactory("IBM.Data.DB2", factory);
 				}
-				else if (IsInformixProvider(provider))
-				{
-					var factory = FindProviderFactory(assembly, "IfxFactory");
-
-					if (factory == null)
-					{
-						error = $"Provider assembly '{providerLocation}' doesn't contain IfxFactory type.";
-						return false;
-					}
-
-					DbProviderFactories.RegisterFactory("IBM.Data.Informix", factory);
-				}
 			}
 
 			return true;
@@ -128,12 +107,8 @@ namespace LinqToDB.CommandLine.Commands.QueryExecution
 			return string.Equals(provider, ProviderName.DB2,         StringComparison.OrdinalIgnoreCase)
 				|| string.Equals(provider, ProviderName.DB2LUW,      StringComparison.OrdinalIgnoreCase)
 				|| string.Equals(provider, ProviderName.DB2zOS,      StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(provider, ProviderName.Informix,    StringComparison.OrdinalIgnoreCase)
 				|| string.Equals(provider, ProviderName.InformixDB2, StringComparison.OrdinalIgnoreCase);
-		}
-
-		static bool IsInformixProvider(string provider)
-		{
-			return string.Equals(provider, ProviderName.Informix, StringComparison.OrdinalIgnoreCase);
 		}
 
 		sealed class ExternalProviderLoadContext : AssemblyLoadContext

@@ -145,7 +145,7 @@ namespace Tests.LinqToDB.CLI
 			using (Assert.EnterMultipleScope())
 			{
 				result.ExitCode.ShouldBe(-3);
-				result.Error.   ShouldContain("Cannot locate IBM.Data.Informix.dll provider assembly.");
+				result.Error.   ShouldContain("Cannot locate IBM.Data.Db2.dll provider assembly.");
 				result.Error.   ShouldContain("--provider-location <path_to_assembly>");
 			}
 		}
@@ -164,11 +164,13 @@ namespace Tests.LinqToDB.CLI
 			}
 		}
 
-		[Test]
-		public async Task QueryRejectsDB2ProviderLocationWithoutDB2Factory()
+		[TestCase("DB2")]
+		[TestCase("Informix")]
+		[TestCase("Informix.DB2")]
+		public async Task QueryRejectsDB2ProviderLocationWithoutDB2Factory(string provider)
 		{
 			var providerLocation = typeof(QueryCommandTests).Assembly.Location;
-			var result           = await RunCli("query", "--provider", "DB2", "--provider-location", providerLocation, "--connection-string", "Server=localhost:50000;Database=testdb;UID=db2inst1;PWD=Password12!", "--sql", "select 1 from SYSIBM.SYSDUMMY1");
+			var result           = await RunCli("query", "--provider", provider, "--provider-location", providerLocation, "--connection-string", "Server=localhost:50000;Database=testdb;UID=db2inst1;PWD=Password12!", "--sql", "select 1 from SYSIBM.SYSDUMMY1");
 
 			using (Assert.EnterMultipleScope())
 			{
