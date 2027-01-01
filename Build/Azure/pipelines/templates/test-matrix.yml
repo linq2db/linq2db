@@ -83,7 +83,7 @@ parameters:
 # - enable_os_ubuntu   (true/false string) : enables testrun for Ubuntu 24.04 image (ubuntu-24.04)
 
 # TARGET FRAMEWORK SELECTORS
-# - enable_fw_netfx    (true/false string) : enables testrun against .net framework 4.6.2
+# - enable_fw_netfx    (true/false string) : enables testrun against .net framework 4.7
 #   The modern TFMs have no per-entry switch. Every entry enabled all of them, so the flags carried no
 #   information while costing 25 edits per .NET version; the set now lives in the tfms table in
 #   test-workflow-*.yml and tests.yml. Add a per-entry opt-out only when an entry actually needs one.
