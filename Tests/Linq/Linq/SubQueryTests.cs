@@ -2648,5 +2648,141 @@ namespace Tests.Linq
 			result[0].Id.ShouldBe(2);
 			result[0].SumCnt.ShouldBe(7);
 		}
+
+		// A database computes an aggregate in the query whose columns it reads, so one that reads only outer columns needs a
+		// source of its own query. SQLite returns fewer rows without it, DuckDB refuses the query.
+		[Test]
+		public void NestedAggregateOfOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var projection =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => (int?)(p.ParentID * 100)),
+					Sum = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Take(2)
+						.Sum(c => p.ParentID),
+				};
+
+			AssertQuery(projection);
+
+			var filter =
+				from p in db.Parent
+				where db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Max(c => (int?)p.ParentID) > 2
+				select new { p.ParentID };
+
+			AssertQuery(filter);
+
+			var ofMiddleQuery =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = db.Child
+						.Where(c => c.ParentID == p.ParentID && db.GrandChild.Where(g => g.ChildID == c.ChildID).Max(g => (int?)c.ChildID) > 0)
+						.Count(),
+				};
+
+			AssertQuery(ofMiddleQuery);
+		}
+
+		// SQLite and DuckDB, as NestedAggregateOfOuterColumn
+		[Test]
+		public void NestedAggregateOfProjectedOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var projected =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)(p.ParentID * 100))
+						.Max(),
+				};
+
+			AssertQuery(projected);
+
+			var joined =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Sum = (
+						from c in db.Child
+						from v in db.GrandChild
+							.Where(g => g.ChildID == c.ChildID)
+							.Select(g => p.ParentID)
+						where c.ParentID == p.ParentID
+						select v)
+						.Sum(),
+				};
+
+			AssertQuery(joined);
+		}
+
+		// SQLite and DuckDB, as NestedAggregateOfOuterColumn
+		[Test]
+		public void NestedGroupAggregateOfOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var nestedGroup =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = (
+						from c in db.Child
+						where c.ParentID == p.ParentID
+						group c by c.ParentID into g
+						select g.Max(c => (int?)p.ParentID))
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(nestedGroup);
+
+			var outerGroup =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					SumOfKey = db.Parent
+						.Where(p => p.ParentID == g.Key)
+						.Sum(p => g.Key),
+					SumOfMax = db.Parent
+						.Where(p => p.ParentID == g.Key)
+						.Sum(p => g.Max(c => c.ChildID)),
+				};
+
+			AssertQuery(outerGroup);
+
+			// This aggregate belongs to the outer group
+			var ofOuterGroup =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Value = db.Parent
+						.Where(p => p.ParentID == g.Key)
+						.Select(p => p.ParentID + g.Max(c => c.ChildID))
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(ofOuterGroup);
+		}
 	}
 }

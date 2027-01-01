@@ -381,6 +381,37 @@ namespace Tests.Linq
 			AssertQuery(nested);
 		}
 
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void NestedAggregateOfJoinedConstantKeepsRows([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			var query =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Max = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => (int?)(v.Value ?? 7)),
+					Sum = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Sum(c => v.Value ?? 7),
+				};
+
+			AssertQuery(query);
+
+			// Each of these parents has its row in the joined source
+			AssertQuery(query.Where(r => r.ParentID < 4));
+		}
+
 		// DuckDB runs the nested query as a LATERAL join; SQLite turns it into a ROW_NUMBER join that loses the outer columns (#6536)
 		[Test]
 		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)

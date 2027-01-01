@@ -11,6 +11,7 @@ using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Internal.SqlQuery.Visitors;
 using LinqToDB.Linq.Translation;
 
 using static LinqToDB.Internal.Linq.Builder.AggregateExecuteBuilder;
@@ -766,7 +767,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (result.SqlExpression != null)
 			{
 				var alias       = _buildVisitor.Alias ?? (functionExpression as MethodCallExpression)?.Method.Name;
-				var placeholder = CreatePlaceholder(sqlContext.BuildContext, result.SqlExpression, functionExpression, functionExpression.Type, alias: alias);
+				var aggregate   = ReadOuterColumnsThroughSource(sqlContext.BuildContext.SelectQuery, result.SqlExpression);
+				var placeholder = CreatePlaceholder(sqlContext.BuildContext, aggregate, functionExpression, functionExpression.Type, alias: alias);
 
 				placeholder = UpdateNesting(currentRef.BuildContext, placeholder);
 
@@ -774,6 +776,53 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return result.FallbackExpression ?? result.ErrorExpression;
+		}
+
+		/// <summary>
+		/// A database computes an aggregate in the query whose columns it reads. One that reads only outer columns would be
+		/// computed by the outer query, so it reads them as columns of its own source instead.
+		/// </summary>
+		static ISqlExpression ReadOuterColumnsThroughSource(SelectQuery query, ISqlExpression aggregate)
+		{
+			if (query.From.Tables is not [{ Source: SelectQuery { HasSetOperators: false } source }])
+				return aggregate;
+
+			return (ISqlExpression)new OuterColumnsMover(source, QueryHelper.EnumerateAccessibleSources(query).ToList()).Visit(aggregate);
+		}
+
+		sealed class OuterColumnsMover(SelectQuery source, List<ISqlTableSource> sources) : QueryElementVisitor(VisitMode.Transform)
+		{
+			bool _inAggregate;
+
+			[return: NotNullIfNotNull(nameof(element))]
+			public override IQueryElement? Visit(IQueryElement? element)
+			{
+				switch (element)
+				{
+					case SelectQuery:
+						return element;
+
+					// An aggregate inside the aggregate belongs to an outer group
+					case ISqlExpression expression when _inAggregate && (expression is SqlFieldBase or SqlColumn || QueryHelper.IsAggregationFunction(expression)):
+						return source.Select.AddColumn(expression);
+
+					case ISqlExpression when !_inAggregate && QueryHelper.IsAggregationFunction(element):
+					{
+						if (QueryHelper.IsDependsOnSources(element, sources) || !QueryHelper.IsDependsOnOuterSources(element, currentSources: sources))
+							return element;
+
+						_inAggregate = true;
+
+						var result = base.Visit(element);
+
+						_inAggregate = false;
+
+						return result;
+					}
+				}
+
+				return base.Visit(element);
+			}
 		}
 	}
 }

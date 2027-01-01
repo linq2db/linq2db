@@ -3033,7 +3033,50 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return false;
 			}
 
-			return true;
+			return !HoldsOuterColumnsOfAggregate(parentQuery, subQuery);
+		}
+
+		/// <summary>
+		/// Tells whether folding <paramref name="subQuery"/> leaves an aggregate of <paramref name="parentQuery"/> that reads
+		/// only outer columns. A database computes an aggregate in the query whose columns it reads, so it would be computed by
+		/// the outer query.
+		/// </summary>
+		static bool HoldsOuterColumnsOfAggregate(SelectQuery parentQuery, SelectQuery subQuery)
+		{
+			List<ISqlExpression>? aggregates = null;
+
+			foreach (var clause in new IQueryElement[] { parentQuery.Select, parentQuery.Having, parentQuery.OrderBy })
+			{
+				clause.VisitParentFirst(e =>
+				{
+					if (e is SelectQuery)
+						return false;
+
+					if (!QueryHelper.IsAggregationFunction(e))
+						return true;
+
+					(aggregates ??= []).Add((ISqlExpression)e);
+
+					return false;
+				});
+			}
+
+			if (aggregates == null)
+				return false;
+
+			var subSources   = QueryHelper.EnumerateAccessibleSources(subQuery).ToList();
+			var ownColumns   = subQuery.Select.Columns.FindAll(c => QueryHelper.IsDependsOnSources(c.Expression, subSources));
+			var outerColumns = subQuery.Select.Columns.FindAll(c => !ownColumns.Contains(c) && QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: subSources));
+
+			if (outerColumns.Count == 0)
+				return false;
+
+			var otherSources = QueryHelper.EnumerateAccessibleSources(parentQuery).Except(subSources).ToList();
+
+			return aggregates.Exists(a =>
+				outerColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
+				&& !ownColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
+				&& !QueryHelper.IsDependsOnSources(a, otherSources));
 		}
 
 		bool JoinMoveSubQueryUp(SelectQuery selectQuery, SqlJoinedTable joinTable)
