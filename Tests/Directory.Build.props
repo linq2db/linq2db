@@ -24,7 +24,7 @@
 		<AdditionalFiles Include="$(MSBuildThisFileDirectory)\BannedSymbols.txt" />
 	</ItemGroup>
 
-	<ItemGroup Condition="'$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition="'$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="System.Data.Linq" />
 	</ItemGroup>
 

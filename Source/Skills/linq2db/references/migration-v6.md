@@ -14,7 +14,7 @@ an example you remember) does not compile or warns about obsolete APIs against 6
 | `db.RetryPolicy = ...` | `UseFactory(dc => new SqlServerRetryPolicy())` ([configuration.md](configuration.md)) |
 | `OracleTools.DefaultBulkCopyType = ...` and other static `XxxTools` settings | `OracleOptions.Default = new OracleOptions { ... }`, or per options `UseOracle(cs, o => o with { ... })` |
 | `SQLiteTools.GetDataProvider(ProviderName.SQLiteClassic)` | `SQLiteTools.GetDataProvider(SQLiteProvider.System)` |
-| app.config `<connectionStrings>`, when moving from .NET Framework to .NET (Core) | `linq2db.Compat` ([compat.md](compat.md)) |
+| app.config `<connectionStrings>`, when moving from .NET Framework to .NET (Core), or on .NET Framework 4.6.2 since 6.7 | `linq2db.Compat` ([compat.md](compat.md)) |
 | `Sql.Ext.Rank().Over()...` window functions | `Sql.Window.*` (6.4; analyzer L2DB1001 rewrites them) |
 | `db.Merge(source)` / `LegacyMergeExtensions` | the `Merge()` builder ([merge.md](merge.md)) |
 | `query.ToString()` to get the SQL | `query.ToSqlQuery().Sql` |
