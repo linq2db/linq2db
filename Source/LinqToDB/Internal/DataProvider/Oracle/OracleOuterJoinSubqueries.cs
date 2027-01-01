@@ -17,6 +17,14 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 	/// </summary>
 	static class OracleOuterJoinSubqueries
 	{
+		// Subqueries that read a row outside of the query with the join
+		enum OuterReaders
+		{
+			Move,
+			KeepWithNestedQuery,
+			Keep,
+		}
+
 		public static SqlStatement MoveOutOfConditions(SqlStatement statement, OracleVersion version)
 		{
 			var locked = OracleForUpdateHelper.GetLockedSources(statement);
@@ -24,10 +32,8 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			if (version >= OracleVersion.v12 && locked.Count == 0 && AcceptsSubqueries(statement))
 				return statement;
 
-			var queries = new List<(SelectQuery query, bool keepOuterReaders, CteClause? cte)>();
-
 			// Oracle 11 does not see an outer row from inside a derived table
-			CollectQueries(statement, version < OracleVersion.v12, null, queries);
+			var queries = CollectQueries(statement, version < OracleVersion.v12 ? OuterReaders.Keep : OuterReaders.Move);
 
 			var derived = new HashSet<ISqlTableSource>();
 
@@ -38,10 +44,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			// inner queries first: an outer one puts a copy of the subquery into its derived table
 			for (var i = queries.Count - 1; i >= 0; i--)
 			{
-				var (query, keepOuterReaders, cte) = queries[i];
+				var (query, outerReaders, cte) = queries[i];
 
 				foreach (var table in query.From.Tables)
-					MoveOutOfConditions(table, keepArithmetic, keepOuterReaders, cte, locked, derived);
+					MoveOutOfConditions(table, keepArithmetic, outerReaders, cte, locked, derived);
 			}
 
 			return derived.Count == 0
@@ -81,8 +87,8 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			return true;
 
-			// Oracle 12 and 18 ignore a comparison of a limited subquery with a column of a derived table that has a limit
-			// or a DISTINCT of its own. In a FULL JOIN they can ignore it for a table too
+			// Oracle 12 and 18 ignore a comparison of a limited subquery with a column of a derived table that has a limit,
+			// a DISTINCT or a GROUP BY of its own. In a FULL JOIN they can ignore it for a table too
 			bool IgnoresComparison(int index) => joins[index].JoinType switch
 			{
 				JoinType.Left  => HasModifier(joins[index].Table),
@@ -91,7 +97,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			};
 
 			static bool HasModifier(SqlTableSource table)
-				=> (table.Source is SelectQuery query && (query.Select.HasModifier || query.From.Tables.Exists(HasModifier)))
+				=> (table.Source is SelectQuery query && (query.Select.HasModifier || query.HasGroupBy || query.From.Tables.Exists(HasModifier)))
 					|| table.Joins.Exists(static j => HasModifier(j.Table));
 		}
 
@@ -126,36 +132,61 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		static bool HasSelect(string text) => text.Contains("SELECT", StringComparison.OrdinalIgnoreCase);
 
-		static void CollectQueries(IQueryElement element, bool keepOuterReaders, CteClause? cte, List<(SelectQuery query, bool keepOuterReaders, CteClause? cte)> queries)
+		static List<(SelectQuery query, OuterReaders outerReaders, CteClause? cte)> CollectQueries(SqlStatement statement, OuterReaders outerReaders)
 		{
-			element.VisitParentFirst(e =>
+			var queries = new List<(SelectQuery query, OuterReaders outerReaders, CteClause? cte)>();
+
+			Collect(statement, outerReaders, null);
+
+			return queries;
+
+			void Collect(IQueryElement element, OuterReaders readers, CteClause? cte)
 			{
-				if (!keepOuterReaders && e is SqlJoinedTable { JoinType: JoinType.CrossApply } apply)
+				element.VisitParentFirst(e =>
 				{
-					CollectQueries(apply.Table, true, cte, queries);
-					return false;
-				}
+					switch (e)
+					{
+						// for a derived column that reads an outer row, the server drops the connection
+						case SqlJoinedTable { JoinType: JoinType.CrossApply } apply when readers != OuterReaders.Keep:
+							Collect(apply.Table, OuterReaders.Keep, cte);
+							return false;
 
-				if (e is CteClause { Body: { } body } clause)
-				{
-					CollectQueries(body, keepOuterReaders, clause, queries);
-					return false;
-				}
+						// the server returns wrong rows, and DML changes wrong rows, when the subquery of that column has a query inside.
+						// An APPLY of the SELECT statement itself is not affected
+						case SqlJoinedTable { JoinType: JoinType.OuterApply } apply when readers == OuterReaders.Move && !IsJoinOfStatement(apply):
+							Collect(apply.Table, OuterReaders.KeepWithNestedQuery, cte);
+							return false;
 
-				if (e is SelectQuery query)
-					queries.Add((query, keepOuterReaders, cte));
+						case CteClause { Body: { } body } clause:
+							Collect(body, readers, clause);
+							return false;
 
-				return true;
-			});
+						case SelectQuery query:
+							queries.Add((query, readers, cte));
+							break;
+					}
+
+					return true;
+				});
+			}
+
+			bool IsJoinOfStatement(SqlJoinedTable join)
+				=> statement is SqlSelectStatement { SelectQuery: { HasSetOperators: false } query } && query.From.Tables.Exists(t => t.Joins.Contains(join));
 		}
 
-		static void MoveOutOfConditions(SqlTableSource table, bool keepArithmetic, bool keepOuterReaders, CteClause? cte, List<ISqlTableSource> locked, HashSet<ISqlTableSource> derived)
+		// The server runs a query with a row limit as a query in another one.
+		// DML has a ROWNUM condition instead by now, which does not need that
+		static bool HasNestedQuery(SelectQuery subQuery)
+			=> HasRowLimit(subQuery)
+				|| subQuery.Find(static e => e is SqlTableSource { Source: SelectQuery } or SelectQuery { HasSetOperators: true }) != null;
+
+		static void MoveOutOfConditions(SqlTableSource table, bool keepArithmetic, OuterReaders outerReaders, CteClause? cte, List<ISqlTableSource> locked, HashSet<ISqlTableSource> derived)
 		{
 			for (var i = 0; i < table.Joins.Count; i++)
 			{
 				var join = table.Joins[i];
 
-				MoveOutOfConditions(join.Table, keepArithmetic, keepOuterReaders, cte, locked, derived);
+				MoveOutOfConditions(join.Table, keepArithmetic, outerReaders, cte, locked, derived);
 
 				if (join.JoinType is not (JoinType.Left or JoinType.Right or JoinType.Full))
 					continue;
@@ -165,9 +196,12 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 				foreach (var subQuery in GetComparedSubqueries(join, joined, keepArithmetic))
 				{
-					// for a derived column that reads an outer row, the server drops the connection in a CROSS APPLY
-					// and returns wrong rows under a FULL JOIN
-					if ((keepOuterReaders || join.JoinType == JoinType.Full)
+					// under a FULL JOIN the server returns wrong rows for a derived column that reads an outer row
+					var keepsReader = join.JoinType == JoinType.Full
+						|| outerReaders == OuterReaders.Keep
+						|| (outerReaders == OuterReaders.KeepWithNestedQuery && HasNestedQuery(subQuery));
+
+					if (keepsReader
 						&& QueryHelper.IsDependsOnOuterSources(subQuery, currentSources: QueryHelper.EnumerateAccessibleSources(table).ToList()))
 					{
 						continue;

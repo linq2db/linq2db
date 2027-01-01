@@ -1011,7 +1011,15 @@ namespace Tests.xUpdate
 		[Table]
 		sealed class DeleteJoinedParent
 		{
-			[PrimaryKey] public int Id { get; set; }
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int? Value { get; set; }
+
+			public static readonly DeleteJoinedParent[] TestData =
+			[
+				new DeleteJoinedParent { Id = 1, Value = 1 },
+				new DeleteJoinedParent { Id = 2, Value = 1 },
+				new DeleteJoinedParent { Id = 3 },
+			];
 		}
 
 		[Table]
@@ -1043,12 +1051,7 @@ namespace Tests.xUpdate
 		{
 			using var db       = GetDataContext(context);
 			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
-			using var parents  = db.CreateLocalTable(
-			[
-				new DeleteJoinedParent { Id = 1 },
-				new DeleteJoinedParent { Id = 2 },
-				new DeleteJoinedParent { Id = 3 },
-			]);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
 
 			var cte = children.AsCte();
 
@@ -1090,6 +1093,80 @@ namespace Tests.xUpdate
 				.ToArray();
 
 			ids.ShouldBe([1, 3]);
+		}
+
+		// With IS [NOT] NULL for the check, Oracle 12 deletes wrong parents. The limit of DML is a ROWNUM condition.
+		// Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void DeleteJoinedOnFirstRowCheckingOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context, [Values] bool isNull)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
+
+			var query = isNull
+				? from p in parents
+				  from c in children
+					.LeftJoin(c => c.Id == children
+						.Where(x => x.ParentId == p.Id && p.Value == null)
+						.OrderByDescending(x => x.Id)
+						.Select(x => (int?)x.Id)
+						.FirstOrDefault())
+				  where c == null
+				  select p
+				: from p in parents
+				  from c in children
+					.LeftJoin(c => c.Id == children
+						.Where(x => x.ParentId == p.Id && p.Value != null)
+						.OrderByDescending(x => x.Id)
+						.Select(x => (int?)x.Id)
+						.FirstOrDefault())
+				  where c == null
+				  select p;
+
+			query.Delete();
+
+			var ids = parents
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([isNull ? 3 : 1]);
+		}
+
+		// With the subquery moved to a derived table, every parent is deleted
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged, ErrorMessage = "ORA-01799")]
+		public void DeleteByCountOverJoinComparedWithFirstRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
+
+			var query =
+				from p in parents
+				where
+					(
+						from d in children
+						from c in children
+							.LeftJoin(c => c.Id == children
+								.Where(x => x.ParentId == d.ParentId && x.Id > p.Value)
+								.OrderByDescending(x => x.Id)
+								.Select(x => (int?)x.Id)
+								.FirstOrDefault())
+						where d.ParentId == p.Id
+						select c
+					)
+					.Count(c => c != null) > 0
+				select p;
+
+			query.Delete();
+
+			var ids = parents
+				.OrderBy(p => p.Id)
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 3]);
 		}
 	}
 }
