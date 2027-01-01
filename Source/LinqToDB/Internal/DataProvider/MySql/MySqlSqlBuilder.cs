@@ -430,10 +430,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 			if (!setters.Exists(s => s.Expression.Find(QueryElementType.SqlQuery) != null))
 				return setters;
 
-			var targets = insertOrUpdate.SelectQuery.From.Tables
-				.Select(t => t.Source)
-				.Append(insertOrUpdate.Insert.Into!)
-				.ToList();
+			List<ISqlTableSource> targets = [.. insertOrUpdate.SelectQuery.From.Tables.Select(t => t.Source), insertOrUpdate.Insert.Into!];
 
 			if (!setters.Where((setter, i) => setters.Take(i).Any(previous => IsReadInSubQuery(setter.Expression, previous.Column))).Any())
 				return setters;
