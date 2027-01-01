@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 
 using LinqToDB.Common;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
@@ -1452,7 +1453,12 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected internal override IQueryElement VisitSqlBinaryExpression(SqlBinaryExpression element)
 		{
-			var newElement = base.VisitSqlBinaryExpression(element);
+			// before the operands: a ~ is rewritten without knowing the operator above it
+			var newElement = (IQueryElement)KeepNegatedBits(element);
+			if (!ReferenceEquals(newElement, element))
+				return Visit(NotifyReplaced(newElement, element));
+
+			newElement = base.VisitSqlBinaryExpression(element);
 
 			if (!ReferenceEquals(newElement, element))
 				return Visit(newElement);
@@ -1866,6 +1872,117 @@ namespace LinqToDB.Internal.SqlProvider
 			return base.VisitSqlIntervalDifferenceExpression(element);
 		}
 
+		protected internal override IQueryElement VisitSqlTimeZoneConversionExpression(SqlTimeZoneConversionExpression element)
+		{
+			var lowered = LowerTimeZoneConversion(element);
+			if (lowered != null)
+				return Visit(lowered);
+
+			return base.VisitSqlTimeZoneConversionExpression(element);
+		}
+
+		/// <summary>
+		/// The SQL of a lowered time zone conversion, which is NULL where the value is.
+		/// </summary>
+		/// <remarks>
+		/// The zone counts only when it is computed, as a column is. A captured name always counts as nullable, so it
+		/// would add a NULL check to every comparison.
+		/// </remarks>
+		protected static ISqlExpression ZoneConversion(DbDataType type, int precedence, string expression, ISqlExpression value, ISqlExpression zone)
+		{
+			var nullability = QueryHelper.UnwrapNullablity(zone) is SqlValue or SqlParameter
+				? ParametersNullabilityType.SameAsFirstParameter
+				: ParametersNullabilityType.IfAnyParameterNullable;
+
+			return new SqlExpression(type, expression, precedence, SqlFlags.None, nullability, value, zone);
+		}
+
+		/// <summary>
+		/// Whether this provider can render the given time zone conversion. Answered before the node is built, so a
+		/// provider that cannot express one is refused by name at translation time rather than reaching the builder
+		/// and throwing.
+		/// </summary>
+		/// <remarks>
+		/// The three kinds are separate capabilities. A provider whose offset-carrying type keeps the instant and
+		/// nothing else can often still read the wall clock in a named zone and attach a zone to a wall clock, so it
+		/// answers <see langword="true"/> for <see cref="SqlTimeZoneConversionKind.ToWallTime"/> and
+		/// <see cref="SqlTimeZoneConversionKind.AttachZone"/> and <see langword="false"/> for
+		/// <see cref="SqlTimeZoneConversionKind.ConvertZone"/>.
+		/// </remarks>
+		public virtual bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind) => false;
+
+		/// <summary>
+		/// Whether this provider can render the given conversion when the zone is a fixed offset - a
+		/// <see cref="TimeSpan"/> or the literal <c>'UTC'</c> - rather than a zone name.
+		/// </summary>
+		/// <remarks>
+		/// Answers <see cref="CanLowerTimeZoneConversion"/> by default, since a dialect that converts to a named zone
+		/// usually converts to an offset too. Override it where the two differ: a dialect with offset functions but
+		/// no zone database answers <see langword="true"/> here alone, and one that cannot spell an offset where a
+		/// zone name goes answers <see langword="false"/>.
+		/// </remarks>
+		public virtual bool CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind kind) => CanLowerTimeZoneConversion(kind);
+
+		/// <summary>
+		/// Whether the provider's grammar demands a constant in the time zone position rather than accepting a bind.
+		/// </summary>
+		/// <remarks>
+		/// Oracle rejects a bind there outright - <c>AT TIME ZONE :p</c> raises ORA-02000 while the same statement
+		/// with a literal answers - so the zone is written into the SQL. The statement then depends on its parameters and
+		/// is rebuilt for each execution, which is what keeps two different zones from sharing one SQL text.
+		/// </remarks>
+		public virtual bool RequiresConstantTimeZone => false;
+
+		/// <summary>
+		/// The <c>±HH:mm</c> spelling of a zone operand that names a fixed offset rather than a zone, for the
+		/// dialects that take the two in different syntax.
+		/// </summary>
+		/// <remarks>
+		/// Only a value or a parameter already demoted to a constant is read. A bound one is refused rather than
+		/// spelled out, because its offset would be baked into SQL the query cache then serves for a different one.
+		/// An offset <see cref="DateTimeOffset"/> itself rejects throws, as the CLR does, rather than being rounded
+		/// into one the server accepts.
+		/// </remarks>
+		/// <exception cref="LinqToDBException">The offset is not whole minutes, or lies beyond 14 hours.</exception>
+		protected bool TryGetZoneOffset(ISqlExpression zone, [NotNullWhen(true)] out string? text)
+		{
+			text = null;
+
+			var unwrapped = QueryHelper.UnwrapNullablity(zone);
+
+			if (unwrapped is not (SqlValue or SqlParameter { IsQueryParameter: false }))
+				return false;
+
+			if (!unwrapped.TryEvaluateExpression(EvaluationContext, out var evaluated) || evaluated is not TimeSpan offset)
+				return false;
+
+			if (offset.Ticks % TimeSpan.TicksPerMinute != 0 || offset.Duration() > TimeSpan.FromHours(14))
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_TimeZone_InvalidOffset, offset));
+
+			text = string.Create(
+				CultureInfo.InvariantCulture,
+				$"{(offset < TimeSpan.Zero ? '-' : '+')}{Math.Abs(offset.Hours):00}:{Math.Abs(offset.Minutes):00}");
+
+			return true;
+		}
+
+		/// <summary>
+		/// Lowers a time zone conversion into this provider's spelling of it - an infix <c>AT TIME ZONE</c>, a
+		/// function such as <c>CONVERT_TZ</c> or <c>toTimeZone</c>, or a cast around either.
+		/// </summary>
+		/// <remarks>
+		/// An infix form writes its own parentheses rather than asking for them through <c>Precedence</c>, because
+		/// that one number plays both roles: it decides whether the parent wraps this fragment <em>and</em> serves as
+		/// the parent precedence its own operands are rendered against. <c>Unknown</c> buys the outer parentheses -
+		/// which PostgreSQL's postfix <c>::</c> needs, since it binds tighter than <c>AT TIME ZONE</c> - at the cost
+		/// of the inner ones, so <c>ToWallTime(a - b, z)</c> comes out as <c>a - b AT TIME ZONE z</c>.
+		/// </remarks>
+		/// <returns><see langword="null"/> when the provider has no form for this kind.</returns>
+		protected virtual ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			return null;
+		}
+
 		/// <summary>
 		/// Lowers <c>End - Start</c> into the elapsed time as a value, in whatever form the read path turns back
 		/// into a <see cref="TimeSpan"/>.
@@ -2114,34 +2231,81 @@ namespace LinqToDB.Internal.SqlProvider
 		protected virtual bool IsNativeUnsigned(Type unsignedType) => HasNativeUnsignedIntegers;
 
 		/// <summary>
-		/// <c>~x</c> of an unsigned C# type as <c>Max - x</c>: a dialect without unsigned types computes <c>~</c> in a wider
-		/// signed type, whose negative result overflows the unsigned value on read. Bracketed by its own template, because
-		/// T-SQL groups <c>&amp; | ^</c> with <c>-</c>; a <see cref="uint"/> result is cast back to its type, because T-SQL types
-		/// a literal above 2^31 - 1 as numeric, which a bitwise operator rejects.
+		/// <c>~x</c> of an unsigned C# type for a dialect that computes it in a wider signed type, whose negative result
+		/// overflows the unsigned value on read.
 		/// </summary>
+		/// <remarks>
+		/// A <see cref="uint"/> keeps the low 32 bits of the wider <c>~</c>, so an operand that is itself negative there
+		/// (<c>(uint)-1</c>) still gives the CLR's result. A <see cref="ulong"/> is stored as a decimal, which has no bits to
+		/// mask, and becomes <c>Max - x</c>, except under another bitwise operator (<see cref="KeepNegatedBits"/>). Both are
+		/// bracketed by their own template, because T-SQL groups <c>&amp; | ^</c> with <c>-</c>.
+		/// </remarks>
 		ISqlExpression? ConvertUnsignedNegation(SqlUnaryExpression element)
 		{
 			if (element.Operation != SqlUnaryOperation.BitwiseNegation || element.SystemType?.ToUnderlying() is not { } type)
 				return null;
 
-			object maxValue;
-
-			if (type == typeof(uint))
-				maxValue = uint.MaxValue;
-			else if (type == typeof(ulong))
-				maxValue = ulong.MaxValue;
-			else
-				return null;
-
-			if (IsNativeUnsigned(type))
+			if ((type != typeof(uint) && type != typeof(ulong)) || IsNativeUnsigned(type))
 				return null;
 
 			var typeDbType = MappingSchema.GetDbDataType(type);
-			var negation   = new SqlExpression(element.Type, "({0} - {1})", Precedence.Primary, ParametersNullabilityType.IfAnyParameterNullable, new SqlValue(typeDbType, maxValue), element.Expr);
 
-			return type == typeof(uint)
-				? Factory.Cast(negation, typeDbType.WithSystemType(element.SystemType!), true)
-				: negation;
+			if (type == typeof(uint))
+			{
+				// typed as what the server computes, so it is not taken for an unsigned ~ again
+				var wideType = Factory.GetDbDataType(IsNativeUnsigned(typeof(ulong)) ? typeof(ulong) : typeof(long));
+				var operand  = CastNonIntegerStorage(element.Expr);
+
+				// T-SQL types a literal past the signed range as numeric, and with it the sum it is in
+				if (ReferenceEquals(operand, element.Expr) && ReadsStorage(operand, static _ => false, static e => e is SqlValue { Value: uint and > int.MaxValue }))
+					operand = Factory.Cast(operand, typeDbType.WithSystemType(operand.SystemType!), true);
+
+				var wide     = new SqlUnaryExpression(wideType, operand, element.Operation, element.Precedence);
+				var masked   = new SqlBinaryExpression(typeDbType.WithSystemType(element.SystemType!), wide, "&", new SqlValue(typeDbType, uint.MaxValue), Precedence.Bitwise);
+
+				return new SqlExpression(element.Type, "({0})", Precedence.Primary, ParametersNullabilityType.IfAnyParameterNullable, masked);
+			}
+
+			return new SqlExpression(element.Type, "({0} - {1})", Precedence.Primary, ParametersNullabilityType.IfAnyParameterNullable, new SqlValue(typeDbType, ulong.MaxValue), element.Expr);
+		}
+
+		/// <summary>
+		/// Whether <c>&amp; | ^</c> compute a decimal as large as 2^64 - 1.
+		/// </summary>
+		protected virtual bool HasDecimalBitwiseOperators => false;
+
+		/// <summary>
+		/// A <see cref="ulong"/> <c>~x</c> directly under <c>&amp; | ^</c>, typed as the signed integer the server computes,
+		/// so <see cref="ConvertUnsignedNegation"/> leaves it: its bits are right, and <c>Max - x</c> is a decimal, which the
+		/// operator above rejects or clamps.
+		/// </summary>
+		SqlBinaryExpression KeepNegatedBits(SqlBinaryExpression element)
+		{
+			if (element.Operation is not ("&" or "|" or "^") || element.SystemType?.ToUnderlying() != typeof(ulong) || IsNativeUnsigned(typeof(ulong)) || HasDecimalBitwiseOperators)
+				return element;
+
+			var expr1 = KeepBits(element.Expr1);
+			var expr2 = KeepBits(element.Expr2);
+
+			if (ReferenceEquals(expr1, element.Expr1) && ReferenceEquals(expr2, element.Expr2))
+				return element;
+
+			return new SqlBinaryExpression(element.Type, expr1, element.Operation, expr2, element.Precedence);
+
+			ISqlExpression KeepBits(ISqlExpression operand)
+			{
+				if (operand is SqlNullabilityExpression nullability)
+				{
+					var inner = KeepBits(nullability.SqlExpression);
+
+					return ReferenceEquals(inner, nullability.SqlExpression) ? operand : new SqlNullabilityExpression(inner, nullability.CanBeNull);
+				}
+
+				if (operand is not SqlUnaryExpression { Operation: SqlUnaryOperation.BitwiseNegation } negation || negation.SystemType?.ToUnderlying() != typeof(ulong))
+					return operand;
+
+				return new SqlUnaryExpression(Factory.GetDbDataType(typeof(long)), KeepBits(negation.Expr), negation.Operation, negation.Precedence);
+			}
 		}
 
 		/// <summary>
@@ -2193,7 +2357,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>
 		/// An operand of an integer division that reads an integer member stored as a non-integer type (<c>DECIMAL</c>,
 		/// <c>FLOAT</c>, ...), cast to its integer type: the server would otherwise divide the stored type and keep, round or
-		/// floor the fraction. Not looked through: an integer cast, a condition, an aggregate other than SUM / MIN / MAX.
+		/// floor the fraction.
 		/// </summary>
 		ISqlExpression CastNonIntegerStorage(ISqlExpression operand)
 		{
@@ -2208,37 +2372,108 @@ namespace LinqToDB.Internal.SqlProvider
 			if (operand is SqlValue { Value: { } literal } value && literal.GetType().IsIntegerType && IsNonIntegerStorage(value.ValueType))
 				return new SqlValue(integerType, literal);
 
-			if (!ReadsNonIntegerStorage(operand))
+			if (!ReadsStorage(operand, IsNonIntegerStorage, IsNonIntegerAggregate))
 				return operand;
 
 			return Factory.Cast(operand, integerType, true);
+		}
 
-			static bool IsNonIntegerStorage(DbDataType type)
-			{
-				return type.SystemType.IsIntegerType
-					&& type.DataType is DataType.Decimal or DataType.Money or DataType.SmallMoney or DataType.VarNumeric
-						or DataType.DecFloat or DataType.Double or DataType.Single;
-			}
+		/// <summary>
+		/// Whether an integer member is stored as a type that can hold a fraction.
+		/// </summary>
+		internal static bool IsNonIntegerStorage(DbDataType type)
+		{
+			return type.SystemType.IsIntegerType
+				&& type.DataType is DataType.Decimal or DataType.Money or DataType.SmallMoney or DataType.VarNumeric
+					or DataType.DecFloat or DataType.Double or DataType.Single;
+		}
 
-			static bool ReadsNonIntegerStorage(ISqlExpression expr)
+		/// <summary>
+		/// Whether the dialect returns a non-integer type from an aggregate that the C# side types as an integer, whatever
+		/// its argument is stored as.
+		/// </summary>
+		protected virtual bool IsNonIntegerAggregate(ISqlExpression aggregate) => false;
+
+		/// <summary>
+		/// Whether an unsigned C# value can come from a member stored as a signed integer, so that a dialect with unsigned
+		/// integers still computes it as a signed one.
+		/// </summary>
+		protected static bool ReadsSignedStorage(ISqlExpression expression)
+		{
+			return ReadsStorage(expression, static type => type.SystemType.ToUnderlying() is var systemType
+				&& (systemType == typeof(uint) || systemType == typeof(ulong))
+				&& type.DataType is DataType.SByte or DataType.Int16 or DataType.Int32 or DataType.Int64);
+		}
+
+		/// <summary>
+		/// Whether the value can come from a member whose storage matches: through columns, CTE fields, every branch of a set
+		/// operation, conditional results, operators and functions. Not looked through: a cast, which has its own type, and an
+		/// aggregate other than SUM / MIN / MAX.
+		/// </summary>
+		protected internal static bool ReadsStorage(ISqlExpression expression, Func<DbDataType, bool> isStorage, Func<ISqlExpression, bool>? isComputed = null)
+		{
+			// a column seen before did not match, or the walk would have ended there: skipping it also ends a recursive CTE
+			HashSet<IQueryElement>? visited = null;
+
+			return Reads(expression);
+
+			bool Reads(ISqlExpression? expr)
 			{
+				if (expr == null)
+					return false;
+
+				if (isComputed?.Invoke(expr) == true)
+					return true;
+
 				return expr switch
 				{
-					SqlField                 field       => IsNonIntegerStorage(field.Type),
-					SqlParameter             parameter   => IsNonIntegerStorage(parameter.Type),
-					SqlColumn                column      => ReadsNonIntegerStorage(column.Expression),
-					SqlNullabilityExpression nullability => ReadsNonIntegerStorage(nullability.SqlExpression),
-					SqlBinaryExpression      binary      => ReadsNonIntegerStorage(binary.Expr1) || ReadsNonIntegerStorage(binary.Expr2),
-					SqlUnaryExpression       unary       => ReadsNonIntegerStorage(unary.Expr),
+					SqlField                   field       => isStorage(field.Type),
+					SqlParameter               parameter   => isStorage(parameter.Type),
+					SqlParameterCastExpression parameter   => isStorage(parameter.Parameter.Type),
+					SqlCteTableField           cteField    => ReadsCteField(cteField),
+					SqlColumn                  column      => ReadsColumn(column),
+					SelectQuery                query       => query.Select.Columns is [var single] && Reads(single),
+					SqlNullabilityExpression   nullability => Reads(nullability.SqlExpression),
+					SqlBinaryExpression        binary      => Reads(binary.Expr1) || Reads(binary.Expr2),
+					SqlUnaryExpression         unary       => Reads(unary.Expr),
+					SqlConditionExpression     condition   => Reads(condition.TrueValue) || Reads(condition.FalseValue),
+					SqlCaseExpression          caseExpr    => caseExpr.Cases.Any(c => Reads(c.ResultExpression)) || Reads(caseExpr.ElseExpression),
+					SqlCoalesceExpression      coalesce    => coalesce.Expressions.Any(Reads),
 
-					SqlFunction { IsAggregate: false } function => function.Parameters.Any(ReadsNonIntegerStorage),
-					SqlFunction { Name: "Sum" or "Min" or "Max" } function => function.Parameters.Any(ReadsNonIntegerStorage),
+					SqlFunction { IsAggregate: false } function => function.Parameters.Any(Reads),
+					SqlFunction { Name: "Sum" or "Min" or "Max" } function => function.Parameters.Any(Reads),
 
-					SqlExtendedFunction { IsAggregate: true, FunctionName: "SUM" or "MIN" or "MAX" or "Sum" or "Min" or "Max" } function
-						=> function.Arguments.Exists(a => ReadsNonIntegerStorage(a.Expression)),
+					SqlExtendedFunction { IsAggregate: false } function => function.Arguments.Exists(a => Reads(a.Expression)),
+					SqlExtendedFunction { FunctionName: "SUM" or "MIN" or "MAX" or "Sum" or "Min" or "Max" } function
+						=> function.Arguments.Exists(a => Reads(a.Expression)),
 
 					_ => false,
 				};
+			}
+
+			bool ReadsCteField(SqlCteTableField field)
+			{
+				return field.CteField is { Column: { } column }
+					? Reads(column)
+					: isStorage(field.Type);
+			}
+
+			bool ReadsColumn(SqlColumn column)
+			{
+				visited ??= new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+
+				if (!visited.Add(column))
+					return false;
+
+				if (Reads(column.Expression))
+					return true;
+
+				if (column.Parent is not { HasSetOperators: true } parent)
+					return false;
+
+				var index = parent.Select.Columns.IndexOf(column);
+
+				return index >= 0 && parent.SetOperators.Exists(o => index < o.SelectQuery.Select.Columns.Count && Reads(o.SelectQuery.Select.Columns[index]));
 			}
 		}
 
@@ -2312,6 +2547,9 @@ namespace LinqToDB.Internal.SqlProvider
 			if (wrappedElement != null)
 				return Visit(wrappedElement);
 
+			if (CastItemsToText(element) is { } textElement)
+				return Visit(Optimize(NotifyReplaced(textElement, element)));
+
 			var converted = ConvertCoalesce(element);
 
 			if (!ReferenceEquals(converted, element))
@@ -2332,6 +2570,62 @@ namespace LinqToDB.Internal.SqlProvider
 				return Visit(Optimize(NotifyReplaced(converted, element)));
 
 			return element;
+		}
+
+		/// <summary>
+		/// Whether <c>COALESCE(number, '')</c> returns text. Otherwise the server converts the <c>''</c> to the number's
+		/// type, which gives 0 or a conversion error.
+		/// </summary>
+		protected virtual bool CoalesceMixesNumberAndText => false;
+
+		/// <summary>
+		/// The non-text items of a <c>COALESCE(item, '')</c> cast to text, or <see langword="null"/> when there is nothing to
+		/// cast. Decided here rather than where the <c>''</c> is added, because only a nullable item keeps its
+		/// <c>COALESCE</c>.
+		/// </summary>
+		SqlCoalesceExpression? CastItemsToText(SqlCoalesceExpression element)
+		{
+			if (CoalesceMixesNumberAndText || !IsEmptyText(element.Expressions[^1]))
+				return null;
+
+			ISqlExpression[]? items = null;
+
+			for (var i = 0; i < element.Expressions.Length - 1; i++)
+			{
+				if (!IsNonText(element.Expressions[i]))
+					continue;
+
+				items  ??= [.. element.Expressions];
+				items[i] = Factory.Cast(element.Expressions[i], Factory.GetDbDataType(typeof(string)));
+			}
+
+			if (items == null)
+				return null;
+
+			items[^1] = Factory.Value(Factory.GetDbDataType(typeof(string)), string.Empty);
+
+			return new SqlCoalesceExpression(items);
+		}
+
+		/// <summary>
+		/// Whether the value is a <c>''</c> typed as text. One with another type stands beside an item that is read as that
+		/// type, so the item is not cast.
+		/// </summary>
+		protected static bool IsEmptyText(ISqlExpression item)
+		{
+			return item is SqlValue { Value: "" } empty && empty.ValueType.SystemType == typeof(string);
+		}
+
+		/// <summary>
+		/// Whether the server holds the value as something other than text.
+		/// </summary>
+		protected bool IsNonText(ISqlExpression item)
+		{
+			var type = item.SystemType?.ToUnderlying();
+
+			// an enum or a bool can be stored as text
+			return type != null && type != typeof(string) && type != typeof(char) && type != typeof(object) && type != typeof(byte[])
+				&& !QueryHelper.GetDbDataType(item, MappingSchema).DataType.IsTextType();
 		}
 
 		protected virtual SqlCoalesceExpression? WrapBooleanCoalesceItems(SqlCoalesceExpression element, IQueryElement newElement, bool forceConvert = false)

@@ -32,6 +32,23 @@ namespace LinqToDB.Internal.DataProvider.SapHana
 			return statement;
 		}
 
+		public override SqlStatement FinalizeStatement(SqlStatement statement, EvaluationContext context, DataOptions dataOptions, MappingSchema mappingSchema)
+		{
+			statement = base.FinalizeStatement(statement, context, dataOptions, mappingSchema);
+
+			// SAP HANA types a BETWEEN by its value, and a parameter value by a date bound beside it, dropping the time of the
+			// value and of a parameter bound. Casting the value keeps its own type.
+			statement.VisitAll(mappingSchema, static (mappingSchema, e) =>
+			{
+				if (e is SqlPredicate.Between between && QueryHelper.IsTimestampParameterBesideDate(between, mappingSchema))
+				{
+					between.Expr1 = new SqlCastExpression(between.Expr1, QueryHelper.GetDbDataType(between.Expr1, mappingSchema), null, isMandatory: true);
+				}
+			});
+
+			return statement;
+		}
+
 		static void RemoveParametersFromLateralJoin(SqlStatement statement)
 		{
 			new LateralJoinParametersCorrector().Visit(statement);

@@ -17,6 +17,9 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 		protected override bool ConcatRequiresExplicitStringCast => false;
 		// a ulong is a scale-0 DECIMAL, and dialect 3 divides two scale-0 decimals to scale 0
 		protected override bool DividesUnsignedNatively          => true;
+		// 2^64 - 1 is no valid literal before Firebird 4, so a ulong ~ stays BIN_NOT, right under another bitwise operator
+		protected override bool IsNativeUnsigned(Type unsignedType) => unsignedType == typeof(ulong);
+		protected override bool CoalesceMixesNumberAndText       => true;
 
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;

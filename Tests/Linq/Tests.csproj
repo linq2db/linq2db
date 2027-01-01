@@ -5,6 +5,7 @@
 		<AssemblyName>linq2db.Tests</AssemblyName>
 
 		<MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+		<SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -13,8 +14,8 @@
 	</ItemGroup>
 
 	<!-- the SAP client checks that libadonetHDB has its own version, and no package carries the
-	     netfx client, so net462 keeps the matching 2.23.27 natives from Redist -->
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	     netfx client, so NETFX keeps the matching 2.23.27 natives from Redist -->
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="Sap.Data.Hana.v4.5">
 			<HintPath>..\..\Redist\SapHana\v4.5\Sap.Data.Hana.v4.5.dll</HintPath>
 		</Reference>
@@ -26,8 +27,10 @@
 		</None>
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+
+		<ProjectReference Include="..\Tests.Scaffold.Harness\Tests.Scaffold.Harness.csproj" />
 	</ItemGroup>
 
 	<!-- From net11 that framework supplies it, so the Tests-wide pin is pruned and fails a net11-only restore (NU1510). -->
@@ -65,6 +68,6 @@
 	<ItemGroup Condition="'$(Language)'=='C#'">
 		<Compile Remove="$(MSBuildThisFileDirectory)/../../Source/Shared/*.cs" />
 		<Compile Include="$(MSBuildThisFileDirectory)/../../Source/Shared/JetBrains.Annotations.cs" Link="JetBrains.Annotations.cs" />
-		<Compile Include="$(MSBuildThisFileDirectory)/../../Source/LinqToDB.CLI/CommandLine/Commands/QueryExecution/QueryValueFormatter.cs" Link="DataProvider/QueryValueFormatter.cs" Condition="'$(TargetFramework)' != 'net462'" />
+		<Compile Include="$(MSBuildThisFileDirectory)/../../Source/LinqToDB.CLI/CommandLine/Commands/QueryExecution/QueryValueFormatter.cs" Link="DataProvider/QueryValueFormatter.cs" Condition="'$(TargetFramework)' != '$(NetFxTargetFramework)'" />
 	</ItemGroup>
 </Project>

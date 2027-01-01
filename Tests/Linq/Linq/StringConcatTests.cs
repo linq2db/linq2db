@@ -113,8 +113,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[Table("Concat5530")]
-		sealed class Concat5530Entity
+		[Table("ConcatOperands")]
+		sealed class ConcatOperandsEntity
 		{
 			[PrimaryKey]                public int     Id   { get; set; }
 			[Column(CanBeNull = false)] public string  Req  { get; set; } = "";
@@ -122,17 +122,16 @@ namespace Tests.Linq
 			[Column(CanBeNull = true)]  public string? Opt2 { get; set; }
 		}
 
-		// Regression for https://github.com/linq2db/linq2db/issues/5530.
 		// Sybase ASE has no null-safe concat operator, so Sql.Concat (PreserveNull) is emitted
 		// as `CASE WHEN <op> IS NULL OR ... THEN NULL ELSE a + b + ... END`. The guard must fire
 		// only for operands that can actually be NULL — a string literal or a non-nullable column
 		// can never be NULL, so wrapping it in `IS NULL` is dead weight that previously bloated
 		// the SQL (#5530). Nullability is taken from the explicit Column(CanBeNull = ...) mapping.
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5530")]
 		public void Concat_Sybase_NullGuardOnlyForNullableOperands([IncludeDataSources(TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataConnection(context);
-			using var table = db.CreateLocalTable(new[] { new Concat5530Entity { Id = 1, Req = "x", Opt1 = "a", Opt2 = "b" } });
+			using var table = db.CreateLocalTable(new[] { new ConcatOperandsEntity { Id = 1, Req = "x", Opt1 = "a", Opt2 = "b" } });
 
 			// Both operands provably non-null (non-nullable column + literal): no CASE, no IS NULL guard at all.
 			_ = table.Select(e => Sql.Concat(e.Req, "-x")).ToList();
@@ -1409,6 +1408,32 @@ namespace Tests.Linq
 		}
 
 		[Table]
+		sealed class ShortNVarCharConcatRow
+		{
+			[PrimaryKey]                                                             public int    Id      { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 3000, CanBeNull = false)] public string Unicode { get; set; } = default!;
+		}
+
+		// The parameter is sent as nvarchar(4000); a non-MAX nvarchar concatenation is capped at 4000 characters.
+		[ActiveIssue(6212, Configuration = TestProvName.AllSqlServer2022, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5000{1}but was",
+			Details = "NVarChar(3000) column + 2000-char parameter is truncated to 4000 characters; measured on SqlServer.2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6212")]
+		// SQL Server 2022: a non-MAX nvarchar concatenation is capped at 4000 characters; SQLite is the control
+		public void ConcatNVarCharColumnWithLongParameterIsNotTruncated([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
+		{
+			var suffix = new string('x', 2000);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ShortNVarCharConcatRow { Id = 1, Unicode = new string('a', 3000) } });
+
+			table
+				.Select(t => Sql.AsSql(t.Unicode + suffix))
+				.Single()
+				.Length
+				.ShouldBe(5000);
+		}
+
+		[Table]
 		sealed class UnicodeBesideVarCharRow
 		{
 			[PrimaryKey]                                                             public int    Id      { get; set; }
@@ -1664,6 +1689,30 @@ namespace Tests.Linq
 				.Single();
 
 			value.ShouldBe("A-x:n1-");
+		}
+
+		[Table]
+		sealed class ConvertedUntypedConcatRow
+		{
+			[PrimaryKey]                                                                public int    Id   { get; set; }
+			[Column(CanBeNull = false)]
+			[ValueConverter(ConverterType = typeof(PrefixConverter))]                   public string Conv { get; set; } = default!;
+		}
+
+		// Same as above for a converted column with no DataType: the fragments are not lent the column's converter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6219")]
+		public void ConcatFragmentBesideConvertedColumnWithoutDataTypeIsNotConverted([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			var dash = "-";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ConvertedUntypedConcatRow { Id = 1, Conv = "c1" } });
+
+			var value = table
+				.Select(p => Sql.AsSql(p.Conv + "|" + dash))
+				.Single();
+
+			value.ShouldBe("c1|-");
 		}
 
 		[Table("ConvertedTargetRow")]

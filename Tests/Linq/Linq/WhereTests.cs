@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Async;
 using LinqToDB.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 using LinqToDB.Tools.Comparers;
 
@@ -13,6 +17,7 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Linq.Helpers.PredicateComposition;
 using Tests.Model;
 
 namespace Tests.Linq
@@ -432,7 +437,7 @@ namespace Tests.Linq
 
 		// ~ on a 32-bit unsigned value: providers without unsigned types compute it in a wider signed type, so the result
 		// came back negative and overflowed the uint on read
-		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb], ErrorMessage = "Arithmetic operation resulted in an overflow",
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
 			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer")]
 		[Test]
 		public void UnsignedNegationResults([DataSources] string context)
@@ -465,7 +470,7 @@ namespace Tests.Linq
 			AssertQuery(andNot);
 		}
 
-		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb], ErrorMessage = "Arithmetic operation resulted in an overflow",
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
 			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer, which | keeps negative")]
 		[Test]
 		public void UnsignedNegationUnderOr([DataSources] string context)
@@ -495,6 +500,8 @@ namespace Tests.Linq
 		// converts, and T-SQL types a bare literal of that size as numeric
 		[ActiveIssue(6469, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "Data type mismatch in criteria expression",
 			Details = "Access has no 64-bit integer to hold a uint above int.MaxValue")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedMdb], ErrorMessage = "Cannot raise this database to version",
+			Details = "a Jet MDB has no 64-bit integer to hold a uint above int.MaxValue")]
 		[Test]
 		public void UnsignedLiteralBitwiseResults([DataSources] string context)
 		{
@@ -533,9 +540,9 @@ namespace Tests.Linq
 			AssertQuery(andColumn);
 		}
 
-		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite, TestProvName.AllInformix], ErrorMessage = "Arithmetic operation resulted in an overflow",
-			Details = "ulong.MaxValue - x is computed in a type that cannot hold 2^64 - 1 exactly (SQLite REAL, Informix floating DECIMAL)")]
-		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb], ErrorMessage = "Arithmetic operation resulted in an overflow",
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite, TestProvName.AllInformix, ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "no type of the provider holds 2^64 - 1 exactly: SQLite REAL, Informix floating DECIMAL, a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
 			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer")]
 		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOdbc], ErrorMessage = "! 18446744073709551614 <> 4294967294",
 			Details = "Access has no 64-bit integer; through ODBC the 32-bit result reads back as a wrong value")]
@@ -549,6 +556,314 @@ namespace Tests.Linq
 				.Select(p => Sql.AsSql(~(ulong)p.ID));
 
 			AssertQuery(query);
+		}
+
+		// ~ under & and |: only the bits have to be right, so a provider that cannot return a ulong ~ still can compute this
+		[ActiveIssue(6468, Configurations = [TestProvName.AllPostgreSQL], ErrorMessage = "operator does not exist: ~ numeric", Details = "ulong is stored as NUMERIC")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSqlServer],  ErrorMessage = "Operand data type decimal is invalid", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSybase],     ErrorMessage = "Invalid operator for datatype", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [ProviderName.SqlCe],         ErrorMessage = "The data type is not valid for the arithmetic operation", Details = "ulong is stored as NUMERIC")]
+		[Test]
+		public void UnsignedLongNegationUnderBitwiseOperators([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var andNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)(p.ID + 4) & ~(ulong)p.ID));
+
+			AssertQuery(andNot);
+
+			var orNot = db.Types
+				.OrderBy(p => p.ID)
+#pragma warning disable CS0675 // Bitwise-or operator used on a sign-extended operand
+				.Select(p => Sql.AsSql(((ulong)(p.ID + 4) | ~(ulong)p.ID) & 15));
+#pragma warning restore CS0675
+
+			AssertQuery(orNot);
+
+			var andNotInWhere = db.Types
+				.Where(p => ((ulong)(p.ID + 4) & ~(ulong)p.ID) == 4)
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID);
+
+			AssertQuery(andNotInWhere);
+		}
+
+		// the ~ is a column of the sub-query, so it is the unsigned value there and not only its bits (DuckDB, whose ulong is
+		// a native type, is the control)
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite], ErrorMessage = "! 4 <> 5", Details = "2^64 - 1 - x is a REAL, which & clamps to 2^63 - 1")]
+		[Test]
+		public void UnsignedLongNegationOfSubQueryColumnUnderBitwiseOperator([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.Select(p => new { p.ID, Not = ~(ulong)p.ID })
+				.OrderBy(p => p.ID)
+				.Take(20)
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)(p.ID + 4) & p.Not));
+
+			AssertQuery(query);
+		}
+
+		sealed class SignedStoredUnsignedTable
+		{
+			[PrimaryKey]                        public int   Id { get; set; }
+			[Column(DataType = DataType.Int64)] public ulong A  { get; set; }
+			[Column(DataType = DataType.Int64)] public ulong B  { get; set; }
+		}
+
+		static readonly SignedStoredUnsignedTable[] SignedStoredUnsignedData =
+		[
+			new() { Id = 1, A = 5, B = 1 },
+			new() { Id = 2, A = 6, B = 4 },
+			new() { Id = 3, A = 9, B = 0 },
+		];
+
+		// a ulong member stored as a signed 64-bit integer has bitwise operators where a decimal one has none (native Access and
+		// a Jet MDB cannot create the table)
+		[Test]
+		public void UnsignedLongNegationOverSignedStorage([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var andNot = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(andNot);
+
+			var andNotInWhere = tb
+				.Where(t => (t.A & ~t.B) == 2)
+				.OrderBy(t => t.Id)
+				.Select(t => t.Id);
+
+			AssertQuery(andNotInWhere);
+
+			var andNotOfSum = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~(t.B + 1)));
+
+			AssertQuery(andNotOfSum);
+
+			var andNotOfColumn = tb
+				.Select(t => new { t.Id, t.A, t.B })
+				.Take(10)
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(andNotOfColumn);
+
+			var andNotOfNullable = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~(ulong?)t.B));
+
+			AssertQuery(andNotOfNullable);
+		}
+
+		[Table("SignedStoredUnsignedTable")]
+		sealed class UndeclaredSignedStoredUnsignedTable
+		{
+			[PrimaryKey] public int   Id { get; set; }
+			[Column]     public ulong A  { get; set; }
+			[Column]     public ulong B  { get; set; }
+		}
+
+		// the column is a signed 64-bit integer, but the mapping doesn't say so (the providers whose bitwise operators reject
+		// the decimal a ulong is mapped to; SQLite is the control)
+		[Test]
+		public void UnsignedLongNegationOverUndeclaredSignedStorage([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSybase, ProviderName.SqlCe, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<SignedStoredUnsignedSource>(
+			[
+				new() { Id = 1, A = 5, B = 1 },
+				new() { Id = 2, A = 6, B = 4 },
+				new() { Id = 3, A = 9, B = 0 },
+			]);
+
+			var query = db.GetTable<UndeclaredSignedStoredUnsignedTable>()
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(query);
+		}
+
+		// a ~ that no bitwise operator takes is the unsigned value itself, also over a signed storage
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite, ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "no type of the provider holds 2^64 - 1 exactly: SQLite REAL, a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedAccdb], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "~ is -1 - x in a signed integer")]
+		[Test]
+		// native Access and a Jet MDB have no 64-bit integer column
+		public void BareUnsignedLongNegationOverSignedStorage([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var not = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(~t.B));
+
+			AssertQuery(not);
+		}
+
+		// computed as a signed value, every ~ is below 100 and all three rows come back
+		[ActiveIssue(5973, Configurations = [ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Expected and result lists are different",
+			Details = "BIN_NOT is a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedAccdb], ErrorMessage = "Expected and result lists are different",
+			Details = "~ is -1 - x in a signed integer")]
+		[Test]
+		// native Access and a Jet MDB have no 64-bit integer column
+		public void BareUnsignedLongNegationOverSignedStorageInPredicate([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var query = tb
+				.Where(t => ~t.B < 100 || t.Id == 2)
+				.Select(t => t.Id);
+
+			AssertQuery(query);
+		}
+
+		[Table("SignedStoredUnsignedTable")]
+		sealed class SignedStoredUnsignedSource
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public long A  { get; set; }
+			[Column]     public long B  { get; set; }
+		}
+
+		// YDB converts a negative number to an unsigned type as NULL and DuckDB refuses to: a value above long.MaxValue, stored
+		// as a negative one, has to be reinterpreted (ClickHouse, the third one with unsigned types, keeps its bits)
+		[Test]
+		public void UnsignedLongNegationOverNegativeSignedStorage([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<SignedStoredUnsignedSource>([new() { Id = 1, A = -1, B = -5 }]);
+
+			var query = db.GetTable<SignedStoredUnsignedTable>()
+				.Select(t => new
+				{
+					Not    = Sql.AsSql(~t.B),
+					AndNot = Sql.AsSql(t.A & ~t.B),
+				});
+
+			var row = query.Single();
+
+			row.Not.ShouldBe(4UL);
+			row.AndNot.ShouldBe(4UL);
+		}
+
+		[Table("SignedStoredUnsignedInt")]
+		sealed class SignedStoredUnsignedInt
+		{
+			[PrimaryKey]                        public int  Id { get; set; }
+			[Column(DataType = DataType.Int32)] public uint A  { get; set; }
+		}
+
+		[Table("SignedStoredUnsignedInt")]
+		sealed class SignedStoredUnsignedIntSource
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column]     public int A  { get; set; }
+		}
+
+		// the same for a uint member stored as a signed 32-bit integer; the positive value is the one whose signed ~ is negative
+		[Test]
+		public void UnsignedNegationOverSignedStorage([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<SignedStoredUnsignedIntSource>([new() { Id = 1, A = -5 }, new() { Id = 2, A = 5 }]);
+
+			var rows = db.GetTable<SignedStoredUnsignedInt>()
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					Not      = Sql.AsSql(~t.A),
+					NotOfSum = Sql.AsSql(~(t.A + 1)),
+					AndOfSum = Sql.AsSql((t.A + 1) & 4294967280U),
+				})
+				.ToArray();
+
+			rows[0].Not.ShouldBe(4U);
+			rows[0].NotOfSum.ShouldBe(3U);
+			rows[0].AndOfSum.ShouldBe(4294967280U);
+			rows[1].Not.ShouldBe(4294967290U);
+			rows[1].NotOfSum.ShouldBe(4294967289U);
+			rows[1].AndOfSum.ShouldBe(0U);
+		}
+
+		[Table("DecimalStoredUnsignedInt")]
+		sealed class DecimalStoredUnsignedInt
+		{
+			[PrimaryKey]                                                     public int  Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public uint A  { get; set; }
+		}
+
+		// seeds the table: a provider can refuse to write a uint value to a decimal parameter
+		[Table("DecimalStoredUnsignedInt")]
+		sealed class DecimalStoredUnsignedIntSource
+		{
+			[PrimaryKey]                                                     public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public decimal A  { get; set; }
+		}
+
+		// a uint member stored as a DECIMAL has no ~ until it is cast to an integer (providers whose ~ rejects a DECIMAL;
+		// SQLite is the control)
+		[Test]
+		public void UnsignedNegationOverDecimalStorage([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllPostgreSQL, TestProvName.AllSybase, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<DecimalStoredUnsignedIntSource>(
+			[
+				new() { Id = 1, A = 5           },
+				new() { Id = 2, A = 4294967290m },
+			]);
+
+			var query = db.GetTable<DecimalStoredUnsignedInt>()
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(~t.A));
+
+			AssertQuery(query);
+		}
+
+		// T-SQL types a literal above int.MaxValue as numeric, and the sum with it, which ~ rejects (PostgreSQL and SQLite,
+		// whose literal is a 64-bit integer, are the control)
+		[Test]
+		public void UnsignedNegationOfLargeLiteralSum([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~((uint)p.ID + 3000000000u)));
+
+			AssertQuery(query);
+		}
+
+		// (uint)-9 is 4294967287: its ~ is 8, whatever wider type the server holds the -9 in (the uint cast of DuckDB and
+		// YDB rejects a negative value)
+		[Test]
+		public void UnsignedNegationOfNegativeValue([DataSources(TestProvName.AllDuckDB, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var not = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(uint)(p.ID - 20)));
+
+			AssertQuery(not);
+
+			var andNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID & ~(uint)(p.ID - 20)));
+
+			AssertQuery(andNot);
 		}
 
 		// ulong & | ^ over a ulong-converted column: the literal must reach YDB typed Uint64
@@ -602,6 +917,31 @@ namespace Tests.Linq
 				.ShouldBe(4, sql);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6340")]
+		public void BitwiseNotOverCompoundOperandKeepsGrouping([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var notOfAnd = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID & 3)));
+
+			AssertQuery(notOfAnd);
+
+			var notOfSum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID + 1)));
+
+			AssertQuery(notOfSum);
+
+			// PostgreSQL and DuckDB read "~-" as one operator
+			var notOfNegation = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(-p.ID)));
+
+			AssertQuery(notOfNegation);
+		}
+
 		[Test]
 		public void BinaryAnd([DataSources] string context)
 		{
@@ -616,6 +956,28 @@ namespace Tests.Linq
 			AreEqual(
 				   Person.Where(p => (p.ID | 2) == 3),
 				db.Person.Where(p => (p.ID | 2) == 3));
+		}
+
+		[Test]
+		public void LogicalAndOverClientValues([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var ids = new[] { 1, 0 };
+
+			db.Person
+				.Where(p => ids[0] > 0 & ids[1] > 0 & p.ID == 2)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBeEmpty();
+
+			ids[1] = 1;
+
+			db.Person
+				.Where(p => ids[0] > 0 & ids[1] > 0 & p.ID == 2)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
 		}
 
 		[Test]
@@ -1962,8 +2324,8 @@ namespace Tests.Linq
 				select new { nm });
 		}
 
-		[Test]
-		public void Issue1755Test1([DataSources] string context, [Values(1, 2)] int id, [Values] bool? flag)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1755")]
+		public void OptionalNullableFlagFilterWithHasValue([DataSources] string context, [Values(1, 2)] int id, [Values] bool? flag)
 		{
 			using var db = GetDataContext(context);
 			var results = (from c in db.Parent
@@ -1984,8 +2346,8 @@ namespace Tests.Linq
 			Assert.That(Regex.Matches(sql, " AND "), Has.Count.EqualTo(flag == null ? 0 : 1));
 		}
 
-		[Test]
-		public void Issue1755Test2([DataSources] string context, [Values(1, 2)] int id, [Values] bool? flag)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1755")]
+		public void OptionalNullableFlagFilterWithNullCheck([DataSources] string context, [Values(1, 2)] int id, [Values] bool? flag)
 		{
 			using var db = GetDataContext(context);
 			var results = (from c in db.Parent
@@ -2269,23 +2631,22 @@ namespace Tests.Linq
 				result.Length.ShouldBe(0);
 		}
 
-		#region issue 2424
 		// TODO: add test case with non-constant expected result
-		sealed class Isue2424Table
+		sealed class StringCompareTable
 		{
 			[PrimaryKey               ] public int     Pk;
 			[Column                   ] public int     Id;
 			[Column(CanBeNull = false)] public string  StrValue = null!;
 			[Column                   ] public string? StrValueNullable;
 
-			public static readonly Isue2424Table[] Data = new[]
+			public static readonly StringCompareTable[] Data = new[]
 			{
-				new Isue2424Table(){ Pk = 1, Id = 0, StrValue = "0", StrValueNullable = null },
-				new Isue2424Table(){ Pk = 2, Id = 1, StrValue = "1", StrValueNullable = "1" },
-				new Isue2424Table(){ Pk = 3, Id = 2, StrValue = "2", StrValueNullable = "2" },
-				new Isue2424Table(){ Pk = 4, Id = 2, StrValue = "3", StrValueNullable = "3" },
-				new Isue2424Table(){ Pk = 5, Id = 2, StrValue = "4", StrValueNullable = "4" },
-				new Isue2424Table(){ Pk = 6, Id = 2, StrValue = "5", StrValueNullable = "5" },
+				new StringCompareTable(){ Pk = 1, Id = 0, StrValue = "0", StrValueNullable = null },
+				new StringCompareTable(){ Pk = 2, Id = 1, StrValue = "1", StrValueNullable = "1" },
+				new StringCompareTable(){ Pk = 3, Id = 2, StrValue = "2", StrValueNullable = "2" },
+				new StringCompareTable(){ Pk = 4, Id = 2, StrValue = "3", StrValueNullable = "3" },
+				new StringCompareTable(){ Pk = 5, Id = 2, StrValue = "4", StrValueNullable = "4" },
+				new StringCompareTable(){ Pk = 6, Id = 2, StrValue = "5", StrValueNullable = "5" },
 			};
 		}
 
@@ -2297,11 +2658,11 @@ namespace Tests.Linq
 		void AssertCompareQuery<T>(IEnumerable<T> expected, IQueryable<T> query, Expression<Func<T, bool>> predicate)
 			=> AreEqual(t => t, expected.Where(predicate.Compile()), query.Where(predicate), ComparerBuilder.GetEqualityComparer<T>(), allowEmpty: true);
 
-		[Test]
-		public void Issue2424([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2424")]
+		public void StringCompareToWithConstant([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Isue2424Table.Data);
+			using var tb = db.CreateLocalTable(StringCompareTable.Data);
 
 			AssertQuery(tb.Where(i => 0 <= i.StrValue.CompareTo("0")));
 			AssertQuery(tb.Where(i => 0 <= i.StrValue.CompareTo("1")));
@@ -2334,50 +2695,50 @@ namespace Tests.Linq
 			AssertQuery(tb.Where(i => 0 != i.StrValue.CompareTo("5")));
 		}
 
-		[Test]
-		public void Issue2424Nullable([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2424")]
+		public void StringCompareWithNullableColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Isue2424Table.Data);
+			using var tb = db.CreateLocalTable(StringCompareTable.Data);
 
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 <= string.Compare(i.StrValueNullable, "5"));
 
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 >= string.Compare(i.StrValueNullable, "5"));
 
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 < string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 < string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 < string.Compare(i.StrValueNullable, "5"));
 
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 > string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 > string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 > string.Compare(i.StrValueNullable, "5"));
 
 #pragma warning disable CA2251 // Use 'string.Equals'
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 == string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 == string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 == string.Compare(i.StrValueNullable, "5"));
 
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 != string.Compare(i.StrValueNullable, null));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "1"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "3"));
-			AssertCompareQuery(Isue2424Table.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "5"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 != string.Compare(i.StrValueNullable, null));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "1"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "3"));
+			AssertCompareQuery(StringCompareTable.Data, tb, i => 0 != string.Compare(i.StrValueNullable, "5"));
 #pragma warning restore CA2251 // Use 'string.Equals'
 		}
 
-		[Test]
-		public void Issue2424Fields([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2424")]
+		public void StringCompareBetweenColumns([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Isue2424Table.Data);
+			using var tb = db.CreateLocalTable(StringCompareTable.Data);
 			var src = from left in tb
 					  from right in tb
 					  select new
@@ -2390,8 +2751,8 @@ namespace Tests.Linq
 						  RightStringN = right.StrValueNullable,
 					  };
 
-			var srcExpected = from left in Isue2424Table.Data
-							  from right in Isue2424Table.Data
+			var srcExpected = from left in StringCompareTable.Data
+							  from right in StringCompareTable.Data
 							  select new
 							  {
 								  LeftId = left.Id,
@@ -2428,10 +2789,9 @@ namespace Tests.Linq
 			AssertCompareQuery(srcExpected, src, i => 0 != string.Compare(i.LeftStringN, i.RightStringN));
 #pragma warning restore CA2251 // Use 'string.Equals'
 		}
-		#endregion
 
-		[Test]
-		public void Issue1767Test1([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1767")]
+		public void NotNullAndNotEqualOmitsIsNull([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			var query = db.Parent.Where(p => p.Value1 != null && p.Value1 != 1);
@@ -2448,8 +2808,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue1767Test2([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1767")]
+		public void NullOrNotEqualUsesSingleIsNull([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			var query = db.Parent.Where(p => p.Value1 == null || p.Value1 != 1);
@@ -2467,7 +2827,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue_SubQueryFilter1([DataSources] string context)
+		public void SubQueryFilterOrUncorrelated([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2492,7 +2852,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
-		public void Issue_SubQueryFilter2([DataSources] string context)
+		public void SubQueryFilterOrCorrelated([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2517,7 +2877,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		public void Issue_SubQueryFilter3([DataSources(
+		public void SubQueryFilterAndBuiltExpressionTree([DataSources(
 			TestProvName.AllClickHouse,
 			TestProvName.AllNativeAccess,
 			TestProvName.AllSapHana,
@@ -2618,7 +2978,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue_Filter_Checked([DataSources(
+		public void FullJoinOfGroupedQueriesInCheckedContext([DataSources(
 			TestProvName.AllNativeAccess,
 			TestProvName.AllClickHouse,
 			TestProvName.AllSybase,
@@ -2644,7 +3004,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue_CompareQueries1([DataSources(TestProvName.AllClickHouse)] string context)
+		public void CompareQueriesWithEmptyArray([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2658,7 +3018,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue_CompareQueries2([DataSources(TestProvName.AllClickHouse)] string context)
+		public void CompareQueriesWithDisjointSets([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2671,7 +3031,6 @@ namespace Tests.Linq
 			Assert.That(result1 && result2, Is.False);
 		}
 
-		#region Issue 2667
 		[Table("LinkedContracts", IsColumnAttributeRequired = false)]
 		public class LinkedContractsRaw
 		{
@@ -2717,8 +3076,8 @@ namespace Tests.Linq
 			public int Id { get; set; }
 		}
 
-		[Test]
-		public void Issue2667Test1([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2667")]
+		public void LoadWithNavigationToNullableBoolEntity([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
 			using (var db = GetDataContext(context))
 			using (db.CreateLocalTable(ContractRaw.Data))
@@ -2733,8 +3092,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue2667Test2([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2667")]
+		public void SelectNavigationToNullableBoolEntity([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
 			using (var db = GetDataContext(context))
 			using (var linkedContracts = db.CreateLocalTable(LinkedContractsRaw.Data))
@@ -2748,10 +3107,9 @@ namespace Tests.Linq
 				Assert.That(result[0], Is.Not.Null);
 			}
 		}
-		#endregion
 
-		[Test]
-		public void Issue2897_ParensGeneration_Or([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2897")]
+		public void ParensGeneration_Or([DataSources(false)] string context)
 		{
 			using var db = new TestDataConnection(context);
 			db.Parent.Where(p => p.ParentID > 1 || p.ParentID > 2 || p.ParentID > 3).ToList();
@@ -2761,8 +3119,8 @@ namespace Tests.Linq
 			Assert.That(sql, Does.Not.Contain(")"), sql);
 		}
 
-		[Test]
-		public void Issue2897_ParensGeneration_And([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2897")]
+		public void ParensGeneration_And([DataSources(false)] string context)
 		{
 			using var db = new TestDataConnection(context);
 			db.Parent.Where(p => p.ParentID > 1 && p.ParentID > 2 && p.ParentID > 3).ToList();
@@ -2772,8 +3130,8 @@ namespace Tests.Linq
 			Assert.That(sql, Does.Not.Contain(")"), sql);
 		}
 
-		[Test]
-		public void Issue2897_ParensGeneration_MixedFromAnd([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2897")]
+		public void ParensGeneration_MixedFromAnd([DataSources(false)] string context)
 		{
 			using var db = new TestDataConnection(context);
 			db.Parent
@@ -2796,8 +3154,8 @@ namespace Tests.Linq
 		(p.ParentID > 11 OR p.ParentID > 12)", db.LastQuery!.Replace("\"", "").Replace("[", "").Replace("]", "").Replace("`", "").Replace(" as ParentID", "").Replace(" as Value1", ""));
 		}
 
-		[Test]
-		public void Issue2897_ParensGeneration_MixedFromOr([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2897")]
+		public void ParensGeneration_MixedFromOr([DataSources(false)] string context)
 		{
 			using var db = new TestDataConnection(context);
 			db.Parent
@@ -3054,5 +3412,650 @@ namespace Tests.Linq
 				.ShouldBe(3);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1750")]
+		public void WhereWithNullableArrayFiltersAndBooleanFlags(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context,
+			[Values] bool includeX,
+			[Values] bool includeY,
+			[Values] bool includeZ)
+		{
+			using var db = GetDataContext(context);
+			// Arrange
+			var childrenIn = (int[]?)null;
+			var grandChildIn = GrandChild.Select(x => x.ParentID).Distinct().ToArray();
+
+			// Act
+			var query = from p in db.Parent
+						where
+						(childrenIn == null || childrenIn.Contains(p.ParentID)) && (grandChildIn == null || grandChildIn.Contains(p.ParentID)) &&
+						((includeX && p.Value1 == 1) || (includeY && p.Value1 == 2) || (includeZ && p.ParentID % 2 == 0))
+						select p;
+
+			var expected = (from p in Parent
+							where
+						(childrenIn == null || childrenIn.Contains(p.ParentID)) && (grandChildIn == null || grandChildIn.Contains(p.ParentID)) &&
+						((includeX && p.Value1 == 1) || (includeY && p.Value1 == 2) || (includeZ && p.ParentID % 2 == 0))
+							select p).ToArray();
+
+			if (expected.Length == 0)
+				Assert.That(query.Count(), Is.EqualTo(expected.Length));
+			else
+				AreEqual(expected, query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2296")]
+		public void WhereClosureVariableOnLeftAfterJoin(
+			[IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context,
+			[Values] bool reverseWhereQuery)
+		{
+			using var db = GetDataContext(context);
+			var varInt = 3;
+
+			var localQuery =
+					from p in Parent
+					join c in GrandChild on p.ParentID equals c.ParentID
+					select p;
+
+			localQuery = localQuery.Where(p => varInt < p.ParentID);
+			var expected = localQuery.ToArray();
+
+			var dbQuery =
+					from p in db.Parent
+					join c in db.GrandChild on p.ParentID equals c.ParentID
+					select p;
+
+			if (reverseWhereQuery)
+				dbQuery = dbQuery.Where(p => varInt < p.ParentID);
+			else
+				dbQuery = dbQuery.Where(p => p.ParentID > varInt);
+
+			var actual = dbQuery.ToArray();
+
+			Assert.That(actual, Is.EqualTo(expected));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/447")]
+		public void BooleanConstantsInPredicateWithClosureValue([DataSources] string context)
+		{
+			var value = true;
+
+			using var db = GetDataContext(context);
+			var query = from p in db.Parent where p.ParentID > 2 && value && true && !false select p;
+
+			var res = query.ToList();
+		}
+
+		public class DynamicPredicateBaseDto;
+
+		[Table]
+		public class DynamicPredicateDtoWithPks : DynamicPredicateBaseDto
+		{
+			[Column(IsPrimaryKey = true)]
+			public Guid Id { get; set; }
+
+			[Column(IsPrimaryKey = true)]
+			public int Number { get; set; }
+
+			[Column]
+			public string? Test { get; set; }
+		}
+
+		private object? GetExistingDto(object obj, IQueryable queryable, MappingSchema mappingSchema)
+		{
+			var type   = obj.GetType();
+			var ed     = mappingSchema.GetEntityDescriptor(type);
+			var listPk = ed.Columns.Where(c => c.IsPrimaryKey).Select(c => c.MemberName).ToList();
+
+			var         parExp  = Expression.Parameter(typeof(object));
+			var         castExp = Expression.Convert(parExp, type);
+			Expression? e       = null;
+			foreach (var pkName in listPk)
+			{
+				var par1  = Expression.Property(castExp, pkName);
+				var par2  = Expression.Constant(type.GetProperty(pkName)?.GetValue(obj));
+				var inner = Expression.Equal(par1, par2);
+				e = e == null ? inner : Expression.AndAlso(e, inner);
+			}
+
+			var query = Expression.Lambda<Func<DynamicPredicateBaseDto, bool>>(e!, parExp);
+
+			return queryable.Cast<DynamicPredicateBaseDto>().FirstOrDefault(query);
+		}
+
+		private T? GetExistingDto<T>(IQueryable<T> queryable, T obj)
+			where T : DynamicPredicateBaseDto
+		{
+			var predicateLambda = BuildSearchPredicate(queryable, obj);
+
+			return queryable.FirstOrDefault(predicateLambda);
+		}
+
+		private async Task<T?> GetExistingDtoAsync<T>(IQueryable<T> queryable, T obj, CancellationToken cancellationToken)
+			where T : DynamicPredicateBaseDto
+		{
+			var predicateLambda = BuildSearchPredicate(queryable, obj);
+
+			return await queryable.FirstOrDefaultAsync(predicateLambda, cancellationToken);
+		}
+
+		static Expression<Func<T, bool>> BuildSearchPredicate<T>(IQueryable<T> queryable, T obj) where T : DynamicPredicateBaseDto
+		{
+			var dc = Internals.GetDataContext(queryable);
+			if (dc == null)
+				throw new InvalidOperationException("Unable to get DataContext from queryable.");
+
+			var type   = typeof(T);
+			var ed     = dc.MappingSchema.GetEntityDescriptor(type);
+			var listPk = ed.Columns.Where(c => c.IsPrimaryKey).Select(c => c.MemberInfo).ToList();
+
+			if (listPk.Count == 0)
+				throw new InvalidOperationException("Entity does not have primary keys defined.");
+
+			var parExp = Expression.Parameter(type);
+
+			var objExpr = Expression.Constant(obj);
+
+			var predicate = listPk
+				.Select(x => Expression.Equal(Expression.MakeMemberAccess(parExp, x), Expression.MakeMemberAccess(objExpr, x)))
+				.Aggregate(Expression.AndAlso);
+
+			var predicateLambda = Expression.Lambda<Func<T, bool>>(predicate, parExp);
+			return predicateLambda;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5336")]
+		public void DynamicCreatedQueryFromPks([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DynamicPredicateDtoWithPks>();
+
+			var dto = new DynamicPredicateDtoWithPks() { Id = TestData.Guid1, Number = 5, Test = "aaa" };
+			db.Insert(dto);
+
+			var existingDto = GetExistingDto(dto, table, db.MappingSchema);
+			Assert.That(existingDto, Is.Not.Null);
+
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5336")]
+		public void PrimaryKeyPredicateOnCastToBaseType([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DynamicPredicateDtoWithPks>();
+
+			var dto = new DynamicPredicateDtoWithPks() { Id = TestData.Guid1, Number = 5, Test = "aaa" };
+			var id  = dto.Id;
+			var nr  = dto.Number;
+			db.Insert(dto);
+
+			var existingDto = ((IQueryable)db.GetTable<DynamicPredicateDtoWithPks>()).Cast<DynamicPredicateBaseDto>().FirstOrDefault(x => ((DynamicPredicateDtoWithPks)x).Id == id && ((DynamicPredicateDtoWithPks)x).Number == nr);
+			Assert.That(existingDto, Is.Not.Null);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5336")]
+		public void GenericPrimaryKeyPredicate([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DynamicPredicateDtoWithPks>();
+
+			var dto = new DynamicPredicateDtoWithPks() { Id = TestData.Guid1, Number = 5, Test = "aaa" };
+			db.Insert(dto);
+
+			var existingDto = GetExistingDto(table, dto);
+			Assert.That(existingDto, Is.Not.Null);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5336")]
+		public async Task GenericPrimaryKeyPredicateAsync([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			await using var db    = GetDataContext(context);
+			await using var table = db.CreateLocalTable<DynamicPredicateDtoWithPks>();
+
+			var dto = new DynamicPredicateDtoWithPks() { Id = TestData.Guid1, Number = 5, Test = "aaa" };
+			db.Insert(dto);
+
+			var existingDto = await GetExistingDtoAsync(table, dto, CancellationToken.None);
+			Assert.That(existingDto, Is.Not.Null);
+
+		}
+
+		[Table]
+		sealed class NullableHasValueTable
+		{
+			[PrimaryKey]           public int  Id        { get; set; }
+			[Column, Nullable]     public int? NullField { get; set; }
+		}
+
+		static readonly NullableHasValueTable[] _testData =
+		[
+			new() { Id = 1, NullField = 1 },
+			new() { Id = 2, NullField = null },
+		];
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5445")]
+		public void NullableHasValueWithNonNullParam([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_testData);
+
+			int? nullable = 1;
+			Expression<Func<NullableHasValueTable, bool>> filter = t => nullable.HasValue && t.NullField == nullable;
+
+			var result = table.Where(filter).ToList();
+
+			result.Count.ShouldBe(1);
+			result[0].Id.ShouldBe(1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5445")]
+		public void NullableHasValueWithNullParam([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_testData);
+
+			int? nullable = null;
+			Expression<Func<NullableHasValueTable, bool>> filter = t => nullable.HasValue && t.NullField == nullable;
+
+			// HasValue is false, so the entire predicate is false — no rows should be returned
+			var result = table.Where(filter).ToList();
+
+			result.ShouldBeEmpty();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5445")]
+		public void NullableHasValueExtractedWithNullParam([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_testData);
+
+			int? nullable = null;
+			bool hasValue = nullable.HasValue;
+
+			// Control case: extracting HasValue before expression works correctly
+			var result = table.Where(t => hasValue && t.NullField == nullable).ToList();
+
+			result.ShouldBeEmpty();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/667")]
+		public void ComposedAndPredicateFromTrue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var predicate = PredicateBuilder.True<Parent>();
+			predicate = predicate.And(p => p.ParentID >= 1);
+			predicate = predicate.And(p => p.ParentID <= 4);
+
+			var q = db.Parent.Where(predicate);
+			var e = Parent.Where(predicate.CompileExpression());
+
+			AreEqual(r => new Parent() { ParentID = r.ParentID, Value1 = r.Value1 }, e, q, ComparerBuilder.GetEqualityComparer<Parent>(), src => src.OrderBy(p => p.ParentID));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/667")]
+		public void ComposedAndPredicateFromFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var predicate = PredicateBuilder.False<Parent>();
+			predicate = predicate.And(p => p.ParentID >= 1);
+			predicate = predicate.And(p => p.ParentID <= 4);
+
+			var q = db.Parent.Where(predicate);
+			var e = Parent.Where(predicate.CompileExpression());
+
+			Assert.That(q, Is.EqualTo(e));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/667")]
+		public void ComposedOrPredicateFromTrue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var predicate = PredicateBuilder.True<Parent>();
+			predicate = predicate.Or(p => p.ParentID >= 1);
+			predicate = predicate.Or(p => p.ParentID <= 4);
+
+			var q = db.Parent.Where(predicate);
+			var e = Parent.Where(predicate.CompileExpression());
+
+			AreEqual(r => new Parent() { ParentID = r.ParentID, Value1 = r.Value1 }, e, q, ComparerBuilder.GetEqualityComparer<Parent>(), src => src.OrderBy(p => p.ParentID));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/667")]
+		public void ComposedOrPredicateFromFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var predicate = PredicateBuilder.False<Parent>();
+			predicate = predicate.Or(p => p.ParentID >= 1);
+			predicate = predicate.Or(p => p.ParentID <= 4);
+
+			var q = db.Parent.Where(predicate);
+			var e = Parent.Where(predicate.CompileExpression());
+
+			AreEqual(r => new Parent() { ParentID = r.ParentID, Value1 = r.Value1 }, e, q, ComparerBuilder.GetEqualityComparer<Parent>(), src => src.OrderBy(p => p.ParentID));
+		}
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		private static short NullableShortPassThrough(short? value)
+		{
+			return value!.Value;
+		}
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		private static short ShortPassThrough(short value)
+		{
+			return value;
+		}
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		private static long NullableLongPassThrough(long? value)
+		{
+			return value!.Value;
+		}
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		private static long LongPassThrough(long value)
+		{
+			return value;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterGuardedByFunction([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && NullableShortPassThrough(param) == _.SmallIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterGuardedByFunction([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && NullableLongPassThrough(param) == _.BigIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterGuardedByCastAndFunction([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && ShortPassThrough((short)param) == _.SmallIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterGuardedByCastAndFunction([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && LongPassThrough((short)param) == _.BigIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterGuardedByCast([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && (short)param == _.SmallIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterGuardedByCast([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && (long)param == _.BigIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterGuardedByValue([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && param.Value == _.SmallIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterGuardedByValue([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param != null && param.Value == _.BigIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterComparedWithoutGuard([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param == _.SmallIntValue);
+
+			var result1 = query.ToList();
+
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Is.Empty);
+				Assert.That(GetCurrentBaselines(), Does.Contain("IS NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterComparedWithoutGuard([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param == _.BigIntValue);
+
+			var result1 = query.ToList();
+
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Has.Count.EqualTo(10));
+				Assert.That(GetCurrentBaselines(), Does.Contain("IS NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableShortParameterOrNullGuard([DataSources] string context)
+		{
+			short? param = 1;
+			using var db = GetDataContext(context);
+			var cnt = db.GetTable<LinqDataTypes2>().Count();
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param == null || param.Value == _.SmallIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Has.Count.EqualTo(cnt));
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/820")]
+		public void NullableLongParameterOrNullGuard([DataSources] string context)
+		{
+			long? param = 1;
+			using var db = GetDataContext(context);
+			var cnt = db.GetTable<LinqDataTypes2>().Count();
+
+			var query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => param == null || param.Value == _.BigIntValue);
+
+			var result1 = query.ToList();
+			param = null;
+			var result2 = query.ToList();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result1, Has.Count.EqualTo(1));
+				Assert.That(result2, Has.Count.EqualTo(cnt));
+				Assert.That(GetCurrentBaselines(), Does.Not.Contain("NULL"));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/822")]
+		public void ClosureValueChangedBeforeExecution([DataSources(TestProvName.AllClickHouse)] string context, [Values(1, 2)] int _)
+		{
+			// ID1/ID2 are locals (not fixture fields) so parallel cases don't share state; the query closures
+			// still capture them and linq2db re-reads the value at execution, so mutating before ToList() is the point of the test.
+			int? ID1 = null;
+			int? ID2 = null;
+
+			using var db = GetDataContext(context);
+			var query = db.GetTable<LinqDataTypes2>()
+					.Where(_ => GetLinqDataTypes2ById(db, ID1!.Value).Select(r => r.ID).Contains(_.ID));
+
+			ID1 = 3;
+			var result = query.ToList();
+			Assert.That(result, Has.Count.EqualTo(1));
+			Assert.That(result[0].ID, Is.EqualTo(3));
+
+			query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => GetLinqDataTypes2ById(db, ID2!.Value).Select(r => r.ID).Contains(_.ID));
+
+			ID1 = 2;
+			ID2 = 4;
+			result = query.ToList();
+			Assert.That(result, Has.Count.EqualTo(1));
+			Assert.That(result[0].ID, Is.EqualTo(4));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/822")]
+		public void ClosureValueResetToNullBeforeExecution([DataSources(TestProvName.AllClickHouse)] string context, [Values(1, 2)] int _)
+		{
+			int? ID1 = null;
+			int? ID2 = null;
+
+			using var db = GetDataContext(context);
+			var query = db.GetTable<LinqDataTypes2>()
+					.Where(_ => GetLinqDataTypes2ById(db, ID1!.Value).Select(r => r.ID).Contains(_.ID));
+
+			ID1 = 3;
+			var result = query.ToList();
+			Assert.That(result, Has.Count.EqualTo(1));
+			Assert.That(result[0].ID, Is.EqualTo(3));
+
+			query = db.GetTable<LinqDataTypes2>()
+				.Where(_ => GetLinqDataTypes2ById(db, ID2!.Value).Select(r => r.ID).Contains(_.ID));
+
+			ID1 = null;
+			ID2 = 4;
+			result = query.ToList();
+			Assert.That(result, Has.Count.EqualTo(1));
+			Assert.That(result[0].ID, Is.EqualTo(4));
+		}
+
+		IQueryable<LinqDataTypes2> GetLinqDataTypes2ById(ITestDataContext db, int id)
+		{
+			return db.GetTable<LinqDataTypes2>().Where(_ => _.ID == id);
+		}
 	}
 }

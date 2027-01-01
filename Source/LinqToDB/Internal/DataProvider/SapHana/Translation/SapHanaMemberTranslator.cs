@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -116,11 +117,6 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 					default:
 						return null;
 				}
-			}
-
-			protected override ISqlExpression? TranslateDateTimeOffsetDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
-			{
-				return TranslateDateTimeDatePart(translationContext, translationFlag, dateTimeExpression, datepart);
 			}
 
 			protected override ISqlExpression? TranslateDateTimeDateAdd(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, ISqlExpression increment,
@@ -293,6 +289,15 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			// Sql.RoundToEven(double) rounds through decimal, as Math.Round does not.
+			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundToEven(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => base.TranslateSqlRoundToEven(translationContext, methodCall, v, precision));
+			}
 		}
 
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
@@ -325,6 +330,9 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			// the '' beside a number is converted to a number
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => itemType.IsNumberType;
+
 			protected override Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString, bool isNullableResult, bool withoutSeparator)
 			{
 				var builder = new AggregateFunctionBuilder()

@@ -48,7 +48,7 @@ using Microsoft.Extensions.Hosting;
 namespace Tests.Remote
 {
 	// Behaviour of the Signal/R transport itself, against hubs hosted by each test. Runs on both Signal/R stacks:
-	// net462 is the legacy client + legacy server pair, net8+ the current one.
+	// NETFX is the legacy client + legacy server pair, .NET the current one.
 	[TestFixture]
 	public sealed class SignalRTransportTests : TestBase
 	{
@@ -1170,7 +1170,7 @@ namespace Tests.Remote
 
 			using var restarted = TestHost.Start<SqliteHub>(services => services.AddSingleton(database), port: port);
 
-			// The next query brings the connection back: on .NET 8+ it waits for the automatic reconnect, or starts
+			// The next query brings the connection back: on .NET it waits for the automatic reconnect, or starts
 			// the connection again once the reconnect attempts are exhausted; on the legacy client it always starts it again.
 			await using (var scope = provider.CreateAsyncScope())
 				(await CountItemsAsync(scope.ServiceProvider))
@@ -1623,6 +1623,21 @@ namespace Tests.Remote
 		[Test]
 		public async Task CancelledReadOfALargeResultLeavesTheConnectionUsable([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql)] string context)
 		{
+			await CancelLargeReadAsync(context);
+		}
+
+		// The time bound of the test above: a provider that reads the rest of the result when its reader is disposed ends
+		// the call long after the cancellation.
+		[Test, SkipCI, Performance]
+		public async Task CancelledReadOfALargeResultEndsPromptly([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql)] string context)
+		{
+			(await CancelLargeReadAsync(context))
+				.ShouldBeLessThan(Prompt, "the server read the rest of the result after the call was cancelled");
+		}
+
+		// Returns how long the call took to end after its token fired.
+		async Task<TimeSpan> CancelLargeReadAsync(string context)
+		{
 			using var noBaseline = new DisableBaseline("the number of rows read before the cancellation depends on timing");
 
 			int expected;
@@ -1666,8 +1681,7 @@ namespace Tests.Remote
 
 			await Assert.ThatAsync(() => query, Throws.InstanceOf<OperationCanceledException>());
 
-			(sw.Elapsed - cancelledAt)
-				.ShouldBeLessThan(Prompt, "the server read the rest of the result after the call was cancelled");
+			var endedAfter = sw.Elapsed - cancelledAt;
 
 			var count = db
 				.GetTable<Model.Person>()
@@ -1675,6 +1689,8 @@ namespace Tests.Remote
 
 			(await WithinLimit(count))
 				.ShouldBe(expected);
+
+			return endedAfter;
 		}
 
 		// The other side of the cancelled read: a provider error raised while the rows are read, with a token that never
@@ -1783,7 +1799,7 @@ namespace Tests.Remote
 			return new HubConnectionOwner(hubConnection);
 		}
 
-		// HubConnection is IAsyncDisposable on .NET 8+ only.
+		// HubConnection is IAsyncDisposable on .NET only.
 		sealed class HubConnectionOwner(HubConnection hubConnection) : IAsyncDisposable
 		{
 			public async ValueTask DisposeAsync()

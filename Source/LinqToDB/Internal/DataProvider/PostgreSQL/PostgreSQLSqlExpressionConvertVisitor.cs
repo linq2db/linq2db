@@ -18,6 +18,30 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		protected override bool ConcatRequiresExplicitStringCast => false;
 
 		/// <summary>
+		/// <c>DIV</c> for a <see cref="ulong"/>: a <c>numeric</c> division rounds a large quotient to a whole number before
+		/// the base's <c>FLOOR</c> sees it.
+		/// </summary>
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
+		{
+			// DIV takes no floating-point argument
+			if (type.SystemType.ToUnderlying() != typeof(ulong) || ReadsStorage(dividend, IsFloating) || ReadsStorage(divisor, IsFloating))
+				return base.IntegerDivide(type, dividend, divisor);
+
+			return Factory.Function(type, "DIV", ParametersNullabilityType.IfAnyParameterNullable, dividend, divisor);
+
+			static bool IsFloating(DbDataType storage) => storage.DataType is DataType.Double or DataType.Single;
+		}
+
+		/// <summary>
+		/// <c>SUM</c> of a <c>bigint</c> is <c>numeric</c>, as an aggregate and as a window function.
+		/// </summary>
+		protected override bool IsNonIntegerAggregate(ISqlExpression aggregate)
+		{
+			return aggregate is SqlExtendedFunction { FunctionName: "SUM" or "Sum" } or SqlFunction { IsAggregate: true, Name: "SUM" or "Sum" }
+				&& aggregate.SystemType?.ToUnderlying() == typeof(long);
+		}
+
+		/// <summary>
 		/// The elapsed time itself, as a native <c>interval</c>: PostgreSQL subtracts two date/time values into one
 		/// directly, and <c>TimeSpan</c> is already mapped to it, so the value needs no decomposition on either side.
 		/// </summary>
@@ -124,6 +148,36 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		}
 
 		DbDataType IntervalType => Factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval);
+
+		/// <summary>
+		/// PostgreSQL has no type that carries an arbitrary offset - <c>timestamptz</c> keeps the instant and nothing
+		/// else - so it cannot produce a value bearing a target zone's offset. It can do the other two directions,
+		/// which is what reading a component or a wall-clock value in a named zone needs.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			// One operator, two directions, told apart by the operand's type: applied to a timestamp it yields a
+			// timestamptz, applied to a timestamptz it yields a timestamp. The node's own Type is what says which,
+			// and it must be the RESULT type - typing this fragment with the operand's type is the mistake that lets
+			// a later pass elide a cast that carries the difference.
+			return element.Kind switch
+			{
+				// A fixed offset is taken off the wall clock and the result read as UTC: AT TIME ZONE over an
+				// interval does not answer the instant the offset denotes.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> ZoneConversion(Factory.GetDbDataType(typeof(DateTimeOffset)), Precedence.Primary, "(({0} - {1}) AT TIME ZONE 'UTC')", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => AtTimeZone(element, Factory.GetDbDataType(typeof(DateTimeOffset))),
+				SqlTimeZoneConversionKind.ToWallTime => AtTimeZone(element, Factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2)),
+				_                                    => null,
+			};
+
+			ISqlExpression AtTimeZone(SqlTimeZoneConversionExpression conversion, DbDataType resultType)
+				=> ZoneConversion(resultType, Precedence.Primary, "({0} AT TIME ZONE {1})", conversion.Value, conversion.Zone);
+		}
 
 		/// <summary>
 		/// Widens a <c>date</c> operand to a <c>timestamp</c>.

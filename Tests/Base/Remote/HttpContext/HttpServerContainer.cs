@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 using Tests.Model;
 using Tests.Model.Remote;
@@ -31,7 +32,7 @@ namespace Tests.Remote.ServerContainer
 
 			Startup.Service = service;
 
-			var builder = Host.CreateDefaultBuilder();
+			var builder = Host.CreateDefaultBuilder().ConfigureLogging(logging => logging.ClearProviders());
 
 			var host = builder.ConfigureWebHostDefaults(
 				webBuilder =>

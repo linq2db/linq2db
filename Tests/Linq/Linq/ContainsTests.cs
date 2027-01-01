@@ -10,6 +10,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -306,7 +308,7 @@ namespace Tests.Linq
 			Value4,
 		}
 
-		private static readonly string?[][] _issue3986Cases1 = new string?[][]
+		private static readonly string?[][] _arraysWithNullsAndMatch = new string?[][]
 		{
 			new string?[] { null, "Ko" },
 			new string?[] { "Ko", null },
@@ -320,8 +322,8 @@ namespace Tests.Linq
 			Array.Empty<string?>()
 		};
 
-		[Test]
-		public void Issue3986Test1([DataSources] string context, [ValueSource(nameof(_issue3986Cases1))] string?[] values)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3986")]
+		public void ArrayWithNullsContainsNullableColumn([DataSources] string context, [ValueSource(nameof(_arraysWithNullsAndMatch))] string?[] values)
 		{
 			using var db = GetDataContext(context);
 
@@ -336,7 +338,7 @@ namespace Tests.Linq
 			}
 		}
 
-		private static readonly string?[][] _issue3986Cases2 = new string?[][]
+		private static readonly string?[][] _arraysWithNullsAndNoMatch = new string?[][]
 		{
 			new string?[] { null, "222" },
 			new string?[] { "222", null },
@@ -350,8 +352,8 @@ namespace Tests.Linq
 			Array.Empty<string?>()
 		};
 
-		[Test]
-		public void Issue3986Test2([DataSources] string context, [ValueSource(nameof(_issue3986Cases2))] string?[] values)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3986")]
+		public void ArrayWithNullsNotContainsNullableColumn([DataSources] string context, [ValueSource(nameof(_arraysWithNullsAndNoMatch))] string?[] values)
 		{
 			using var db = GetDataContext(context);
 
@@ -365,7 +367,7 @@ namespace Tests.Linq
 			ErrorMessage = "cannot be read as a number",
 			Details = "no-issue: an alpha.2 -> alpha.3 regression, measured against both packages - comparing a text column against a numeric literal (=, IN, NOT IN) now coerces the text to a number and throws on any non-numeric value, where alpha.2 evaluated it and ACE accepts it. LibRed.Ado 11.0.0-alpha.3 to beta.1; re-check when a newer LibRed ships.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2608")]
-		public void Issue2608Test([DataSources(TestProvName.AllSapHana)] string context)
+		public void NotContainsOfCapturedListOverJoinedProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context, o => o.OmitUnsupportedCompareNulls(context));
 
@@ -394,7 +396,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4317")]
-		public void Issue4317Test1([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
+		public void NullOrEmptyOrContainsOfNullableArray([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
 		{
 			using var db = GetDataContext(context);
 
@@ -412,7 +414,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4317")]
-		public void Issue4317Test2([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
+		public void NullOrEmptyOfNullableArray([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
 		{
 			using var db = GetDataContext(context);
 
@@ -430,7 +432,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4317")]
-		public void Issue4317Test3([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
+		public void NullOrContainsOfNullableArray([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
 		{
 			using var db = GetDataContext(context);
 
@@ -448,7 +450,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4317")]
-		public void Issue4317Test4([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
+		public void NullOrContainsOrEmptyOfNullableArray([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2, 3)] int testCase)
 		{
 			using var db = GetDataContext(context);
 
@@ -709,6 +711,223 @@ namespace Tests.Linq
 			atHalf.ShouldBe(0);
 		}
 
+		sealed class NarrowDecimalRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 4)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Decimal64, Precision = 10, Scale = 4)]
+			public decimal Amount { get; set; }
+		}
+
+		[ActiveIssue(5789, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}2{1}items",
+			Details = "a decimal probe finer than the column scale is narrowed to the column type, so both rows match; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5789")]
+		// ClickHouse: a decimal probe finer than the column scale is narrowed to the column type inside IN; SQLite is the control
+		public void ContainsDecimalProbeFinerThanColumnScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(
+			[
+				new NarrowDecimalRow { Id = 1, Amount = 0m      },
+				new NarrowDecimalRow { Id = 2, Amount = 1.2345m },
+			]);
+
+			var query = t
+				.Where(r => t
+					.Select(x => x.Amount)
+					.Contains(0.00005m))
+				.Select(r => r.Id);
+
+			query
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		sealed class NullableItemRow
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column]     public int? Item { get; set; }
+		}
+
+		[ActiveIssue(6066, Configurations = [TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be one of{0}1:false{1}but was",
+			Details = "the concatenated IN over a list holding NULL is UNKNOWN, so the whole string reads NULL; measured on SQLite.MS, SQLite.Classic, DB2 and DuckDB; confirmed on CI: DB2, DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6066")]
+		// SQLite, DB2 and DuckDB: an IN over a list holding NULL is UNKNOWN, so the cast to string reads NULL; all three measured affected, no control
+		public void NullableInlineArrayContainsConcatenatedToString([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new NullableItemRow { Id = 1, Item = null }]);
+
+			var query = t
+				.Select(e => e.Id + ":" + new int?[] { e.Item, 5 }.Contains(e.Id));
+
+			// C# gives "1:False"; the server's boolean text differs (0 / FALSE), so only the NULL result is the defect
+			var text = query
+				.Single()
+				?.ToLowerInvariant();
+
+			text.ShouldBeOneOf("1:false", "1:0");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		// ClickHouse, DuckDB, SQL Server 2022+: an inline IN value was typed through SUM and narrowed to the column scale; fixed, so none is gated; SQLite is the control
+		public void InlineInListValueNotNarrowedThroughSum([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new ScaledDecimalRow { Id = 1, Value = 1.00m }]);
+
+			var count = t
+				.GroupBy(r => r.Id)
+				.Count(g => g.Sum(r => r.Value).In(1.004m));
+
+			count.ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		// ClickHouse, DuckDB, SQL Server 2022+: a type-changing cast narrowed an inline IN value to the source column type; fixed, so none is gated; SQLite is the control
+		public void InlineInListValueNotNarrowedThroughConvert([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new DayRow { Id = 1, Day = new DateTime(2026, 6, 1) }]);
+
+			var midnight = new DateTime(2026, 6, 1);
+			var withTime = new DateTime(2026, 6, 1, 10, 0, 0);
+
+			var atMidnight = t
+				.Count(r => Sql.Convert(Sql.Types.DateTime, r.Day).In(midnight));
+
+			atMidnight.ShouldBe(1);
+
+			var atTime = t
+				.Count(r => Sql.Convert(Sql.Types.DateTime, r.Day).In(withTime));
+
+			atTime.ShouldBe(0);
+		}
+
+		sealed class DateAndDateTimeRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Date)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Date32)]
+			public DateTime OpenedOn { get; set; }
+
+			[Column(DataType = DataType.DateTime)]
+			public DateTime CreatedOn { get; set; }
+
+			[Column(DataType = DataType.DateTime)]
+			public DateTime UpdatedOn { get; set; }
+		}
+
+		[ActiveIssue(6081, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was{1}date IN datetime columns",
+			Details = "a DATE column IN a list of DATETIME columns compares text and misses the match == finds; measured on SQLite.MS and SQLite.Classic, the remote contexts pass")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6081")]
+		// SQLite compares a date and a datetime column as text, ClickHouse converts the list to the date type; DuckDB is the control
+		public void StoredDateInListOfDateTimeColumns([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(
+			[
+				new DateAndDateTimeRow
+				{
+					Id        = 1,
+					OpenedOn  = new DateTime(2026, 6, 1),
+					CreatedOn = new DateTime(2026, 6, 1),
+					UpdatedOn = new DateTime(2026, 6, 1, 10, 0, 0),
+				},
+			]);
+
+			var equal = t
+				.Count(r => r.OpenedOn == r.CreatedOn);
+
+			equal.ShouldBe(1);
+
+			var inList = t
+				.Count(r => r.OpenedOn.In(r.CreatedOn, r.UpdatedOn));
+
+			inList.ShouldBe(1, "date IN datetime columns");
+		}
+
+		sealed class FirstCharComparer : IEqualityComparer<string>
+		{
+			public bool Equals(string? x, string? y) => x?.Length > 0 && y?.Length > 0 && x[0] == y[0];
+
+			public int GetHashCode(string obj) => obj.Length > 0 ? obj[0].GetHashCode() : 0;
+		}
+
+		// the comparer cannot be translated: the query either honours it or fails with LinqToDBException, never silently ignores it
+		[ActiveIssue(6317, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 4]{1}but was",
+			Details = "the comparer is dropped and IN compares exactly, returning no rows; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6317")]
+		public void ContainsWithNonNullComparerIsNotSilentlyIgnored([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var names    = new[] { "Jxxx" };
+			var comparer = new FirstCharComparer();
+
+			var expected = Person
+				.Where(p => names.Contains(p.FirstName, comparer))
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			expected.ShouldNotBeEmpty();
+
+			var query = db.Person
+				.Where(p => names.Contains(p.FirstName, comparer))
+				.Select(p => p.ID)
+				.OrderBy(id => id);
+
+			int[] result;
+
+			try
+			{
+				result = query.ToArray();
+			}
+			catch (LinqToDBException)
+			{
+				return;
+			}
+
+			result.ShouldBe(expected);
+		}
+
+		// the comparer cannot be translated: the query either honours it or fails with LinqToDBException, never silently ignores it
+		[ActiveIssue(6317, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}10{1}but was",
+			Details = "the comparer is dropped and the groups match exactly; measured on Access, DB2, DuckDB, Firebird 5, MySQL 8, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase; CI also: Informix and SAP HANA")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6317")]
+		// ClickHouse and YDB refuse the correlated count with or without a comparer, which the catch below would take for a refused comparer
+		public void GroupJoinWithNonNullComparerIsNotSilentlyIgnored([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var comparer = new FirstCharComparer();
+
+			var expected = Person
+				.GroupJoin(Person, a => a.FirstName, b => b.FirstName, (a, bs) => bs.Count(), comparer)
+				.Sum();
+
+			var query = db.Person
+				.GroupJoin(db.Person, a => a.FirstName, b => b.FirstName, (a, bs) => bs.Count(), comparer);
+
+			int[] result;
+
+			try
+			{
+				result = query.ToArray();
+			}
+			catch (LinqToDBException)
+			{
+				return;
+			}
+
+			result
+				.Sum()
+				.ShouldBe(expected);
+		}
+
 		sealed class PrefixConverter() : ValueConverter<string?, string?>(v => v == null ? null : "x:" + v, v => v == null ? null : v.Substring(2), true);
 
 		[Table]
@@ -762,6 +981,134 @@ namespace Tests.Linq
 			concatenated
 				.Contains("AT")
 				.ShouldBeTrue();
+		}
+
+		[Table("LinqDataTypes")]
+		sealed class EnumContainsEntity
+		{
+			public enum TestFieldEnum
+			{
+				Value1,
+				Value2
+			}
+
+			[PrimaryKey, Column("ID")]
+			public int Id;
+			[Column("BigIntValue")]
+			public TestFieldEnum TestField;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/273")]
+		public void ContainsAnonymousTypeWithEnumField([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var data = new[] { new { TestField = EnumContainsEntity.TestFieldEnum.Value1 }, new { TestField = EnumContainsEntity.TestFieldEnum.Value2 } };
+			db.GetTable<EnumContainsEntity>().Where(x => data.Contains(new { TestField = x.TestField })).ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/273")]
+		public void ContainsAnonymousTypeWithEnumFieldAndId([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var data = new[] { new {  TestField = EnumContainsEntity.TestFieldEnum.Value1, Field = 10 }, new { TestField = EnumContainsEntity.TestFieldEnum.Value2, Field = 10 } };
+			db.GetTable<EnumContainsEntity>().Where(x => data.Contains(new { TestField = x.TestField, Field = x.Id })).ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/273")]
+		public void ContainsEnumArray([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var data = new[] { EnumContainsEntity.TestFieldEnum.Value1 };
+			db.GetTable<EnumContainsEntity>().Where(x => data.Contains(x.TestField)).ToList();
+		}
+
+		[Table]
+		sealed class AnonymousKeyEntity
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column] public int? NullValue { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2769")]
+		public void ContainsAnonymousKeyFromProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<AnonymousKeyEntity>();
+			var criteria = Enumerable.Range(0, 3).Select(i => new {RECORDNAME = i, KEYNUMB = i})
+					.ToArray();
+
+			_ = table.Select(a => new
+			{
+				Alert = a,
+				Key = new { RECORDNAME = a.Id, KEYNUMB = a.NullValue.GetValueOrDefault() }
+			})
+				.Where(a => criteria.Contains(a.Key))
+				.Select(a => a.Alert)
+				.ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/708")]
+		public void ContainsInSubqueryWithCapturedParameter([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			var id = 1;
+
+			var parents1 =    Parent.Where(_ => _.ParentID == id).Select(_ => _.ParentID);
+			var parents2 = db.Parent.Where(_ => _.ParentID == id).Select(_ => _.ParentID);
+
+			var query1 =    Child.Where(_ => parents1.Contains(_.ParentID) && _.ChildID >= 0 && _.ChildID <= 100);
+			var query2 = db.Child.Where(_ => parents2.Contains(_.ParentID) && _.ChildID >= 0 && _.ChildID <= 100);
+
+			AreEqual(query1, query2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/909")]
+		public void NotContainsNullableValuesInWhere([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var values = new int?[] { 1, 2, 3 };
+
+			var query = from p in db.GetTable<Parent>()
+						where !values.Contains(p.Value1)
+						select p;
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/909")]
+		public void NotContainsNullableValuesInJoinFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var values = new int?[] { 1, 2, 3 };
+
+			var query = from c in db.GetTable<Child>()
+						from p in db.GetTable<Parent>()
+						where p.ParentID == c.ParentID && !values.Contains(p.Value1)
+						select c;
+
+			AssertQuery(query);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/909")]
+		public void NotContainsNullableValuesInCorrelatedSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var values = new int?[] { 1, 2, 3 };
+
+			var expected = from c in Child
+						   where (from p in Parent
+								  where p.ParentID == c.ParentID && (p.Value1 == null || !values.Contains(p.Value1.Value))
+								  select p).Any()
+						   select c;
+
+			var actual = from c in db.GetTable<Child>()
+						 where (from p in db.GetTable<Parent>()
+								where p.ParentID == c.ParentID && !values.Contains(p.Value1!.Value)
+								select p).Any()
+						 select c;
+
+			AreEqual(expected, actual);
 		}
 	}
 }

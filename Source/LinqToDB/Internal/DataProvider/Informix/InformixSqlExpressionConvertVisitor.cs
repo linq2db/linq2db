@@ -18,6 +18,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 		protected override bool SupportsNullInColumn              => false;
 		protected override bool SupportsDistinctAsExistsIntersect => true;
 		protected override bool ConcatRequiresExplicitStringCast  => false;
+		protected override bool CoalesceMixesNumberAndText        => true;
 		// IFX expression cannot be predicate
 		protected override bool ForceConvertSetValue              => true;
 

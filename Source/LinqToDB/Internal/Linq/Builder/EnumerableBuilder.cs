@@ -126,7 +126,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return BuildSequenceResult.Error(mc, "AsQueryable configure: source could not be evaluated on the client; ensure the source is a materialised IEnumerable<T> (use the 2-arg AsQueryable(IDataContext) overload for sources referencing outer query state).");
 
 			var configureLambda = configureArg.UnwrapLambda();
-			if (!TryParseConfigure(elementType, configureLambda, out var defaultForceParameter, out var rowParameter, out var excepted, out var parseError))
+			if (!TryParseConfigure(builder, elementType, configureLambda, out var defaultForceParameter, out var rowParameter, out var excepted, out var parseError))
 				return BuildSequenceResult.Error(mc, parseError);
 
 			var param = builder.ParametersContext.BuildParameter(buildInfo.Parent, traversedSource, null,
@@ -149,6 +149,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		static bool TryParseConfigure(
+			ExpressionBuilder                               builder,
 			Type                                            elementType,
 			LambdaExpression                                configureLambda,
 			out bool                                        defaultForceParameter,
@@ -186,16 +187,16 @@ namespace LinqToDB.Internal.Linq.Builder
 					case nameof(IAsQueryableExceptBuilder<>.Except):
 					{
 						var membersArg = call.Arguments[call.Arguments.Count - 1];
-						if (membersArg is not NewArrayExpression nae)
+						if (!builder.TryGetArrayItems(membersArg, out var members))
 						{
-							error = "AsQueryable configure: Except(...) argument must be a member-selector array literal.";
+							error = "AsQueryable configure: Except(...) argument must be an array of member selectors.";
 							return false;
 						}
 
 						exceptedList ??= new List<MemberExpression>();
 						rowParameter ??= Expression.Parameter(elementType, "p");
 
-						foreach (var item in nae.Expressions)
+						foreach (var item in members)
 						{
 							var lambda = item.UnwrapLambda();
 
