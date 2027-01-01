@@ -412,6 +412,71 @@ namespace Tests.Linq
 			AssertQuery(query.Where(r => r.ParentID < 4));
 		}
 
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void NestedCollectionReadsJoinedConstantAsNullOnMissingRow(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string               context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)]    EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			var projected =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Values = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => v.Value ?? 7)
+						.ToList(),
+				};
+
+			AssertQuery(projected);
+
+			var filtered =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID && v.Value == null)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(filtered);
+
+			var nestedObjects =
+				from c in db.Child
+				where c.ChildID == c.ParentID * 10 + 1 && c.ParentID < 5
+				select new { c.ParentID, Inner = new { c.ChildID } };
+
+			var ofNestedObject =
+				from p in db.Parent
+				from v in nestedObjects.LeftJoin(v => v.ParentID == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Values = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)v.Inner.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(ofNestedObject);
+		}
+
 		// DuckDB runs the nested query as a LATERAL join; SQLite turns it into a ROW_NUMBER join that loses the outer columns (#6536)
 		[Test]
 		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)

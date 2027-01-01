@@ -28,5 +28,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while the projection of a joined collection is extracted: the join condition filters its rows, so a window
 		// function or an aggregate must reach the caller as a column of the query that computes it
 		ForJoinedProjection = 1 << 12,
+		// set while the sequence of an eager-loaded collection is expanded: the detail query repeats the outer join, so a
+		// value that the join makes NULL on a missing row must stay a reference to the joined side
+		ForEagerLoad        = 1 << 13,
 	}
 }

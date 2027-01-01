@@ -600,6 +600,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					break;
 				case BuildPurpose.Expand:
 					flags |= ProjectFlags.Expand;
+					if (_buildFlags.HasFlag(BuildFlags.ForEagerLoad))
+						flags |= ProjectFlags.ForEagerLoad;
 					break;
 				default:
 					throw new ArgumentOutOfRangeException();
