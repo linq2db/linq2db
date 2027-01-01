@@ -3800,6 +3800,273 @@ namespace Tests.Linq
 
 			rows.ShouldBe(expected, ignoreOrder: true);
 		}
+
+		[Test]
+		public void LegacyAnalytic_RankingAndCountInSetOperation([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var first =
+				from t in table
+				where t.CategoryId == 1
+				select new
+				{
+					t.Id,
+					Number = Sql.Ext
+						.RowNumber()
+						.Over()
+						.OrderByDesc(t.Id)
+						.ToValue(),
+					Rank   = Sql.Ext
+						.Rank()
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+					Count  = Sql.Ext
+						.Count()
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
+
+			var second =
+				from t in table
+				where t.CategoryId != 1
+				select new
+				{
+					t.Id,
+					Number = Sql.Ext
+						.RowNumber()
+						.Over()
+						.OrderByDesc(t.Id)
+						.ToValue(),
+					Rank   = Sql.Ext
+						.Rank()
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+					Count  = Sql.Ext
+						.Count()
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					Number = (long)data.Count(d => (d.CategoryId == 1) == (r.CategoryId == 1) && d.Id >= r.Id),
+					Rank   = (long)data.Count(d => d.CategoryId == r.CategoryId && d.Id <= r.Id),
+					Count  = data.Count(d => d.CategoryId == r.CategoryId),
+				});
+
+			var rows = first
+				.Concat(second)
+				.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		public void LegacyAnalytic_ValueFunctionsInSetOperation([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var first =
+				from t in table
+				where t.CategoryId == 1
+				select new
+				{
+					t.Id,
+					Lag   = Sql.Ext
+						.Lag(t.NullableIntValue, 1)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+					First = Sql.Ext
+						.FirstValue(t.IntValue, Sql.Nulls.None)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var second =
+				from t in table
+				where t.CategoryId != 1
+				select new
+				{
+					t.Id,
+					Lag   = Sql.Ext
+						.Lag(t.NullableIntValue, 1)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+					First = Sql.Ext
+						.FirstValue(t.IntValue, Sql.Nulls.None)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					Lag   = data
+						.Where(d => d.CategoryId == r.CategoryId && d.Id < r.Id)
+						.OrderBy(d => d.Id)
+						.LastOrDefault()
+						?.NullableIntValue,
+					First = data
+						.Where(d => d.CategoryId == r.CategoryId)
+						.OrderBy(d => d.Id)
+						.First()
+						.IntValue,
+				});
+
+			var rows = first
+				.Union(second)
+				.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// SQLite and Oracle store a boolean as 0 / 1, so the function takes the column as it is.
+		[Test]
+		public void LegacyAnalytic_MinMaxOverBooleanColumnIsNotFolded([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle)] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Max = Sql.Ext
+						.Max(t.BoolValue)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+					Min = Sql.Ext
+						.Min(t.NullableBoolValue)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					Max = data
+						.Where(d => d.CategoryId == r.CategoryId)
+						.Max(d => d.BoolValue),
+					Min = data
+						.Where(d => d.CategoryId == r.CategoryId)
+						.Min(d => d.NullableBoolValue),
+				});
+
+			var sql  = query.ToSqlQuery().Sql;
+			var rows = query.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+			sql.ShouldNotContain("CASE");
+		}
+
+		// The stored values sort the other way round: "J" (true) < "N" (false).
+		sealed class JaNeinConverter() : ValueConverter<bool, string>(v => v ? "J" : "N", v => v == "J", false);
+
+		sealed class BooleanRow
+		{
+			[PrimaryKey]
+			public int  Id       { get; set; }
+			public int  Category { get; set; }
+			public int? Value    { get; set; }
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(JaNeinConverter))]
+			public bool Reversed { get; set; }
+		}
+
+		// Min and Max over a condition or a converted column compare what C# compares, as Sql.Window does.
+		[Test]
+		public void LegacyAnalytic_MinMaxOverBooleanAsInCSharp([SupportsAnalyticFunctionsContext] string context)
+		{
+			BooleanRow[] data =
+			[
+				new() { Id = 1, Category = 1, Value = 5,    Reversed = false },
+				new() { Id = 2, Category = 1, Value = null, Reversed = true  },
+				new() { Id = 3, Category = 2, Value = null, Reversed = false },
+				new() { Id = 4, Category = 3, Value = 5,    Reversed = true  },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					MinCondition = Sql.Ext
+						.Min(t.Value > 2)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					MaxCondition = Sql.Ext
+						.Max(t.Value > 2)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					MinReversed  = Sql.Ext
+						.Min(t.Reversed)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					MaxReversed  = Sql.Ext
+						.Max(t.Reversed)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					MinCondition = data
+						.Where(d => d.Category == r.Category)
+						.Min(d => d.Value > 2),
+					MaxCondition = data
+						.Where(d => d.Category == r.Category)
+						.Max(d => d.Value > 2),
+					MinReversed  = data
+						.Where(d => d.Category == r.Category)
+						.Min(d => d.Reversed),
+					MaxReversed  = data
+						.Where(d => d.Category == r.Category)
+						.Max(d => d.Reversed),
+				});
+
+			var rows = query.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
 	}
 
 	static class CustomAnalyticFunctions

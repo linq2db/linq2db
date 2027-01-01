@@ -342,6 +342,8 @@ static LinqToDB.WindowFunctionBuilder.Min<T>(this LinqToDB.Sql.IWindowFunction! 
 static LinqToDB.WindowFunctionBuilder.Max<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
 virtual LinqToDB.Linq.Translation.WindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
 override LinqToDB.Internal.DataProvider.ClickHouse.Translation.ClickHouseMemberTranslator.ClickHouseWindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
+override LinqToDB.Internal.DataProvider.Oracle.Translation.OracleMemberTranslator.OracleWindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
+override LinqToDB.Internal.DataProvider.SQLite.Translation.SQLiteMemberTranslator.SQLiteWindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateHintParameters = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method." -> string!

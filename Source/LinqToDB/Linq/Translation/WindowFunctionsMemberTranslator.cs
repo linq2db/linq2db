@@ -472,7 +472,11 @@ namespace LinqToDB.Linq.Translation
 							}
 
 							buildBody = mc.Arguments[0];
-							var expanded = translationContext.Translate(buildBody, TranslationFlags.Expand);
+							// A definition written in place, as in a converted Sql.Ext chain, has nothing to expand. Inside a set
+							// operation the expansion would not return it.
+							var expanded = buildBody is MethodCallExpression { Method.Name: nameof(WindowFunctionBuilder.DefineWindow) }
+								? buildBody
+								: translationContext.Translate(buildBody, TranslationFlags.Expand);
 							if (expanded is MethodCallExpression { Method.Name: nameof(WindowFunctionBuilder.DefineWindow) } mce)
 							{
 								buildBody = mce.Arguments[1].UnwrapLambda().Body;

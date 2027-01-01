@@ -947,7 +947,6 @@ namespace LinqToDB.Internal.Expressions
 				? Expression.Call(body, FindMethodInfo(body.Type, member, 1), ExpressionHelpers.EnsureObject(value))
 				: Expression.Property(body, FindPropertyInfo(body.Type, member));
 
-		// The window is inline with and without a frame: UseWindow does not translate inside a set operation.
 		static Expression? BuildConcreteAggregate(MethodInfo sampleMethod, Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec? frame)
 			=> BuildOverloadCall(sampleMethod, argument, BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame));
 
