@@ -4760,7 +4760,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					source = single.Source;
 
 				// the key of a CTE, a function or raw SQL is only declared, nothing enforces it
-				if (source is not SqlTable { SqlTableType: SqlTableType.Table } table)
+				if (source is SqlRawSqlTable || source is not SqlTable { SqlTableType: SqlTableType.Table } table)
 					return false;
 
 				var keys = new List<IList<ISqlExpression>>();
