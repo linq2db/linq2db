@@ -4612,6 +4612,12 @@ namespace Tests.Linq
 				.GroupBy(r => r.Id)
 				.Where(g => g.Max(r => (ApiLevel)r.Level) > ApiLevel.Low)
 				.Select(g => g.Key));
+			AssertQuery(tb
+				.OrderByDescending(r => (ApiLevel)r.Level > ApiLevel.Low)
+				.Select(r => r.Id));
+			AssertQuery(tb
+				.GroupBy(r => (ApiLevel)r.Level > ApiLevel.Low)
+				.Select(g => new { g.Key, Count = g.Count() }));
 		}
 
 		public enum SelectedOrderingShape
@@ -4663,11 +4669,18 @@ namespace Tests.Linq
 				SelectedOrderingShape.Distinct    => db.Person
 					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender > ApiGender.Male })
 					.Distinct(),
-				SelectedOrderingShape.Concat      => db.Person
-					.SelectMany(p => db.Person.Where(n => n.ID == p.ID + 1), (p, n) => new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender })
-					.Concat(db.Person
-						.Where(p => p.ID > 2)
-						.SelectMany(p => db.Person.Where(n => n.ID == p.ID + 1), (p, n) => new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender })),
+				SelectedOrderingShape.Concat      =>
+					(
+						from p in db.Person
+						from n in db.Person
+						where n.ID == p.ID + 1
+						select new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender }
+					)
+					.Concat(
+						from p in db.Person
+						from n in db.Person
+						where p.ID > 2 && n.ID == p.ID + 1
+						select new { p.ID, IsAbove = (ApiGender)n.Gender > (ApiGender)p.Gender }),
 				_                                 => db.Person
 					.Select(p => new { p.ID, IsAbove = (ApiGender)p.Gender > ApiGender.Male ? p.ID > 2 : p.ID > 3 }),
 			};
@@ -4675,6 +4688,104 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		public enum MappedOrderingShape
+		{
+			Enum,
+			Less,
+			Mirrored,
+			Variable,
+			Long,
+			Projected,
+			Conditional,
+			Combined,
+			Method,
+			Distinct,
+			Number,
+			Converter,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOverMappedNumbersOrderedInSelectThrows([DataSources] string context, [Values] MappedOrderingShape shape)
+		{
+			using var db = GetDataContext(context, CreateMappedLevelSchema());
+			using var tb = db.CreateLocalTable(StoredNumberRow.Data);
+
+			var level = ApiMappedLevel.Low;
+
+			// The client reads the column as the number its member is mapped to, 11 for Low, not as ApiMappedLevel's 1.
+			var query = shape switch
+			{
+				MappedOrderingShape.Enum        => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped > ApiMappedLevel.Low }),
+				MappedOrderingShape.Less        => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped < ApiMappedLevel.High }),
+				MappedOrderingShape.Mirrored    => tb
+					.Select(r => new { r.Id, Result = ApiMappedLevel.Low < (ApiMappedLevel)r.Mapped }),
+				MappedOrderingShape.Variable    => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped > level }),
+				MappedOrderingShape.Long        => tb
+					.Select(r => new { r.Id, Result = (long)(ApiMappedLevel)r.Mapped > 1L }),
+				MappedOrderingShape.Projected   => tb
+					.Select(r => new { r.Id, Level = (ApiMappedLevel)r.Mapped })
+					.Select(r => new { r.Id, Result = r.Level > ApiMappedLevel.Low }),
+				MappedOrderingShape.Conditional => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped > ApiMappedLevel.Low ? r.Id > 1 : r.Id > 2 }),
+				MappedOrderingShape.Combined    => tb
+					.Select(r => new { r.Id, Result = r.Id > 1 && (ApiMappedLevel)r.Mapped > ApiMappedLevel.Low }),
+				MappedOrderingShape.Method      => tb
+					.Select(r => new { r.Id, Result = Math.Max((ApiMappedLevel)r.Mapped > ApiMappedLevel.Low ? 1 : 2, 0) == 1 }),
+				MappedOrderingShape.Distinct    => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped > ApiMappedLevel.Low })
+					.Distinct(),
+				MappedOrderingShape.Number      => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped > (ApiMappedLevel)r.Id }),
+				_                               => tb
+					.Select(r => new { r.Id, Result = (ApiScaledLevel)r.Scaled > ApiScaledLevel.Low }),
+			};
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
+		public enum MappedSelectShape
+		{
+			TwoCasts,
+			Nullable,
+			NullableLong,
+			Equal,
+			EqualLong,
+			NotEqual,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOverMappedNumbersComparedInSelect([DataSources] string context, [Values] MappedSelectShape shape)
+		{
+			using var db = GetDataContext(context, CreateMappedLevelSchema());
+			using var tb = db.CreateLocalTable(StoredNumberRow.Data);
+
+			var level = ApiMappedLevel.Low;
+
+			// Two casts are read alike, as their mapped numbers, a nullable cast is read as the member, and equality is compared in SQL.
+			var query = shape switch
+			{
+				MappedSelectShape.TwoCasts     =>
+					from r in tb
+					from n in tb
+					where n.Id == r.Id + 1
+					select new { r.Id, Result = (ApiMappedLevel)n.Mapped > (ApiMappedLevel)r.Mapped },
+				MappedSelectShape.Nullable     => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel?)r.Mapped > level }),
+				MappedSelectShape.NullableLong => tb
+					.Select(r => new { r.Id, Result = (long?)(ApiMappedLevel?)r.Mapped > 1L }),
+				MappedSelectShape.Equal        => tb
+					.Select(r => new { r.Id, Result = (ApiMappedLevel)r.Mapped == ApiMappedLevel.High }),
+				MappedSelectShape.EqualLong    => tb
+					.Select(r => new { r.Id, Result = (long)(ApiMappedLevel)r.Mapped == 2L }),
+				_                              => tb
+					.Select(r => new { r.Id, Result = ApiMappedLevel.High != (ApiMappedLevel)r.Mapped }),
+			};
+
+			AssertQuery(query);
+		}
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void DirectEnumCastCompiledQuery([DataSources] string context)
 		{
@@ -5905,6 +6016,11 @@ namespace Tests.Linq
 			FractionLeft,
 			WideNumberLeft,
 			EnumArithmetic,
+			LongArithmetic,
+			LongBits,
+			LongBitsLeft,
+			DoubleBits,
+			ByteArithmetic,
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -5971,6 +6087,21 @@ namespace Tests.Linq
 				NumberReadShape.EnumArithmetic => db.Person
 					.Where(p => (ApiGender)p.Gender + 1 == ApiGender.Female)
 					.Select(p => p.ID),
+				NumberReadShape.LongArithmetic => db.Person
+					.Where(p => (long)((ApiGender)p.Gender + 1) == 1L)
+					.Select(p => p.ID),
+				NumberReadShape.LongBits       => db.Person
+					.Where(p => (long)((ApiGender)p.Gender & ApiGender.Female) == 1L)
+					.Select(p => p.ID),
+				NumberReadShape.LongBitsLeft   => projected
+					.Where(p => 1L == (long)(p.Gender & ApiGender.Female))
+					.Select(p => p.ID),
+				NumberReadShape.DoubleBits     => projected
+					.Where(p => (double)(p.Gender | ApiGender.Female) == 1.0)
+					.Select(p => p.ID),
+				NumberReadShape.ByteArithmetic => db.Person
+					.Where(p => (byte)((ApiGender)p.Gender + 1) == 1)
+					.Select(p => p.ID),
 				_                              => tb
 					.Where(r => ((ApiLevel)r.Level).ToString() == nameof(ApiLevel.High))
 					.Select(r => r.Id),
@@ -5986,6 +6117,8 @@ namespace Tests.Linq
 			Long,
 			Byte,
 			Double,
+			LongBits,
+			NullableLong,
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
@@ -5997,6 +6130,7 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context, ms);
 			using var tb = db.CreateLocalTable(StoredLevelRow.Data);
+			using var nb = db.CreateLocalTable(NullableGenderCastRow.Data);
 
 			var one = 1;
 
@@ -6006,20 +6140,28 @@ namespace Tests.Linq
 			// A literal is read as the enum member it numbers, and StoredLevel stores ApiLevel's numbers: both are answered.
 			var query = shape switch
 			{
-				NumberLiteralShape.IntStored => tb
+				NumberLiteralShape.IntStored    => tb
 					.Select(r => new { r.Id, Level = (ApiLevel)r.Level })
 					.Where(r => (int)r.Level == one)
 					.Select(r => r.Id),
-				NumberLiteralShape.Int       => projected
+				NumberLiteralShape.Int          => projected
 					.Where(p => (int)p.Gender == 1)
 					.Select(p => p.ID),
-				NumberLiteralShape.Long      => projected
+				NumberLiteralShape.Long         => projected
 					.Where(p => (long)p.Gender == 1L)
 					.Select(p => p.ID),
-				NumberLiteralShape.Byte      => projected
+				NumberLiteralShape.Byte         => projected
 					.Where(p => (byte)p.Gender == 1)
 					.Select(p => p.ID),
-				_                            => projected
+				NumberLiteralShape.LongBits     => tb
+					.Where(r => (long)((ApiLevel)r.Level & ApiLevel.High) == 2L)
+					.Select(r => r.Id),
+				NumberLiteralShape.NullableLong =>
+					from r in nb
+					from p in db.Person
+					where (long?)(ApiGender?)r.Gender == (long?)(ApiGender)p.Gender
+					select r.Id * 10 + p.ID,
+				_                               => projected
 					.Where(p => (double)p.Gender == 1.0)
 					.Select(p => p.ID),
 			};
@@ -7704,6 +7846,18 @@ namespace Tests.Linq
 			];
 		}
 
+		static MappingSchema CreateMappedLevelSchema()
+		{
+			var ms = new MappingSchema();
+
+			ms.SetDefaultFromEnumType(typeof(ApiMappedLevel), typeof(MappedLevel));
+			ms.SetDefaultFromEnumType(typeof(ApiScaledLevel), typeof(ScaledLevel));
+			ms.SetConverter<ScaledLevel, int>(v => (int)v * 10);
+			ms.SetConverter<int, ScaledLevel>(v => (ScaledLevel)(v / 10));
+
+			return ms;
+		}
+
 		public enum StoredNumberShape
 		{
 			Number,
@@ -7719,14 +7873,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void RegisteredEnumOverConvertedStorageThrows([DataSources] string context, [Values] bool scaled, [Values] StoredNumberShape shape)
 		{
-			var ms = new MappingSchema();
-
-			ms.SetDefaultFromEnumType(typeof(ApiMappedLevel), typeof(MappedLevel));
-			ms.SetDefaultFromEnumType(typeof(ApiScaledLevel), typeof(ScaledLevel));
-			ms.SetConverter<ScaledLevel, int>(v => (int)v * 10);
-			ms.SetConverter<int, ScaledLevel>(v => (ScaledLevel)(v / 10));
-
-			using var db = GetDataContext(context, ms);
+			using var db = GetDataContext(context, CreateMappedLevelSchema());
 			using var tb = db.CreateLocalTable(StoredNumberRow.Data);
 
 			var one    = 1;

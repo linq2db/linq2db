@@ -2465,11 +2465,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		// E is registered onto x's enum by SetDefaultFromEnumType, and the column holds x's stored values.
 		// The placeholder of a projected cast may carry the column's type; asType is then the type the expression was written as.
 		bool IsRegisteredEnumColumn(
-			Expression                                    expression,
+			Expression                                        expression,
 			[NotNullWhen(true)] out SqlPlaceholderExpression? placeholder,
 			[NotNullWhen(true)] out ColumnDescriptor?         descriptor,
 			[NotNullWhen(true)] out Type?                     sourceEnum,
-			Type?                                         asType = null)
+			Type?                                             asType = null)
 		{
 			placeholder = expression as SqlPlaceholderExpression;
 			descriptor  = null;
@@ -3218,6 +3218,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
+			// Only the compared conversion is C#'s own: a number read deeper in its operand, (long)((E)x & e), is read off the column.
+			var comparesEnumsAsNumbers = _comparesEnumsAsNumbers;
+
+			using var saveEnumsAsNumbers = new StateHolder<bool>(this, false, static v => v._comparesEnumsAsNumbers, static (v, f) => v._comparesEnumsAsNumbers = f);
+
 			// An Unpivot column reads a pivot cell as object converted to its type; it is read as a filter reads it, where the BCL's
 			// rewrite of the conversion would reject the operand changing from object to the cell's own type.
 			if (node is { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Operand: MemberExpression { Member: DynamicColumnInfo { DeclaringType: { } declaringType } } cellAccess }
@@ -3384,7 +3389,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 							// A number read off a registered enum's column, (int)(E)x, would be x's stored value rather than E's ordinal.
 							if (node.Method == null
-							    && !_comparesEnumsAsNumbers
+							    && !comparesEnumsAsNumbers
 							    && node.Type != typeof(object)
 							    && !node.Type.UnwrapNullableType().IsEnum
 							    && IsRegisteredEnumColumn(operandExpr, out _, out var numberDescriptor, out var numberSource, node.Operand.Type)
@@ -4107,7 +4112,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
 					else if (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right))
-						shouldSkipSqlConversion = true;
+						shouldSkipSqlConversion = GetEnumReadAsMappedNumber(node.Left) == null && GetEnumReadAsMappedNumber(node.Right) == null;
 				}
 			}
 
@@ -4153,7 +4158,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visit(sqlValue);
 
 			if (_buildPurpose is BuildPurpose.Expression)
+			{
+				if (IsOrderedByMappedNumber(node))
+					return SqlErrorExpression.EnsureError(node, node.Type);
+
 				return base.VisitBinary(node);
+			}
 
 			if (HandleBinary(node, out var translated))
 				return translated; // Do not Visit again
@@ -5073,8 +5083,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// A client (object)e searched among objects that are all boxed from e's enum (an E? boxes as its E or null) compares as e
 		// does among the unboxed items, so the list is searched as one of that enum.
 		bool TryUnboxRegisteredEnumItems(
-			UnaryExpression                               value,
-			NewArrayExpression?                           inline,
+			UnaryExpression                             value,
+			NewArrayExpression?                         inline,
 			[NotNullWhen(true)] out Expression?         unboxedValue,
 			[NotNullWhen(true)] out NewArrayExpression? unboxedItems)
 		{
@@ -6928,6 +6938,65 @@ namespace LinqToDB.Internal.Linq.Builder
 				return IsRegisteredEnumColumn(Visit(operand), out _, out var descriptor, out var sourceEnum, operand.Type)
 					&& !StoresOrdinals(descriptor, sourceEnum);
 			}
+		}
+
+		// An ordering left to the client, where a registered cast reads as the number its column's enum is mapped to, 20 for
+		// [MapValue(20)], and the other side as E's own. Two casts of such columns are read alike.
+		bool IsOrderedByMappedNumber(BinaryExpression node)
+		{
+			return node.NodeType is ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual or ExpressionType.LessThan or ExpressionType.LessThanOrEqual
+				&& GetEnumReadAsMappedNumber(node.Left) != GetEnumReadAsMappedNumber(node.Right);
+		}
+
+		Type? GetEnumReadAsMappedNumber(Expression operand)
+		{
+			while (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert && !operand.Type.UnwrapNullableType().IsEnum)
+				operand = convert.Operand;
+
+			if (!IsRegisteredEnum(operand.Type.UnwrapNullableType()) || Builder.CanBeEvaluatedOnClient(operand))
+				return null;
+
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingComparedOperand())
+			{
+				return IsRegisteredEnumColumn(Visit(operand), out var placeholder, out _, out var sourceEnum, operand.Type)
+					&& !ReadsOrdinals(placeholder.Sql, sourceEnum, operand.Type)
+						? sourceEnum
+						: null;
+			}
+		}
+
+		// Each member of the column's enum is read as the same number of the enum it is cast to, by the conversion ToReadExpression uses.
+		bool ReadsOrdinals(ISqlExpression column, Type sourceEnum, Type type)
+		{
+			var canBeNull = type.IsNullableType || NullabilityContext.GetContext(BuildContext!.SelectQuery).CanBeNull(column);
+			var valueType = Builder.GetReadValueType(column, type, canBeNull);
+
+			if (valueType.UnwrapNullableType() != sourceEnum
+				|| MappingSchema.GetConvertExpression(valueType, type, canBeNull, true, ConversionType.FromDatabase) is not { } conversion)
+			{
+				return true;
+			}
+
+			var value = Expression.Parameter(typeof(object), "value");
+			var read  = Expression.Lambda<Func<object, object?>>(
+				Expression.Convert(conversion.GetBody(Expression.Convert(value, valueType)), typeof(object)),
+				value).CompileExpression();
+
+			foreach (var member in Enum.GetValues(sourceEnum))
+			{
+				try
+				{
+					if (Convert.ToDecimal(read(member!), CultureInfo.InvariantCulture) != Convert.ToDecimal(member, CultureInfo.InvariantCulture))
+						return false;
+				}
+				catch (Exception)
+				{
+					// The reader fails on this member with the same error.
+				}
+			}
+
+			return true;
 		}
 
 		private ISqlPredicate? ConvertInPredicate(Expression value, Expression arr)
