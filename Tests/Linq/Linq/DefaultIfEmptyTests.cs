@@ -510,10 +510,10 @@ namespace Tests.Linq
 			AssertQuery(ofNestedObject);
 		}
 
-		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow; DuckDB runs the nested query as a LATERAL join
 		[ActiveIssue(6536, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column",
 			Details = "The ROW_NUMBER derived table selects the outer query's columns out of scope; measured on SQLite.MS and SQLite.Classic")]
 		[Test]
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision. DuckDB runs it as a LATERAL join
 		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
