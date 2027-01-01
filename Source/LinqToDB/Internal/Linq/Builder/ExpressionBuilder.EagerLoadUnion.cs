@@ -234,9 +234,14 @@ namespace LinqToDB.Internal.Linq.Builder
 						[branchEnvKeyField, branchEnvDetailField]);
 					var resultSel = Expression.Lambda(envNew, detailParam);
 
+					// The items of a group are an IEnumerable.
+					var detailSequence = info.ExpandedSequence;
+					if (!typeof(IQueryable<>).IsSameOrParentOf(detailSequence.Type))
+						detailSequence = Expression.Call(Methods.Queryable.AsQueryable.MakeGenericMethod(info.DetailType), detailSequence);
+
 					var selectExpr = Expression.Call(
 						Methods.Queryable.Select.MakeGenericMethod(info.DetailType, branchEnvType),
-						info.ExpandedSequence,
+						detailSequence,
 						Expression.Quote(resultSel));
 
 					branchCteExpr = Expression.Call(

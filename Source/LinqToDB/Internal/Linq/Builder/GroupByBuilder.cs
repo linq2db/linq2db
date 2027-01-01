@@ -854,12 +854,13 @@ namespace LinqToDB.Internal.Linq.Builder
 							NodeType: ExpressionType.AndAlso,
 							Left    : BinaryExpression
 							{
-								NodeType: ExpressionType.NotEqual,
-								Left    : SqlPlaceholderExpression { Sql: SqlColumn { Parent: { } source } marker } placeholder,
-								Right   : DefaultExpression,
-							},
+								Left: SqlPlaceholderExpression { Sql: SqlColumn { Parent: { } source } marker } placeholder,
+							} test,
 						} filter
-						&& placeholder.Type == typeof(int?))
+						&& placeholder.Type == typeof(int?)
+						&& (test is { NodeType: ExpressionType.NotEqual, Right: DefaultExpression }
+							// The marker of a constant key is a count. A condition of the query can have this form too, so its path tells.
+							|| test.NodeType == ExpressionType.GreaterThan && SequenceHelper.IsSpecialProperty(placeholder.Path, typeof(int?), IsTherePropName)))
 					{
 						var nullability = new NullabilityContext(consumer);
 

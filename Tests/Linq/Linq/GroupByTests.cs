@@ -4500,6 +4500,45 @@ namespace Tests.Linq
 			AssertQuery(filtered);
 		}
 
+		// A group keyed by a constant is always there, so its items are loaded without a test for it: the test would count the rows,
+		// which makes a group of an empty table and leaves a page of the items to a lateral join. The builder decides both, so
+		// SQLite is enough.
+		[Test]
+		public void ItemsOfAGroupKeyedByConstant(
+			[IncludeDataSources(TestProvName.AllSQLite)] string               context,
+			[Values]                                     EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var page =
+				from c in db.Child
+				group c by 1 into g
+				select new
+				{
+					Total = g.Count(),
+					Page  = g
+						.OrderBy(c => c.ChildID)
+						.Skip(2)
+						.Take(3)
+						.ToList(),
+				};
+
+			var empty =
+				from c in db.Child
+				where c.ChildID < 0
+				group c by 1 into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			AssertQuery(page);
+			AssertQuery(empty);
+		}
+
 		// The same over the rows of one parent. A parent without rows has no group: the query of the grouping returns a row for it
 		// still, which counts none. SQLite reads the group's rows, the other two compute the aggregate in a lateral join.
 		[Test]
