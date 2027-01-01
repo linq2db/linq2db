@@ -434,18 +434,14 @@ namespace Tests.Linq
 		[NoBaselines("Multithreading")]
 		public void ConcurrentInWithAnonymousKeysList([IncludeDataSources(/*TestProvName.AllSqlServer, */TestProvName.AllClickHouse)] string context)
 		{
-			var tasks = new List<Task>();
+			const int count = 30;
 
-			for (var i = 0; i < 30; i++)
-			{
-				var local = i;
-				tasks.Add(Task.Run(() => InWithAnonymousKeysAction(context)));
-			}
-
-			Task.WaitAll(tasks.ToArray());
-
-			foreach (var task in tasks)
-				Assert.That(task.IsFaulted, Is.False);
+			RunConcurrently(
+				count,
+				_ => InWithAnonymousKeysAction(context)
+					.GetAwaiter()
+					.GetResult(),
+				maxThreads: count);
 		}
 
 		private async Task InWithAnonymousKeysAction(string context)

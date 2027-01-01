@@ -24,14 +24,26 @@ Add the following line inside the `<ItemGroup>` section of your `.csproj` file:
 
 ## 🚀 Usage
 
-This package allows using connection settings from `System.Configuration.ConfigurationManager`. To initialize linq2db with settings from `app.config` or `web.config`, add the following code:
+This package allows using connection settings from `System.Configuration.ConfigurationManager`. It is needed on .NET and, since linq2db 6.7, by applications that target .NET Framework 4.6.2. On .NET Framework 4.7 or later linq2db reads the configuration file itself.
+
+To initialize linq2db with settings from `app.config` or `web.config`, add the following code at application startup:
 
 ```csharp
-using LinqToDB;
 using LinqToDB.Configuration;
+using LinqToDB.Data;
 
-DataConnection.DefaultSettings = LinqToDBSection.Instance;
+var settings = LinqToDBSection.Instance;
+
+// DefaultSettings doesn't apply these two (https://github.com/linq2db/linq2db/issues/6570), so set them first
+DataConnection.DefaultConfiguration = settings?.DefaultConfiguration;
+DataConnection.DefaultDataProvider  = settings?.DefaultDataProvider;
+
+DataConnection.DefaultSettings      = settings;
 ```
+
+Providers listed in the `dataProviders` element are not registered this way; register them with `DataConnection.AddDataProvider`.
+
+If the configuration file has a `linq2db` section, its type must name `linq2db.Compat`, as in the example below. Only applications that target .NET Framework 4.7 or later can name `linq2db` instead.
 
 ### 📌 Example `app.config`:
 
