@@ -848,6 +848,45 @@ namespace Tests.DataProvider
 			}
 		}
 
+		// Firebird reads only ASCII letters without delimiters, and None never adds any.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestUnicodeAlias(
+			[IncludeDataSources(true, TestProvName.AllFirebird)] string context,
+			[Values] FirebirdIdentifierQuoteMode quoteMode)
+		{
+			using var db    = GetDataContext(context, o => o.UseFirebird(o => o with { IdentifierQuoteMode = quoteMode }));
+			using var cards = db.CreateLocalTable<Card>([new Card { Id = 1, CardName = "One", OwnerId = 2 }]);
+
+			var клиенты = cards
+				.Select(карта => new { номер = карта.Id + 1, владелец = карта.OwnerId + 1 })
+				.AsSubQuery();
+
+			var query =
+				from клиент in клиенты
+				where клиент.номер == 2 && клиент.владелец == 3
+				select клиент;
+
+			var row = query.Single();
+
+			row.номер.ShouldBe(2);
+			row.владелец.ShouldBe(3);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			if (quoteMode == FirebirdIdentifierQuoteMode.None)
+			{
+				sql.ShouldNotContain("\"");
+				sql.ShouldNotContain("клиент");
+				sql.ShouldNotContain("номер");
+			}
+			else
+			{
+				sql.ShouldContain("\"клиент\".\"номер\"");
+			}
+		}
+
 		[Table]
 		public partial class TestFbTypesTable
 		{

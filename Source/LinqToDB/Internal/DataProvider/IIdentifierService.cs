@@ -39,6 +39,13 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		StringComparer AliasComparer { get; }
 
+		/// <summary>
+		/// The service to alias a query with that runs under <paramref name="options"/>: this one, unless a
+		/// provider option restricts the names further.
+		/// </summary>
+		/// <param name="options">Options of the data context that runs the query.</param>
+		IIdentifierService ForOptions(DataOptions options);
+
 		// Quoting deliberately lives on ISqlBuilder rather than here: the decision needs the provider's
 		// reserved words, its quote characters and its per-connection quoting options, all of which the
 		// builder already owns. EF Core draws the same line - identifier length is model metadata,

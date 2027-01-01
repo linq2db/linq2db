@@ -173,8 +173,12 @@ override LinqToDB.Internal.DataProvider.SqlCe.SqlCeIdentifierService.AliasCompar
 override LinqToDB.Internal.DataProvider.SqlCe.SqlCeDataProvider.CreateIdentifierService() -> LinqToDB.Internal.DataProvider.IIdentifierService!
 override LinqToDB.Internal.DataProvider.Access.AccessIdentifierService.AliasComparer.get -> System.StringComparer!
 override LinqToDB.Internal.DataProvider.SqlServer.SqlServerDataProvider.CreateIdentifierService() -> LinqToDB.Internal.DataProvider.IIdentifierService!
+override LinqToDB.Internal.DataProvider.Firebird.FirebirdIdentifierService.ForOptions(LinqToDB.DataOptions! options) -> LinqToDB.Internal.DataProvider.IIdentifierService!
+override LinqToDB.Internal.DataProvider.Firebird.Firebird3IdentifierService.ForOptions(LinqToDB.DataOptions! options) -> LinqToDB.Internal.DataProvider.IIdentifierService!
 LinqToDB.Internal.DataProvider.IIdentifierService.AliasComparer.get -> System.StringComparer!
+LinqToDB.Internal.DataProvider.IIdentifierService.ForOptions(LinqToDB.DataOptions! options) -> LinqToDB.Internal.DataProvider.IIdentifierService!
 virtual LinqToDB.Internal.DataProvider.IdentifierServiceBase.AliasComparer.get -> System.StringComparer!
+virtual LinqToDB.Internal.DataProvider.IdentifierServiceBase.ForOptions(LinqToDB.DataOptions! options) -> LinqToDB.Internal.DataProvider.IIdentifierService!
 const LinqToDB.Internal.Common.ErrorHelper.Error_EmptyIdentifier = "Empty identifier" -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_Access_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}': a bracketed identifier cannot contain a bracket or backtick." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}' over ODBC: the driver cannot read a double quote inside a bracketed identifier." -> string!

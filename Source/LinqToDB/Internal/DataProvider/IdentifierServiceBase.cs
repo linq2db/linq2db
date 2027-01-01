@@ -20,6 +20,8 @@ namespace LinqToDB.Internal.DataProvider
 
 		public virtual StringComparer AliasComparer => StringComparer.OrdinalIgnoreCase;
 
+		public virtual IIdentifierService ForOptions(DataOptions options) => this;
+
 		public virtual string CorrectAlias(string alias)
 		{
 			alias = alias.TrimStart('_');

@@ -246,7 +246,7 @@ namespace LinqToDB.Internal.SqlProvider
 			statement = optimizationContext.OptimizeAndConvertAll(statement, nullability);
 
 			// correct aliases if needed
-			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
+			var aliases = PrepareStepAliases(serviceProvider, options, statement);
 
 			var dmlService = serviceProvider.GetRequiredService<IDmlService>();
 			var scenario   = dmlService.BuildCommandScenario(statement, dataConnection.DataProvider.SqlProviderFlags, optimizationContext.Factory);
@@ -273,9 +273,9 @@ namespace LinqToDB.Internal.SqlProvider
 			return new QueryStructure(scenario, plan, statement, aliases);
 		}
 
-		public static AliasesContext PrepareStepAliases(IServiceProvider serviceProvider, SqlStatement statement)
+		public static AliasesContext PrepareStepAliases(IServiceProvider serviceProvider, DataOptions options, SqlStatement statement)
 		{
-			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
+			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>().ForOptions(options), statement, out var aliases);
 			return aliases;
 		}
 
@@ -389,7 +389,7 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					var step        = scenario.Steps[stepIndexes[k]];
 					var statement   = step.Statement!; // combined-group steps always carry a statement (self-executing steps are singletons)
-					var stepAliases = ReferenceEquals(statement, mainStatement) ? mainAliases : PrepareStepAliases(serviceProvider, statement);
+					var stepAliases = ReferenceEquals(statement, mainStatement) ? mainAliases : PrepareStepAliases(serviceProvider, optimizationContext.DataOptions, statement);
 
 					AppendConcatenatedStatement(sb, sqlBuilder, optimizationContext, statement, stepAliases, k == 0, startIndent);
 				}
@@ -443,7 +443,7 @@ namespace LinqToDB.Internal.SqlProvider
 				// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
 				statement = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
 
-				var aliases = PrepareStepAliases(serviceProvider, statement);
+				var aliases = PrepareStepAliases(serviceProvider, options, statement);
 
 #if BUGCHECK
 				RenderDiagnostics.BuildSqlCount++;

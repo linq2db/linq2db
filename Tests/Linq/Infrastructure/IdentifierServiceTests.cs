@@ -1,6 +1,9 @@
 ﻿using System.Text;
 
+using LinqToDB;
+using LinqToDB.DataProvider.Firebird;
 using LinqToDB.Internal.DataProvider;
+using LinqToDB.Internal.DataProvider.Firebird;
 using LinqToDB.Internal.DataProvider.Informix;
 using LinqToDB.Internal.DataProvider.MySql;
 using LinqToDB.Internal.DataProvider.SqlServer;
@@ -195,6 +198,32 @@ namespace Tests.Infrastructure
 			comparer
 				.Equals("a\uD800", "A")
 				.ShouldBeTrue();
+		}
+
+		[Test]
+		public void Firebird_QuoteModeNone_KeepsAsciiOnly([Values] FirebirdIdentifierQuoteMode quoteMode)
+		{
+			var isNone  = quoteMode == FirebirdIdentifierQuoteMode.None;
+			var options = new DataOptions()
+				.WithOptions<FirebirdOptions>(o => o with { IdentifierQuoteMode = quoteMode });
+
+			foreach (var service in new IdentifierServiceSimple[] { new FirebirdIdentifierService(), new Firebird3IdentifierService() })
+			{
+				var actual = service.ForOptions(options);
+
+				actual
+					.CorrectAlias("顧客A_1")
+					.ShouldBe(isNone ? "A_1" : "顧客A_1");
+
+				// the limit stays the same
+				actual
+					.IsFit(IdentifierKind.Alias, new string('a', service.MaxLength), out _)
+					.ShouldBeTrue();
+
+				actual
+					.IsFit(IdentifierKind.Alias, new string('a', service.MaxLength + 1), out _)
+					.ShouldBeFalse();
+			}
 		}
 
 		// MySQL caps an object name at 64 characters but an alias at 255.
