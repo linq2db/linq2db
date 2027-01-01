@@ -98,7 +98,7 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
 - Performance: [performance.md](references/performance.md). Tests, tracing: [testing.md](references/testing.md)
 - Analyzers L2DB1001-1005 (Info by default). [analyzers.md](references/analyzers.md)
 - Code from linq2db 5 or older. [migration-v6.md](references/migration-v6.md)
-- `linq2db.Compat`: app.config connection strings on .NET (Core). [compat.md](references/compat.md)
+- `linq2db.Compat`: app.config connection strings on .NET (Core) and .NET Framework 4.6.2. [compat.md](references/compat.md)
 - `linq2db.EntityFrameworkCore`: `ToLinqToDB()` on EF queries, `...AsyncLinqToDB` materializers.
   [efcore.md](references/efcore.md)
 - `linq2db.Remote.*` (gRPC, SignalR, HttpClient, WCF): writes need `allowUpdates` on the server.
