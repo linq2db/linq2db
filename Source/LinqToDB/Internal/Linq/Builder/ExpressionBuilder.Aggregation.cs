@@ -782,8 +782,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// A database computes an aggregate in the query whose columns it reads. One that reads only outer columns would be
 		/// computed by the outer query, so it reads them as columns of its own source instead.
 		/// </summary>
-		static ISqlExpression ReadOuterColumnsThroughSource(SelectQuery query, ISqlExpression aggregate)
+		ISqlExpression ReadOuterColumnsThroughSource(SelectQuery query, ISqlExpression aggregate)
 		{
+			if (DataContext.SqlProviderFlags.IsOuterColumnAggregateSupported)
+				return aggregate;
+
 			if (query.From.Tables is not [{ Source: SelectQuery { HasSetOperators: false } source }])
 				return aggregate;
 

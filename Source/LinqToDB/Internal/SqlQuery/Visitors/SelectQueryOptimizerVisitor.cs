@@ -3033,7 +3033,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return false;
 			}
 
-			return !HoldsOuterColumnsOfAggregate(parentQuery, subQuery);
+			return _providerFlags.IsOuterColumnAggregateSupported || !HoldsOuterColumnsOfAggregate(parentQuery, subQuery);
 		}
 
 		/// <summary>
@@ -3041,7 +3041,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		/// only outer columns. A database computes an aggregate in the query whose columns it reads, so it would be computed by
 		/// the outer query.
 		/// </summary>
-		static bool HoldsOuterColumnsOfAggregate(SelectQuery parentQuery, SelectQuery subQuery)
+		bool HoldsOuterColumnsOfAggregate(SelectQuery parentQuery, SelectQuery subQuery)
 		{
 			List<ISqlExpression>? aggregates = null;
 
@@ -3076,7 +3076,64 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return aggregates.Exists(a =>
 				outerColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
 				&& !ownColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
-				&& !QueryHelper.IsDependsOnSources(a, otherSources));
+				&& !QueryHelper.IsDependsOnSources(a, otherSources))
+				&& !(_providerFlags.IsOuterColumnAggregateInFilterSupported && IsInFilterOfColumnsQuery(parentQuery, outerColumns));
+		}
+
+		/// <summary>
+		/// Tells whether <paramref name="query"/> stands in a filter or an UPDATE setter of the query whose sources
+		/// <paramref name="columns"/> read. That query cannot compute an aggregate there.
+		/// </summary>
+		bool IsInFilterOfColumnsQuery(SelectQuery query, List<SqlColumn> columns)
+		{
+			if (_enclosingQueries is not [.., var direct])
+				return false;
+
+			if (!IsInFilter(direct, query))
+			{
+				// The body of an APPLY: the reference to its column is where the subquery goes. A column read twice is computed
+				// in the projection of a derived table.
+				if (query.Select.Columns is not [var column] || CountReferences(direct, column, query) != 1)
+					return false;
+
+				if (!IsInFilter(direct, column) && direct != _updateQuery)
+					return false;
+			}
+
+			for (var i = _enclosingQueries.Length - 1; i >= 0; i--)
+			{
+				var enclosing = _enclosingQueries[i];
+
+				if (i < _enclosingQueries.Length - 1)
+				{
+					var nested = _enclosingQueries[i + 1];
+
+					if (!IsInFilter(enclosing, nested) && !IsFilterMovedToJoin(enclosing, nested))
+						return false;
+				}
+
+				var sources = QueryHelper.EnumerateAccessibleSources(enclosing).ToList();
+
+				if (columns.TrueForAll(c => !QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: sources)))
+					return true;
+			}
+
+			return false;
+
+			static bool IsInFilter(SelectQuery enclosing, IQueryElement element)
+			{
+				return enclosing.Where.HasElement(element) || QueryHelper.EnumerateJoins(enclosing).Any(j => j.Condition.HasElement(element));
+			}
+
+			// A source that gives one row can become a subquery in the projection instead
+			static bool IsFilterMovedToJoin(SelectQuery enclosing, SelectQuery source)
+			{
+				return !source.Select.HasModifier
+					&& !source.HasGroupBy
+					&& !source.HasSetOperators
+					&& !QueryHelper.IsAggregationQuery(source)
+					&& QueryHelper.EnumerateJoins(enclosing).Any(j => j.Table.Source == source && !j.IsSubqueryExpression && !j.Cardinality.HasFlag(SourceCardinality.One));
+			}
 		}
 
 		bool JoinMoveSubQueryUp(SelectQuery selectQuery, SqlJoinedTable joinTable)

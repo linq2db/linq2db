@@ -2649,10 +2649,16 @@ namespace Tests.Linq
 			result[0].SumCnt.ShouldBe(7);
 		}
 
-		// A database computes an aggregate in the query whose columns it reads, so one that reads only outer columns needs a
-		// source of its own query. SQLite returns fewer rows without it, DuckDB refuses the query.
+		// Most databases compute an aggregate in the query whose columns it reads, so one that reads only outer columns needs a
+		// source of its own query. SQLite returns fewer rows without it. Access and Oracle compute it in the nested query.
 		[Test]
-		public void NestedAggregateOfOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllDB2], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not match with a table name or alias name",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "not found in any table in the query",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		public void NestedAggregateOfOuterColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2666,12 +2672,44 @@ namespace Tests.Linq
 						.Max(c => (int?)(p.ParentID * 100)),
 					Sum = db.Child
 						.Where(c => c.ParentID == p.ParentID)
+						.Sum(c => p.ParentID),
+				};
+
+			AssertQuery(projection);
+		}
+
+		// SQLite and DuckDB: a limited source stays a derived table, and providers with one level of correlation refuse it
+		[Test]
+		public void NestedAggregateOfOuterColumnOverLimitedSource([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Sum = db.Child
+						.Where(c => c.ParentID == p.ParentID)
 						.OrderBy(c => c.ChildID)
 						.Take(2)
 						.Sum(c => p.ParentID),
 				};
 
-			AssertQuery(projection);
+			AssertQuery(query);
+		}
+
+		// MySQL 5.7 and MariaDB compute the aggregate in the nested query when that query stands in a filter
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not match with a table name or alias name",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "not found in any table in the query",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		public void NestedAggregateOfOuterColumnInFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
 
 			var filter =
 				from p in db.Parent
@@ -2693,11 +2731,76 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(ofMiddleQuery);
+
+			var any =
+				from p in db.Parent
+				where (
+					from c in db.Child
+					where c.ParentID == p.ParentID
+					group c by c.ParentID into g
+					where g.Sum(c => p.ParentID) > 5
+					select g.Key)
+					.Any()
+				select new { p.ParentID };
+
+			AssertQuery(any);
 		}
 
-		// SQLite and DuckDB, as NestedAggregateOfOuterColumn
+		// MySQL 5.7 and MariaDB compute the aggregate in the nested query, SQLite reads a derived table. Access and DuckDB have no
+		// subquery in the ON of an outer join.
 		[Test]
-		public void NestedAggregateOfProjectedOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		public void NestedAggregateOfOuterColumnInJoinCondition([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inner =
+				from p in db.Parent
+				from q in db.Parent.InnerJoin(q => q.ParentID == db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Max(c => (int?)p.ParentID))
+				select new { p.ParentID, Other = q.ParentID };
+
+			AssertQuery(inner);
+
+			var left =
+				from p in db.Parent
+				from q in db.Parent.LeftJoin(q => q.ParentID == p.ParentID && db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Max(c => (int?)p.ParentID) > 2)
+				select new { p.ParentID, Other = (int?)q.ParentID };
+
+			AssertQuery(left);
+		}
+
+		// The outer query of a nested query in its projection can compute the aggregate, so MySQL 5.7 and MariaDB refuse it
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		public void NestedAggregateOfOutermostColumnInFilter([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = db.Child
+						.Where(c => c.ParentID == p.ParentID && db.GrandChild.Where(g => g.ChildID == c.ChildID).Max(g => (int?)p.ParentID) > 1)
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// As NestedAggregateOfOuterColumn
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllDB2], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not match with a table name or alias name",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "not found in any table in the query",
+			Details = "The server neither computes the aggregate in the nested query nor lets a derived table read an outer column")]
+		public void NestedAggregateOfProjectedOuterColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2732,7 +2835,7 @@ namespace Tests.Linq
 			AssertQuery(joined);
 		}
 
-		// SQLite and DuckDB, as NestedAggregateOfOuterColumn
+		// SQLite and DuckDB: Oracle and Access fail on some of these groupings with the derived table and without it
 		[Test]
 		public void NestedGroupAggregateOfOuterColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{

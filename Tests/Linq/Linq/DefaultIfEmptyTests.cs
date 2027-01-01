@@ -414,9 +414,9 @@ namespace Tests.Linq
 			AssertQuery(all);
 		}
 
-		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		// SQLite and DuckDB read the value through a derived table of the nested query, Oracle computes the aggregate there as it is
 		[Test]
-		public void NestedAggregateOfJoinedConstantKeepsRows([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		public void NestedAggregateOfJoinedConstantKeepsRows([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllOracle)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -445,11 +445,12 @@ namespace Tests.Linq
 			AssertQuery(query.Where(r => r.ParentID < 4));
 		}
 
-		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[ActiveIssue(6534, Configuration = TestProvName.AllNativeAccess, Details = "The joined constant keeps its value on a missing row")]
+		[ActiveIssue(6717, Configuration = TestProvName.AllMySql57, Details = "The server loses the joined constant under DISTINCT, and the keys of the detail query are DISTINCT")]
 		[Test]
 		public void NestedCollectionReadsJoinedConstantAsNullOnMissingRow(
-			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string               context,
-			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)]    EagerLoadingStrategy strategy)
+			[DataSources]                                                           string               context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -491,7 +492,7 @@ namespace Tests.Linq
 
 			var nestedObjects =
 				from c in db.Child
-				where c.ChildID == c.ParentID * 10 + 1 && c.ParentID < 5
+				where c.ChildID == 11 || c.ChildID == 21
 				select new { c.ParentID, Inner = new { c.ChildID } };
 
 			var ofNestedObject =
