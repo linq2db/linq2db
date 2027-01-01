@@ -13,8 +13,14 @@ namespace LinqToDB.Internal.SqlProvider
 		Dictionary<int,ISqlExpression[][]?>?                                                    _tableKeysCache;
 		Dictionary<(SqlTableSource? left,SqlTableSource right),IReadOnlyList<EqualityFields>?>? _equalityPairsCache;
 
-		public SqlStatement Optimize(SqlStatement statement, EvaluationContext evaluationContext)
+		EvaluationContext _evaluationContext = null!;
+		LinqOptions       _linqOptions       = null!;
+
+		public SqlStatement Optimize(SqlStatement statement, EvaluationContext evaluationContext, LinqOptions linqOptions)
 		{
+			_evaluationContext = evaluationContext;
+			_linqOptions       = linqOptions;
+
 			RemoveUnusedLeftJoins(statement, evaluationContext);
 
 			statement = RemoveDuplicateJoins(statement);
