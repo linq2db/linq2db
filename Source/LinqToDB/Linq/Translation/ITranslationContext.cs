@@ -79,6 +79,13 @@ namespace LinqToDB.Linq.Translation
 		/// <returns>The scope; disposing it restores the previous typing.</returns>
 		IDisposable UsingComparisonDescriptor(Expression left, Expression right);
 
+		/// <summary>
+		/// Has the server calculate what is translated to SQL within the returned scope, also where a projection leaves it to the
+		/// client. For the operands of a calculation that the client cannot do.
+		/// </summary>
+		/// <returns>The scope; disposing it restores the previous state.</returns>
+		IDisposable UsingServerCalculation();
+
 		IDisposable UsingCurrentAggregationContext(Expression basedOn);
 	}
 }

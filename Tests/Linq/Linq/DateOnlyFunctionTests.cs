@@ -284,17 +284,39 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// The .NET method has no hours for a date without a time, so they stay in SQL.
+		// The .NET method has no hours for a date without a time, so they stay in SQL, and with them what the client would
+		// calculate for it: the remainder of a fraction, a shifted date.
 		[Test]
-		public void HoursFromColumnInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllMySql)] string context)
+		public void HoursFromColumnInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
+			var hours = 30.0;
+
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new DelayedRow { Id = 1, Date = new DateOnly(2026, 5, 4), Delay = 30.75 } });
 
-			table
-				.Select(r => Sql.DateAdd(Sql.DateParts.Hour, r.Delay, r.Date))
-				.Single()
-				.ShouldBe(new DateOnly(2026, 5, 5));
+			var result = table
+				.Select(r => new
+				{
+					Column    = Sql.DateAdd(Sql.DateParts.Hour, r.Delay, r.Date),
+					Remainder = Sql.DateAdd(Sql.DateParts.Hour, r.Delay % 40, r.Date),
+					Minutes   = Sql.DateAdd(Sql.DateParts.Minute, r.Delay * 60 % 2400, r.Date),
+					Shifted   = Sql.DateAdd(Sql.DateParts.Hour, r.Delay, Sql.DateAdd(Sql.DateParts.Day, r.Delay - 29.75, r.Date)),
+					Captured  = Sql.DateAdd(Sql.DateParts.Hour, hours, r.Date),
+					Constant  = Sql.DateAdd(Sql.DateParts.Hour, 30, r.Date),
+				})
+				.Single();
+
+			DateOnly? nextDay = new DateOnly(2026, 5, 5);
+
+			result.ShouldBe(new
+			{
+				Column    = nextDay,
+				Remainder = nextDay,
+				Minutes   = nextDay,
+				Shifted   = (DateOnly?)new DateOnly(2026, 5, 6),
+				Captured  = nextDay,
+				Constant  = nextDay,
+			});
 		}
 
 		[Test]

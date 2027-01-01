@@ -112,6 +112,37 @@ namespace Tests.Linq
 			[Column]     public DateTime?       DtN  { get; set; }
 		}
 
+		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int            Id    { get; set; }
+			[Column]     public DateTime       Dt    { get; set; }
+			[Column]     public DateTimeOffset Dto   { get; set; }
+			[Column]     public double         Hours { get; set; }
+			[Column]     public int            Days  { get; set; }
+		}
+
+		// Both dates are 12:00 in Prague.
+		static readonly ShiftedRow[] ShiftedRows =
+		[
+			new ShiftedRow
+			{
+				Id    = 1,
+				Dt    = new DateTime(2020, 6, 15, 12, 0, 0),
+				Dto   = new DateTimeOffset(2020, 6, 15, 10, 0, 0, TimeSpan.Zero),
+				Hours = 0.5,
+				Days  = 1,
+			},
+		];
+
+		[Table]
+		sealed class ShiftedDateRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateTime Dt    { get; set; }
+			[Column]     public double   Hours { get; set; }
+		}
+
 		// The second row has no value, and no row follows it in a join on the next Id.
 		static NullableRow[] NullableRows()
 			=> [
@@ -578,6 +609,110 @@ namespace Tests.Linq
 				.Single();
 
 			hour.ShouldBe(14);
+		}
+
+		/// <summary>
+		/// The same rule in a projection, which leaves many an amount to the client. Most servers return the date without
+		/// its zone, so the server adds the amount, wherever that comes from.
+		/// </summary>
+		[Test]
+		public void ZoneSurvivesArithmeticInProjection([IncludeDataSources(true, ZoneReadingProviders)] string context)
+		{
+			var zone  = PragueZone(context);
+			var hours = 0.5;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRows);
+
+			var result = table
+				.Select(r => new
+				{
+					Attached  = Sql.AtTimeZone(r.Dt, zone)!.Value.AddHours(r.Hours).DateTime,
+					Converted = Sql.AtTimeZone(r.Dto, zone)!.Value.AddHours(r.Hours).DateTime,
+					DateAdd   = Sql.DateAdd(Sql.DateParts.Hour, r.Hours, Sql.AtTimeZone(r.Dto, zone))!.Value.DateTime,
+					Remainder = Sql.AtTimeZone(r.Dt, zone)!.Value.AddHours(r.Hours % 40).DateTime,
+					Captured  = Sql.AtTimeZone(r.Dt, zone)!.Value.AddHours(hours).DateTime,
+					Constant  = Sql.AtTimeZone(r.Dto, zone)!.Value.AddHours(0.5).DateTime,
+					Chain     = Sql.AtTimeZone(r.Dt, zone)!.Value
+						.AddDays(r.Days)
+						.AddHours(r.Hours)
+						.DateTime,
+					Hour      = Sql.DateAdd(Sql.DateParts.Hour, r.Hours, Sql.AtTimeZone(r.Dt, zone))!.Value.Hour,
+					Instant   = Sql.AtTimeZone(r.Dt, zone)!.Value.AddHours(r.Hours),
+				})
+				.Single();
+
+			var compiled = CompiledQuery.Compile((IDataContext dc, string z, double h) => dc
+				.GetTable<ShiftedRow>()
+				.Select(r => Sql.DateAdd(Sql.DateParts.Hour, h, Sql.AtTimeZone(r.Dt, z))!.Value.DateTime)
+				.Single());
+
+			var expected = new DateTimeOffset(2020, 6, 15, 12, 30, 0, TimeSpan.FromHours(2));
+
+			result.ShouldBe(new
+			{
+				Attached  = expected.DateTime,
+				Converted = expected.DateTime,
+				DateAdd   = expected.DateTime,
+				Remainder = expected.DateTime,
+				Captured  = expected.DateTime,
+				Constant  = expected.DateTime,
+				Chain     = expected.DateTime.AddDays(1),
+				Hour      = 12,
+				Instant   = expected,
+			});
+
+			compiled(db, zone, hours)
+				.ShouldBe(expected.DateTime);
+		}
+
+		/// <summary>
+		/// <c>Sql.AtTimeZone</c> has no .NET answer, so the date it is given is calculated by the server, also where a
+		/// projection would leave that date to the client.
+		/// </summary>
+		[Test]
+		public void ZoneOfShiftedDateInProjection([IncludeDataSources(true, ZoneReadingProviders)] string context)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRows);
+
+			var result = table
+				.Select(r => new
+				{
+					Converted = Sql.AtTimeZone(r.Dto.AddHours(r.Hours), zone)!.Value.DateTime,
+					Part      = Sql.DatePart(Sql.DateParts.Hour, Sql.AtTimeZone(r.Dto.AddHours(r.Hours), zone)),
+					Utc       = Sql.AtTimeZone(r.Dt.AddHours(r.Hours), zone)!.Value.UtcDateTime,
+					Both      = Sql.AtTimeZone(r.Dto.AddHours(r.Hours), zone)!.Value.AddHours(r.Hours).DateTime,
+				})
+				.Single();
+
+			result.ShouldBe(new
+			{
+				Converted = new DateTime(2020, 6, 15, 12, 30, 0),
+				Part      = (int?)12,
+				Utc       = new DateTime(2020, 6, 15, 10, 30, 0),
+				Both      = new DateTime(2020, 6, 15, 13, 0, 0),
+			});
+		}
+
+		/// <summary>
+		/// The same for a wall clock, whose reading needs no zone of the server: attaching one and reading it back is the
+		/// identity.
+		/// </summary>
+		[Test]
+		public void ZoneOfShiftedWallClockInProjection([DataSources] string context)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ShiftedDateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0), Hours = 1 } });
+
+			table
+				.Select(r => Sql.AtTimeZone(r.Dt.AddHours(r.Hours), zone)!.Value.Hour)
+				.Single()
+				.ShouldBe(13);
 		}
 
 		/// <summary>

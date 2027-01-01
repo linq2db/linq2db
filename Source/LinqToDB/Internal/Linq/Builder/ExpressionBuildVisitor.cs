@@ -6729,6 +6729,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visitor.UsingComparisonDescriptor(CurrentContext, left, right);
 			}
 
+			public IDisposable UsingServerCalculation()
+			{
+				return Visitor.UsingServerCalculation();
+			}
+
 			public IDisposable UsingCurrentAggregationContext(Expression basedOn)
 			{
 				return basedOn switch
