@@ -17,7 +17,13 @@ namespace ConfigurationManagerExample
 			Console.WriteLine($".NET Framework version: {RuntimeInformation.FrameworkDescription}");
 			Console.WriteLine();
 
-			DataConnection.DefaultSettings = LinqToDBSection.Instance;
+			var settings = LinqToDBSection.Instance;
+
+			// DefaultSettings doesn't apply these two (https://github.com/linq2db/linq2db/issues/6570), so set them first
+			DataConnection.DefaultConfiguration = settings?.DefaultConfiguration;
+			DataConnection.DefaultDataProvider  = settings?.DefaultDataProvider;
+
+			DataConnection.DefaultSettings      = settings;
 
 			using var db = new MyDatabase();
 
