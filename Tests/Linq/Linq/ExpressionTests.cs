@@ -757,13 +757,11 @@ namespace Tests.Linq
 			public int Value { get; init; }
 		}
 
-		static readonly string[]          _foldedParts     = ["a"];
-		static readonly int[]             _foldedSegmented = [2];
-		static readonly ArraySegment<int> _foldedSegment   = new(_foldedSegmented);
-		static readonly FoldedText        _foldedText      = new() { Text = "a" };
-		static readonly int[]             _foldedWrapped   = [2];
-		static readonly FoldedWrapper     _foldedWrapper   = new(_foldedWrapped);
-		static readonly FoldedReference   _foldedReference = new();
+		static readonly string[]        _foldedParts     = ["a"];
+		static readonly FoldedText      _foldedText      = new() { Text = "a" };
+		static readonly int[]           _foldedWrapped   = [2];
+		static readonly FoldedWrapper   _foldedWrapper   = new(_foldedWrapped);
+		static readonly FoldedReference _foldedReference = new();
 
 		sealed class FoldedText
 		{
@@ -840,6 +838,9 @@ namespace Tests.Linq
 		}
 
 #if !NETFRAMEWORK
+		static readonly int[]             _foldedSegmented = [2];
+		static readonly ArraySegment<int> _foldedSegment   = new(_foldedSegmented);
+
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
