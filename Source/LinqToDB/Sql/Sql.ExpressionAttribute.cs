@@ -114,6 +114,7 @@ namespace LinqToDB
 			/// <summary>
 			/// If <see langword="true"/> a greater effort will be made to execute
 			/// the expression on the DB server instead of in .NET.
+			/// When an argument is calculated by the client, the .NET body is executed too.
 			/// </summary>
 			public bool           PreferServerSide { get; set; }
 			/// <summary>
