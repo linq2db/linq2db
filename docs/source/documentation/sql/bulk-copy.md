@@ -33,26 +33,26 @@ Task<BulkCopyRowsCopied> BulkCopyAsync<T>(this ITable<T> table, IAsyncEnumerable
 
 `LINQ To DB` allows you to specify one of four insert methods (or three, as Default is not an actual method):
 
-- `Default`. `LINQ To DB` will choose the method automatically, based on the provider used. Which method to use for a specific provider can be overriden using the `<PROVIDER_NAME>Tools.DefaultBulkCopyType` property.
+- `Default`. `LINQ To DB` will choose the method automatically, based on the provider used. To change the default, replace the provider's `Default` options record with a copy that sets `BulkCopyType`. The Notes column below names each provider's record and any exception.
 - `RowByRow`. This method just iterates over a provided collection and inserts each record using separate SQL `INSERT` commands. This is the least effective method, but some providers support only this one.
 - `MultipleRows`. Similar to `RowByRow`. Inserts multiple records at once using SQL `INSERT FROM SELECT` or similar batch insert commands. This one is faster than `RowByRow`, but is only available for providers that support such `INSERT` operations. If the method is not supported, LINQ To DB will silently fall back to the `RowByRow` implementation.
 - `ProviderSpecific`. Most effective method, available only for a few providers. Uses provider specific functionality, usually not based on `SQL` and could have provider-specific limitations, like transactions support. If the method is not supported, LINQ To DB will silently fall back to the `MultipleRows` implementation.
 
 Provider             | RowByRow | MultipleRows | ProviderSpecific | Default      | Notes
 ---------------------|----------|--------------|------------------|--------------|------
-Microsoft Access     |   Yes    |      No      |        No        | MultipleRows | AccessTools.DefaultBulkCopyType
-IBM DB2 (LUW, zOS)   |   Yes    |     Yes      |       Yes (will fallback to `MultipleRows` if called in transaction)        | MultipleRows | DB2Tools.DefaultBulkCopyType
-Firebird             |   Yes    |     Yes      |        No        | MultipleRows | FirebirdTools.DefaultBulkCopyType
-IBM Informix         |   Yes    |      No      |        Yes (when using IDS provider for DB2 or Informix. Will fallback to `MultipleRows` if called in transaction)        | ProviderSpecific | InformixTools.DefaultBulkCopyType
-MySql / MariaDB      |   Yes    |     Yes      |        Yes       | MultipleRows | MySqlTools.DefaultBulkCopyType
-Oracle               |   Yes    |     Yes      |       Yes        | MultipleRows | OracleTools.DefaultBulkCopyType
-PostgreSQL           |   Yes    |     Yes      |       Yes (read important notes below)       | MultipleRows | PostgreSQLTools.DefaultBulkCopyType
-SAP HANA             |   Yes    |      No      |       Yes        | MultipleRows | SapHanaTools.DefaultBulkCopyType
-Microsoft SQL CE     |   Yes    |     Yes      |        No        | MultipleRows | SqlCeTools.DefaultBulkCopyType
-SQLite               |   Yes    |     Yes      |        No        | MultipleRows | SQLiteTools.DefaultBulkCopyType
-Microsoft SQL Server |   Yes    |     Yes      |       Yes        | ProviderSpecific | SqlServerTools.DefaultBulkCopyType
-Sybase ASE           |   Yes    |     Yes      |        Yes (using native provider. Also [see](https://stackoverflow.com/questions/57675379))        | MultipleRows | SybaseTools.DefaultBulkCopyType
-ClickHouse           |   Yes    |      Yes      |        Yes (except MySqlConnector)        | ProviderSpecific | ClickHouseTools.DefaultBulkCopyType
+Microsoft Access     |   Yes    |      No      |        No        | MultipleRows | `AccessOptions.Default`
+IBM DB2 (LUW, zOS)   |   Yes    |     Yes      |       Yes (will fallback to `MultipleRows` if called in transaction)        | MultipleRows | `DB2Options.Default`
+Firebird             |   Yes    |     Yes      |        No        | MultipleRows | `FirebirdOptions.Default`
+IBM Informix         |   Yes    |      No      |        Yes (when using IDS provider for DB2 or Informix. Will fallback to `MultipleRows` if called in transaction)        | ProviderSpecific | `InformixOptions.Default`
+MySql / MariaDB      |   Yes    |     Yes      |        Yes       | MultipleRows | `MySqlOptions.Default`
+Oracle               |   Yes    |     Yes      |       Yes        | MultipleRows | `OracleOptions.Default`
+PostgreSQL           |   Yes    |     Yes      |       Yes (read important notes below)       | MultipleRows | `PostgreSQLOptions.Default`
+SAP HANA             |   Yes    |      No      |       Yes        | MultipleRows | `SapHanaOptions.Default` (native provider only; the ODBC provider always uses `RowByRow`)
+Microsoft SQL CE     |   Yes    |     Yes      |        No        | MultipleRows | `SqlCeOptions.Default`
+SQLite               |   Yes    |     Yes      |        No        | MultipleRows | `SQLiteOptions.Default`
+Microsoft SQL Server |   Yes    |     Yes      |       Yes        | ProviderSpecific | `SqlServerOptions.Default`
+Sybase ASE           |   Yes    |     Yes      |        Yes (using native provider. Also [see](https://stackoverflow.com/questions/57675379))        | MultipleRows | `SybaseOptions.Default`
+ClickHouse           |   Yes    |      Yes      |        Yes (except MySqlConnector)        | ProviderSpecific | `ClickHouseOptions.Default`
 
 Note that when using the provider-specific insert method, only some providers support asynchronous operation; other providers will silently fall back to a synchronous operation.
 

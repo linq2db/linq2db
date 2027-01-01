@@ -9,7 +9,7 @@ namespace LinqToDB.Data
 	{
 		/// <summary>
 		/// LINQ To DB will select copy method based on current provider.
-		/// Default method usually set at [PROVIDER_NAME_HERE]Tools.DefaultBulkCopyType.
+		/// Default method usually set at [PROVIDER_NAME_HERE]Options.Default.BulkCopyType.
 		/// </summary>
 		Default = 0,
 		/// <summary>
