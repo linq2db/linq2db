@@ -238,10 +238,18 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		{
 			return element.Operation switch
 			{
-				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", element.Expr),
+				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", UnsignedOperand()),
 				SqlUnaryOperation.Negation        => new SqlFunction(element.Type, "negate", element.Expr),
 				_                                 => base.ConvertSqlUnaryExpression(element),
 			};
+
+			// toUInt64 / toUInt32 keep the bits of a negative value
+			ISqlExpression UnsignedOperand()
+			{
+				return ReadsSignedStorage(element.Expr)
+					? Factory.Cast(element.Expr, Factory.GetDbDataType(element.SystemType!.ToUnderlying()), true)
+					: element.Expr;
+			}
 		}
 
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)

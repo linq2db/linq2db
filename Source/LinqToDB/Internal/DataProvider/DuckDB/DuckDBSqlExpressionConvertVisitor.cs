@@ -45,6 +45,26 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		}
 
 		/// <summary>
+		/// <c>~</c> of an unsigned member stored as a signed integer is signed. Masked in a wider type, because
+		/// <c>CAST</c> refuses to turn a negative value into an unsigned one.
+		/// </summary>
+		public override ISqlExpression ConvertSqlUnaryExpression(SqlUnaryExpression element)
+		{
+			var systemType = element.SystemType?.ToUnderlying();
+
+			if (element.Operation is not SqlUnaryOperation.BitwiseNegation
+				|| (systemType != typeof(uint) && systemType != typeof(ulong))
+				|| !ReadsSignedStorage(element.Expr))
+			{
+				return base.ConvertSqlUnaryExpression(element);
+			}
+
+			var mask = Factory.Value(Factory.GetDbDataType(typeof(ulong)), systemType == typeof(uint) ? uint.MaxValue : ulong.MaxValue);
+
+			return new SqlExpression(element.Type, "CAST(~CAST({0} AS HUGEINT) & {1} AS {2})", Precedence.Primary, ParametersNullabilityType.IfAnyParameterNullable, element.Expr, mask, new SqlDataType(Factory.GetDbDataType(systemType)));
+		}
+
+		/// <summary>
 		/// <c>//</c>, DuckDB's integer division - its <c>/</c> produces a double even between two integers.
 		/// </summary>
 		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)

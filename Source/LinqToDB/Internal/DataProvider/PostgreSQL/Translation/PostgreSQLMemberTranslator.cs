@@ -430,6 +430,8 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => true;
+
 			protected override Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString, bool isNullableResult, bool withoutSeparator)
 			{
 				var builder = new AggregateFunctionBuilder()

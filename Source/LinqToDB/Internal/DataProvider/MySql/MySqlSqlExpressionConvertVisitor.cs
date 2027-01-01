@@ -15,6 +15,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 		}
 
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		protected override bool CoalesceMixesNumberAndText       => true;
 
 		/// <summary>
 		/// <c>DIV</c>, because MySQL's <c>/</c> is a decimal division even between two integers.

@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -320,6 +321,9 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			// the '' beside a number is converted to a number
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => itemType.IsNumberType;
+
 			protected override Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString, bool isNullableResult, bool withoutSeparator)
 			{
 				var builder = new AggregateFunctionBuilder()

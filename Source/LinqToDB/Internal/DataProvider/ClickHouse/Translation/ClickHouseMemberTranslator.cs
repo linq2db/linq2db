@@ -325,6 +325,9 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			// the '' is cast to the type of the item
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => itemType == typeof(decimal);
+
 			static readonly bool[] OneArgumentNullability = new[] { true };
 			static readonly bool[] TwoArgumentNullability = new[] { true, true };
 

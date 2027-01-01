@@ -608,7 +608,8 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 				StringBuilder
 					.Append(name)
 					.Append('(');
-				BuildExpression(value);
+				// a sub-query needs brackets of its own here
+				BuildExpression(value, true, false);
 
 				if (dataType.DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256)
 				{

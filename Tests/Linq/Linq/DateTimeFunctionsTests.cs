@@ -1625,6 +1625,18 @@ namespace Tests.Linq
 					from t in db.Types select Sql.AsSql(t.DateTimeValue.AddSeconds(-35)).Second);
 		}
 
+		// SAP HANA adds milliseconds as a fraction of a second, which an integer division by 1000 would drop
+		[Test]
+		public void AddMillisecondsKeepsTheFractionOfASecond([IncludeDataSources(true, TestProvName.AllSapHana)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.Select(t => Sql.AsSql(t.DateTimeValue.AddMilliseconds(1500)));
+
+			AssertQuery(query, new CustomDateTimeComparer());
+		}
+
 		[Test]
 		public void AddMilliseconds([DataSources(TestProvName.AllInformix, TestProvName.AllNativeAccess, TestProvName.AllSapHana, TestProvName.AllMySql)]
 			string context)
@@ -2230,7 +2242,8 @@ namespace Tests.Linq
 				}
 			}
 
-		// the millisecond count of a span past 2^31 ms compares on the server without overflowing
+		// the millisecond count of a span past 2^31 ms compares on the server without overflowing (SAP HANA alone divides
+		// the count, and casts the integer quotient)
 		[Test]
 		public void DateDiffMillisecondOfLongSpanInPredicate([IncludeDataSources(true, TestProvName.AllSapHana)] string context)
 		{

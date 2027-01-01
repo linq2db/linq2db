@@ -20,6 +20,8 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 		}
 
+		protected override bool HasDecimalBitwiseOperators => true;
+
 		// A zone-less literal beside a TIMESTAMP WITH TIME ZONE column is converted in the session's zone (and a DateTime one is first
 		// moved by ToUniversalTime), so the default of a DateTime mapped to DateTimeOffset is written with its offset.
 		public override ISqlExpression ConvertDefaultValue(SqlDefaultValueExpression expression)
@@ -393,6 +395,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		// Oracle's `||` auto-coerces non-string operands — explicit CAST is redundant.
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		protected override bool CoalesceMixesNumberAndText       => true;
 
 		public override ISqlExpression ConvertConcat(SqlConcatExpression element)
 		{

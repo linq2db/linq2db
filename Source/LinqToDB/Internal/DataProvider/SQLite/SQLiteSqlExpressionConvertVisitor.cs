@@ -18,6 +18,7 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 		protected override bool ConcatRequiresExplicitStringCast => false;
 		// a ulong is stored as INTEGER, which divides as an integer
 		protected override bool DividesUnsignedNatively          => true;
+		protected override bool CoalesceMixesNumberAndText       => true;
 
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;

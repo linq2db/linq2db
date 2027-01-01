@@ -18,6 +18,30 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		protected override bool ConcatRequiresExplicitStringCast => false;
 
 		/// <summary>
+		/// <c>DIV</c> for a <see cref="ulong"/>: a <c>numeric</c> division rounds a large quotient to a whole number before
+		/// the base's <c>FLOOR</c> sees it.
+		/// </summary>
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
+		{
+			// DIV takes no floating-point argument
+			if (type.SystemType.ToUnderlying() != typeof(ulong) || ReadsStorage(dividend, IsFloating) || ReadsStorage(divisor, IsFloating))
+				return base.IntegerDivide(type, dividend, divisor);
+
+			return Factory.Function(type, "DIV", ParametersNullabilityType.IfAnyParameterNullable, dividend, divisor);
+
+			static bool IsFloating(DbDataType storage) => storage.DataType is DataType.Double or DataType.Single;
+		}
+
+		/// <summary>
+		/// <c>SUM</c> of a <c>bigint</c> is <c>numeric</c>, as an aggregate and as a window function.
+		/// </summary>
+		protected override bool IsNonIntegerAggregate(ISqlExpression aggregate)
+		{
+			return aggregate is SqlExtendedFunction { FunctionName: "SUM" or "Sum" } or SqlFunction { IsAggregate: true, Name: "SUM" or "Sum" }
+				&& aggregate.SystemType?.ToUnderlying() == typeof(long);
+		}
+
+		/// <summary>
 		/// The elapsed time itself, as a native <c>interval</c>: PostgreSQL subtracts two date/time values into one
 		/// directly, and <c>TimeSpan</c> is already mapped to it, so the value needs no decomposition on either side.
 		/// </summary>

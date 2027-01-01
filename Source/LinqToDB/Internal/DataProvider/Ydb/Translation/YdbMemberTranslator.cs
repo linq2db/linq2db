@@ -40,6 +40,8 @@ namespace LinqToDB.Internal.DataProvider.Ydb.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => true;
+
 			public override ISqlExpression? TranslatePadLeft(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression padding, ISqlExpression? paddingChar)
 			{
 				var factory = translationContext.ExpressionFactory;
@@ -382,9 +384,17 @@ namespace LinqToDB.Internal.DataProvider.Ydb.Translation
 					var stringType    = factory.GetDbDataType(typeof(string));
 
 					// AsList needs one common item type ("Cannot infer common type for Utf8 and Int32"), so a non-string
-					// item of string.Join(sep, object[]) is converted to text first
+					// item of string.Join(sep, object[]) is converted to text first, inside its COALESCE(item, '')
 					var items = values
-						.Select(v => v.SystemType?.ToUnderlying() == typeof(string) ? v : factory.Cast(v, stringType))
+						.Select(v => v switch
+						{
+							_ when v.SystemType?.ToUnderlying() == typeof(string)
+								=> v,
+							SqlCoalesceExpression { Expressions: [var item, SqlValue { Value: "" }] }
+								=> factory.Coalesce(factory.Cast(item, stringType), factory.Value(stringType, string.Empty)),
+							_
+								=> factory.Cast(v, stringType),
+						})
 						.ToArray();
 
 					var param = factory.Function(arrayDataType, "AsList", items);

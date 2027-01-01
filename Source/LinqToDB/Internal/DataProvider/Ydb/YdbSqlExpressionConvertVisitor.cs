@@ -322,6 +322,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				return BitCast(negation, resultType);
 			}
 
+			// an unsigned member stored as a signed type
+			if (element.Operation is SqlUnaryOperation.BitwiseNegation
+				&& element.SystemType?.ToUnderlying() is { IsIntegerType: true, IsSignedIntegerType: false } type)
+			{
+				var unsignedOperand = UnsignedTypedOperand(element.Expr, Factory.GetDbDataType(type).WithSystemType(element.SystemType!));
+
+				if (!ReferenceEquals(unsignedOperand, element.Expr))
+					return new SqlUnaryExpression(element.Type, unsignedOperand, element.Operation, element.Precedence);
+			}
+
 			return base.ConvertSqlUnaryExpression(element);
 		}
 
@@ -386,9 +396,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (operand is SqlValue)
 				return operand;
 
-			return QueryHelper.GetDbDataType(operand, MappingSchema).DataType is DataType.Byte or DataType.UInt16 or DataType.UInt32 or DataType.UInt64
-				? operand
-				: Factory.Cast(operand, resultDbType, true);
+			return (QueryHelper.GetDbDataType(operand, MappingSchema).DataType, resultDbType.SystemType.ToUnderlying()) switch
+			{
+				// an operator over members stored as a signed type is computed in that type, whatever its own type says
+				(DataType.UInt32 or DataType.UInt64, var type) when ReadsSignedStorage(operand) => BitCast(operand, type),
+				(DataType.Byte or DataType.UInt16 or DataType.UInt32 or DataType.UInt64, _)     => operand,
+				// an unsigned value stored in the signed type of its width can be negative there, which a CAST turns into NULL
+				(DataType.Int64, var type) when type == typeof(ulong) => BitCast(operand, type),
+				(DataType.Int32, var type) when type == typeof(uint)  => BitCast(operand, type),
+				_                                                     => Factory.Cast(operand, resultDbType, true),
+			};
 		}
 
 		// Cast a Decimal operand to Double when the other operand is floating-point, so YQL accepts the

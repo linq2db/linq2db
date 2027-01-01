@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -572,7 +573,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6200")]
-		// DuckDB and PostgreSQL: native CONCAT_WS is typed as its first (int) item and fails to materialize; SQLite (|| path) is the control
+		// DuckDB and PostgreSQL: the result of the native CONCAT_WS is text, not the type of its first (int) item; SQLite (|| path) is the control
 		public void StringJoinObjectItemsFirstItemNotString([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -660,19 +661,19 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
-		[ActiveIssue(6492, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column 'Expr1000' value failed", Details = "the joined string '1,1' fails to map (FormatException on column Expr1000); measured on CI: Access LibRed")]
-		[ActiveIssue(6492, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "joined string of a nullable non-string item", Details = "NULL Value1 is replaced by 0 instead of an empty string; measured on SqlCe")]
-		[ActiveIssue(6492, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string '' to INT32", Details = "Coalesce(Value1, '') is typed as INT32; measured on DuckDB")]
-		[ActiveIssue(6492, Configuration = ProviderName.PostgreSQL18, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid input syntax for type integer", Details = "Coalesce(Value1, '') is typed as integer; measured on PostgreSQL 18")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6492")]
-		// The '' replacing a NULL item takes the item's type: SqlCe, DuckDB, PostgreSQL 18 and Access LibRed fail here; SQLite and native Access are reported affected but pass
-		public void StringJoinNullableNonStringItem([IncludeDataSources(true, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDuckDB, ProviderName.PostgreSQL18)] string context)
+		// the '' that replaces a NULL item is text, so the item is converted to text too: beside a number the server read it as 0 or refused it
+		public void StringJoinNullableNonStringItem([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
+			// Sybase reads '' as one space, Oracle as NULL
+			var empty       = context.IsAnyOf(TestProvName.AllSybase) ? " " : "";
+			var emptySingle = context.IsAnyOf(TestProvName.AllOracle) ? null : empty;
+
 			// built explicitly: on .NET Framework, String.Join(string, object[]) returns "" when the first item is null
 			var expected = Parent
-				.Select(static p => $"{p.Value1},{p.ParentID}")
+				.Select(p => $"{p.Value1?.ToString(CultureInfo.InvariantCulture) ?? empty},{p.ParentID}")
 				.ToList();
 
 			var query = db.Parent
@@ -681,6 +682,252 @@ namespace Tests.Linq
 			query
 				.ToList()
 				.ShouldBe(expected, ignoreOrder: true, "joined string of a nullable non-string item");
+
+			var expectedLast = Parent
+				.Select(p => $"{p.ParentID},{p.Value1?.ToString(CultureInfo.InvariantCulture) ?? empty}")
+				.ToList();
+
+			var last = db.Parent
+				.Select(p => Sql.AsSql(string.Join(",", new object?[] { p.ParentID, p.Value1 })));
+
+			last
+				.ToList()
+				.ShouldBe(expectedLast, ignoreOrder: true, "joined string ending with a nullable non-string item");
+
+			var expectedSingle = Parent
+				.Select(p => p.Value1?.ToString(CultureInfo.InvariantCulture) ?? emptySingle)
+				.ToList();
+
+			var single = db.Parent
+				.Select(p => Sql.AsSql(string.Join(",", new object?[] { p.Value1 })));
+
+			single
+				.ToList()
+				.ShouldBe(expectedSingle, ignoreOrder: true, "joined string of a single nullable non-string item");
+
+			// the item's own ?? and the one that replaces NULL become one COALESCE of three
+			var expectedCoalesced = Parent
+				.Select(p => $"{(p.Value1 ?? (p.ParentID > 4 ? null : (int?)p.ParentID))?.ToString(CultureInfo.InvariantCulture) ?? empty},{p.ParentID}")
+				.ToList();
+
+			var coalesced = db.Parent
+				.Select(p => Sql.AsSql(string.Join(",", new object?[] { p.Value1 ?? (p.ParentID > 4 ? null : (int?)p.ParentID), p.ParentID })));
+
+			coalesced
+				.ToList()
+				.ShouldBe(expectedCoalesced, ignoreOrder: true, "joined string of a nullable ?? item");
+		}
+
+		// the only item is a scalar sub-query, which these providers type as a number
+		[Test]
+		public void StringJoinSingleSubQueryItem([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => Sql.AsSql(string.Join(",", new object?[] { db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID > 20)
+					.OrderBy(c => c.ChildID)
+					.Select(c => (int?)c.ChildID)
+					.FirstOrDefault() })));
+
+			var expected = Parent
+				.Select(p => Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID > 20)
+					.OrderBy(c => c.ChildID)
+					.Select(c => c.ChildID.ToString(CultureInfo.InvariantCulture))
+					.FirstOrDefault() ?? "")
+				.ToList();
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		sealed class SingleItemTable
+		{
+			[PrimaryKey] public int      Id { get; set; }
+			[Column]     public double   D  { get; set; }
+			[Column]     public double?  DN { get; set; }
+			[Column]     public decimal? MN { get; set; }
+			[Column]     public Guid     G  { get; set; }
+			[Column]     public Guid?    GN { get; set; }
+			[Column]     public bool     B  { get; set; }
+		}
+
+		// servers format these types in their own way, so the only item is read as its type and formatted on the client
+		[Test]
+		public void StringJoinSingleNonIntegerItem([DataSources] string context)
+		{
+			var guid = new Guid("bc7b663d-0fde-4327-8f92-5d8cc3a11d11");
+			var row  = new SingleItemTable { Id = 1, D = 1234567.5, DN = 1234567.5, MN = 12.5m, G = guid, GN = guid, B = true };
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([row]);
+
+			var result = tb
+				.Select(t => new
+				{
+					D  = Sql.AsSql(string.Join(",", new object?[] { t.D })),
+					DN = Sql.AsSql(string.Join(",", new object?[] { t.DN })),
+					MN = Sql.AsSql(string.Join(",", new object?[] { t.MN })),
+					G  = Sql.AsSql(string.Join(",", new object?[] { t.G })),
+					GN = Sql.AsSql(string.Join(",", new object?[] { t.GN })),
+					B  = Sql.AsSql(string.Join(",", new object?[] { t.B })),
+				})
+				.Single();
+
+			// the scale of the column decides how many zeros follow
+			var mn = decimal.Parse(result.MN, CultureInfo.InvariantCulture);
+
+			result.D.ShouldBe("1234567.5");
+			result.DN.ShouldBe("1234567.5");
+			mn.ShouldBe(12.5m);
+			result.G.ShouldBe(guid.ToString());
+			result.GN.ShouldBe(guid.ToString());
+			result.B.ShouldBe("True");
+		}
+
+		enum MappedItem { None = 0, One = 1 }
+
+		sealed class PlusHundredConverter() : ValueConverter<int?, int?>(v => v + 100, v => v - 100, false);
+
+		sealed class SingleMappedItemTable
+		{
+			[PrimaryKey]                                                           public int         Id { get; set; }
+			[Column]                                                               public MappedItem? E  { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(PlusHundredConverter))] public int?        C  { get; set; }
+		}
+
+		// the stored number of an enum or a converted value is not its text, so it is not cast to text on the server
+		// (PostgreSQL, YDB and Sybase refuse the '' beside such an item)
+		[Test]
+		public void StringJoinSingleMappedItem([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new SingleMappedItemTable { Id = 1, E = MappedItem.One, C = 5 }]);
+
+			// one item per query: DuckDB converts a '' that two columns share before it looks at the items, and refuses it
+			tb
+				.Select(t => Sql.AsSql(string.Join(",", new object?[] { t.E })))
+				.Single()
+				.ShouldBe("One");
+
+			tb
+				.Select(t => Sql.AsSql(string.Join(",", new object?[] { t.C })))
+				.Single()
+				.ShouldBe("5");
+		}
+
+		[Table("NonIntegerStoredItemTable")]
+		sealed class NonIntegerStoredItemTable
+		{
+			[PrimaryKey]                                                     public int    Id { get; set; }
+			[Column(DataType = DataType.Double)]                             public int?   D  { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public int?   M  { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public sbyte? S  { get; set; }
+		}
+
+		// seeds the table: several providers refuse to write an int value to a double parameter
+		[Table("NonIntegerStoredItemTable")]
+		sealed class NonIntegerStoredItemSource
+		{
+			[PrimaryKey]                        public int      Id { get; set; }
+			[Column]                            public double?  D  { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal? M  { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal? S  { get; set; }
+		}
+
+		// the server writes the text of the stored type, 5.0 or 5.00, which is not the text of an int
+		[Test]
+		public void StringJoinSingleIntegerInNonIntegerColumn([DataSources] string context)
+		{
+			// Sybase reads '' as one space, Oracle as NULL
+			var empty = context.IsAnyOf(TestProvName.AllSybase) ? " " : context.IsAnyOf(TestProvName.AllOracle) ? null : "";
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<NonIntegerStoredItemSource>(
+			[
+				new() { Id = 1, D = 5,    M = 7,    S = -3   },
+				new() { Id = 2, D = null, M = null, S = null },
+			]);
+
+			var rows = db.GetTable<NonIntegerStoredItemTable>()
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					D = Sql.AsSql(string.Join(",", new object?[] { t.D })),
+					M = Sql.AsSql(string.Join(",", new object?[] { t.M })),
+					S = Sql.AsSql(string.Join(",", new object?[] { t.S })),
+				})
+				.ToArray();
+
+			rows[0].D.ShouldBe("5");
+			rows[0].M.ShouldBe("7");
+			rows[0].S.ShouldBe("-3");
+			rows[1].D.ShouldBe(empty);
+			rows[1].M.ShouldBe(empty);
+			rows[1].S.ShouldBe(empty);
+		}
+
+		[Table("LargeDecimalStoredItemTable")]
+		sealed class LargeDecimalStoredItemTable
+		{
+			[PrimaryKey]                                          public int    Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 20)] public ulong? U  { get; set; }
+		}
+
+		[Table("LargeDecimalStoredItemTable")]
+		sealed class LargeDecimalStoredItemSource
+		{
+			[PrimaryKey]                        public int      Id { get; set; }
+			[Column(Precision = 20, Scale = 0)] public decimal? U  { get; set; }
+		}
+
+		// a cast to the server's decimal type would lose or refuse the digits above its default precision (these servers have a
+		// DECIMAL(20), SQLite and Access do not)
+		[Test]
+		public void StringJoinSingleLargeUnsignedInDecimalColumn([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new LargeDecimalStoredItemSource { Id = 1, U = 12345678901234567890m }]);
+
+			db.GetTable<LargeDecimalStoredItemTable>()
+				.Select(t => Sql.AsSql(string.Join(",", new object?[] { t.U })))
+				.Single()
+				.ShouldBe("12345678901234567890");
+		}
+
+		sealed class NationalCharItemTable
+		{
+			[PrimaryKey]                                        public int     Id { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 1)]  public char?   C  { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 50)] public string? N  { get; set; }
+		}
+
+		// Oracle does not mix VARCHAR2 and NVARCHAR2 in the CASE that skips a NULL item, so its '' keeps the character set of the
+		// first item, although the C# type of that item is not string (SQLite has no such rule)
+		[Test]
+		public void StringJoinNationalCharFirstItem([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<NationalCharItemTable>(
+			[
+				new() { Id = 1, C = 'a',  N = "b" },
+				new() { Id = 2, C = null, N = "c" },
+			]);
+
+			tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(string.Join(",", new object?[] { t.C, t.N })))
+				.ToArray()
+				.ShouldBe(["a,b", ",c"]);
+
+			tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(string.Join(",", new object?[] { t.C, t.N }.Where(x => x != null))))
+				.ToArray()
+				.ShouldBe(["a,b", "c"]);
 		}
 
 		#region Issue 5984
@@ -792,6 +1039,19 @@ namespace Tests.Linq
 				.ToArray();
 
 			result.ShouldBe(["10,a,1"]);
+		}
+
+		// YDB joins a list, whose items need one type; without a NULL item there is no COALESCE that would cast them (SQLite is the control)
+		[Test]
+		public void StringJoinOverFilteredMixedItemTypes([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(JoinProbeData);
+
+			tb
+				.Select(e => Sql.AsSql(string.Join(",", new object?[] { e.Value1, e.Name, e.Id }.Where(x => x != null))))
+				.ToArray()
+				.ShouldBe(["10,a,1"]);
 		}
 	}
 }
