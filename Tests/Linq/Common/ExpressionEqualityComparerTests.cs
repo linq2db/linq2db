@@ -153,6 +153,27 @@ namespace Tests.Common
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void NestedDeclarationsDoNotOutliveTheirScope([Values] bool declareInLambda)
+		{
+			var x = Expression.Parameter(typeof(int), "x");
+			var y = Expression.Parameter(typeof(int), "y");
+			var z = Expression.Parameter(typeof(int), "z");
+
+			// The first tree redeclares its outer parameter in the nested scope, the second one declares another variable.
+			var first  = Expression.Lambda<Func<int, int>>(Expression.Add(Nested(x), x), x);
+			var second = Expression.Lambda<Func<int, int>>(Expression.Add(Nested(z), y), y);
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBeTrue();
+			ExpressionEqualityComparer.Instance.Equals(second, first)
+				.ShouldBeTrue();
+
+			Expression Nested(ParameterExpression variable) => declareInLambda
+				? Expression.Invoke(Expression.Lambda<Func<int, int>>(variable, variable), Expression.Constant(0))
+				: Expression.Block([variable], variable);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
 		public void BlockDistinguishesFreeAndBoundParameters([Values] bool readFree)
 		{
 			var local      = Expression.Variable(typeof(int), "x");
