@@ -57,25 +57,32 @@ namespace Tests.Infrastructure
 			=> (IIdentifierService)((IInfrastructure<IServiceProvider>)db.DataProvider)
 				.Instance.GetService(typeof(IIdentifierService))!;
 
+		// The longest alias linq2db sends: one that fits is not truncated, so it reaches the declared limit itself.
 		static int DeclaredLimit(DataConnection db)
-			=> IdentifiersHelper.TruncateIdentifier(IdentifierService(db), IdentifierKind.Alias, new string('a', 1024)).Length;
+		{
+			const int length = 1024;
+
+			IdentifierService(db)
+				.IsFit(IdentifierKind.Alias, new string('a', length), out var sizeDecrement)
+				.ShouldBeFalse();
+
+			return length - sizeDecrement!.Value;
+		}
 
 		[Test]
-		public void TruncatedAliasSurvivesRoundTrip([DataSources(false)] string context)
+		public void LongestAliasSurvivesRoundTrip([DataSources(false)] string context)
 		{
-			// The safety-critical invariant: whatever linq2db produces after truncating an over-long
-			// alias has to come back from the server unchanged. If the server shortens it further, the
-			// truncated names can still collide - which is exactly how two aliases became one on
-			// PostgreSQL. Asking the service for the alias kind also covers the providers whose alias
-			// cap differs from their object-name cap.
+			// The safety-critical invariant: the longest alias linq2db sends has to come back from the
+			// server unchanged. If the server shortens it, two names can still collide - which is exactly
+			// how two aliases became one on PostgreSQL. Asking the service for the alias kind also covers
+			// the providers whose alias cap differs from their object-name cap.
 			using var db = (DataConnection)GetDataContext(context);
 
-			var service   = IdentifierService(db);
-			var truncated = IdentifiersHelper.TruncateIdentifier(service, IdentifierKind.Alias, new string('a', 1024));
-			var reported  = RoundTrip(db, truncated.Length);
+			var limit    = DeclaredLimit(db);
+			var reported = RoundTrip(db, limit);
 
-			reported.ShouldNotBeNull($"{context} rejected the {truncated.Length} character alias linq2db truncates to.");
-			reported.ShouldBe(truncated.Length, $"{context} stored linq2db's {truncated.Length} character alias as {reported} characters, so the declared limit is too high.");
+			reported.ShouldNotBeNull($"{context} rejected an alias of the {limit} characters linq2db declares as its limit.");
+			reported.ShouldBe(limit, $"{context} stored a {limit} character alias as {reported} characters, so the declared limit is too high.");
 		}
 
 		[Test]

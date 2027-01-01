@@ -951,10 +951,7 @@ namespace Tests.Linq
 			sql.ShouldContain(aliasBase);
 			sql.ShouldContain(aliasBase + "_1");
 
-			query
-				.ToList()
-				.Count
-				.ShouldBe(Parent.Count());
+			AssertQuery(query);
 		}
 
 		static IIdentifierService GetIdentifierService(IDataContext db)
