@@ -281,16 +281,18 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_traverseMap[traversed] = newPlaceholder;
 
-			_columnFields.Add((bodyPlaceholder, newPlaceholder));
+			_columnFields.Add((ToSourceLevel(bodyPlaceholder), newPlaceholder));
 
 			return newPlaceholder;
 		}
 
 		// A column can be read through a derived type, its base class, an override or an interface, and one member can stand for
 		// different columns. Two reads are therefore one field of the CTE when they read the same SQL column at the same level of
-		// the body, whatever members they name.
+		// the body, whatever members they name. Only plain columns qualify: two equal expressions can be two values, as random() is.
 		SqlPlaceholderExpression? FindColumnField(SqlPlaceholderExpression placeholder)
 		{
+			placeholder = ToSourceLevel(placeholder);
+
 			if (QueryHelper.GetUnderlyingExpression(placeholder.Sql) is SqlFieldBase)
 			{
 				foreach (var (column, field) in _columnFields)
@@ -301,6 +303,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return null;
+		}
+
+		// A column of a sub-query is the value the sub-query selects, so one value can be read inside a sub-query and above it:
+		// under a Where after LoadWith the collection reads its key inside, and the row reads the column above. Both are followed
+		// down to the same level. A column of a query this one does not select from is an outer value and is left as it is.
+		static SqlPlaceholderExpression ToSourceLevel(SqlPlaceholderExpression placeholder)
+		{
+			while (placeholder is { SelectQuery: { } query, Sql: SqlColumn { Parent: { HasSetOperators: false } subQuery } column }
+				&& QueryHelper.EnumerateLevelSources(query).Any(t => t.Source == subQuery))
+			{
+				placeholder = placeholder
+					.WithSql(column.Expression)
+					.WithSelectQuery(subQuery);
+			}
+
+			return placeholder;
 		}
 
 		bool GetPlaceholderBaseExpression(SqlPlaceholderExpression placeholder, [NotNullWhen(true)] out Expression? baseExpression)

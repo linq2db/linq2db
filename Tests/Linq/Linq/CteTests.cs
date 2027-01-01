@@ -2580,6 +2580,19 @@ namespace Tests.Linq
 				.ToArray();
 		}
 
+		static string[] DeclaredCteFields<T>(IQueryable<T> query)
+		{
+			return query
+				.GetStatement()
+				.ShouldBeAssignableTo<SqlStatementWithQueryBase>()!
+				.With!
+				.Clauses
+				.ShouldHaveSingleItem()
+				.Fields
+				.Select(f => f.Name)
+				.ToArray();
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void EagerLoadCollectionThroughCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
 		{
@@ -2705,12 +2718,13 @@ namespace Tests.Linq
 			actual.ShouldBe(expected, ignoreOrder: true);
 		}
 
-		// KeyedQuery fails over any left-joined source that carries LoadWith, a plain table included (linq2db#6767), so it is
-		// left out, and so is Firebird 2.5: without window functions CteUnion falls back to KeyedQuery there
+		// KeyedQuery fails over any left-joined source that carries LoadWith, a plain table included (linq2db#6767).
+		// Firebird 2.5 is left out: without window functions CteUnion falls back to KeyedQuery there
+		[ThrowsWhen("strategy", typeof(InvalidOperationException), EagerLoadingStrategy.KeyedQuery, ErrorMessage = "Nullable object")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void CollectionOverLeftJoinedCte(
 			[CteContextSource(TestProvName.AllFirebirdLess3)] string context,
-			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -3428,6 +3442,87 @@ namespace Tests.Linq
 				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
 		}
 
+		[Table("Parent")]
+		public sealed class CteDerivedParentWithChildren : CteParentBase
+		{
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID))]
+			public List<Child> Children { get; set; } = null!;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverSubQueryWithLoadWithHasOneFieldPerMember([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			var saveQueries = new SaveQueriesInterceptor();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// a remote context takes no command interceptor
+			if (!context.IsRemote())
+				db.AddInterceptor(saveQueries);
+
+			var parents = db
+				.GetTable<CteDerivedParentWithChildren>()
+				.LoadWith(p => p.Children);
+
+			// the collection reads its key inside the sub-query, and the row reads the same column above it
+			var filteredCte = parents
+				.Where(p => p.ParentID < 3)
+				.AsCte();
+
+			var distinctCte = parents
+				.Distinct()
+				.AsCte();
+
+			var limitedCte = parents
+				.OrderBy(p => p.ParentID)
+				.Take(3)
+				.AsCte();
+
+			// CteUnion numbers the rows by the ordering of the CTE body when the query has none of its own (linq2db#6293)
+			var overLimited = limitedCte
+				.OrderBy(p => p.ParentID);
+
+			var limitedParents = Parent
+				.OrderBy(p => p.ParentID)
+				.Take(3);
+
+			AssertLoaded(filteredCte, Parent.Where(p => p.ParentID < 3));
+			AssertLoaded(distinctCte, Parent);
+			AssertLoaded(overLimited, limitedParents);
+
+			void AssertLoaded(IQueryable<CteDerivedParentWithChildren> query, IEnumerable<Parent> expectedParents)
+			{
+				var rows = query
+					.ToList();
+
+				// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+				var expected =
+					from p in expectedParents
+					select (p.ParentID, p.Value1, ExpectedChildIds(p.ParentID));
+
+				rows
+					.Select(p => (p.ParentID, p.Value1, ChildIds(p.Children)))
+					.ShouldBe(expected, ignoreOrder: true);
+
+				if (strategy != EagerLoadingStrategy.CteUnion)
+				{
+					DeclaredCteFields(query)
+						.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+				}
+				else if (!context.IsRemote())
+				{
+					// CteUnion declares the CTE in the command that loads the collections, and the query's own statement does not show it
+					saveQueries
+						.Queries
+						.ShouldNotBeEmpty();
+
+					saveQueries
+						.Queries
+						.ShouldAllBe(sql => !sql.Contains("ParentID_1"));
+				}
+			}
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void CteReadAsInterfaceHasOneFieldPerMember([CteContextSource] string context)
 		{
@@ -3863,6 +3958,29 @@ namespace Tests.Linq
 
 			var cte = parentsWithChildren
 				.Distinct()
+				.AsCte();
+
+			AssertQuery(cte.Where(r => r.ParentID > 0));
+		}
+
+		// DuckDB and PostgreSQL only: the query needs a lateral join, and most databases that have one refuse to group by an outer
+		// column alone. The rule under test does not depend on the provider
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteKeepsOuterGroupKeyOfNullExtendedRowApart([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL93Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the group key is the parent's own column, read inside a sub-query that gives no row for some parents
+			var cte =
+				(
+					from p in db.Parent
+					from g in db.Child
+						.Where(c => c.ParentID == p.ParentID && c.ChildID > 30)
+						.GroupBy(c => p.ParentID)
+						.Select(g => new { ParentID = (int?)g.Key, Count = (int?)g.Count() })
+						.DefaultIfEmpty()
+					select new { p.ParentID, GroupParentID = g.ParentID, g.Count }
+				)
 				.AsCte();
 
 			AssertQuery(cte.Where(r => r.ParentID > 0));
