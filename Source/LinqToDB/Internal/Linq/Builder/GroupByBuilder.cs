@@ -1053,7 +1053,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// key that cannot be split part by part is compared whole, as the equality does.
 			Expression KeyEqual(Expression groupKey, Expression rowKey)
 			{
-				if (Builder.CompareNulls is CompareNulls.LikeClr)
+				if (Builder.CompareNulls is CompareNulls.LikeClr || !CanKeyBeNull())
 					return ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
 
 				if (!MappingSchema.IsScalarType(rowKey.Type))
@@ -1071,6 +1071,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					return Expression.Equal(type == part.Type ? part : Expression.Convert(part, type), Expression.Constant(null, type));
 				}
+			}
+
+			bool CanKeyBeNull()
+			{
+				var nullability = new NullabilityContext(SubQuery.SelectQuery);
+
+				return SubQuery.SelectQuery.GroupBy.Items.Exists(item => item.CanBeNullable(nullability));
 			}
 
 			Expression? SplitKeyEqual(Expression groupKey, Expression rowKey)

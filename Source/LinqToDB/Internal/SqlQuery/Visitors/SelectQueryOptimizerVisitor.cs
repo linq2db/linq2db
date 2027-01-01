@@ -1195,6 +1195,59 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return false;
 		}
 
+		// A constant nobody reads, as the marker of a group that is always there, would keep GROUP BY from becoming DISTINCT.
+		void RemoveUnreadConstants(SelectQuery selectQuery)
+		{
+			var columns = selectQuery.Select.Columns;
+
+			if (columns.Count <= selectQuery.GroupBy.Items.Count)
+				return;
+
+			for (var i = columns.Count - 1; i >= 0; i--)
+			{
+				if (columns[i].Expression is SqlValue && GetUnreadReaders(columns[i]) is { } unread)
+				{
+					// A column above reads it, and is not read itself.
+					foreach (var column in unread)
+						column.Parent!.Select.Columns.Remove(column);
+				}
+			}
+
+			// The column with the columns that read it, or null when something else does.
+			List<SqlColumn>? GetUnreadReaders(SqlColumn start)
+			{
+				var unread = new List<SqlColumn> { start };
+
+				for (var i = 0; i < unread.Count; i++)
+				{
+					var column     = unread[i];
+					var references = 0;
+					var readers    = new List<SqlColumn>();
+					var isDerived  = false;
+
+					if (column.Parent is not { HasSetOperators: false } parent)
+						return null;
+
+					_rootElement.VisitAll(e =>
+					{
+						if (ReferenceEquals(e, column))
+							++references;
+						else if (e is SelectQuery query)
+							readers.AddRange(query.Select.Columns.Where(c => ReferenceEquals(c.Expression, column)));
+						else if (e is SqlTableSource source)
+							isDerived = isDerived || ReferenceEquals(source.Source, parent);
+					});
+
+					if (!isDerived || references != readers.Count)
+						return null;
+
+					unread.AddRange(readers);
+				}
+
+				return unread;
+			}
+		}
+
 		bool OptimizeGroupBy(SelectQuery selectQuery)
 		{
 			var isModified = false;
@@ -1246,6 +1299,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					if (selectQuery.HasGroupBy)
 					{
+						RemoveUnreadConstants(selectQuery);
+
 						var transformToDistinct = selectQuery.GroupBy.Items.Count == selectQuery.Select.Columns.Count
 							&& selectQuery.GroupBy.Items.TrueForAll(gi => selectQuery.Select.Columns.Exists(c => c.Expression.Equals(gi)));
 
@@ -1972,7 +2027,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							if (rnExpression != null)
 							{
 								// we can only optimize equals
-								if (predicate is not (SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } or SqlPredicate.IsNull))
+								if (predicate is not (SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } or SqlPredicate.IsNull)
+									&& !(predicate is SqlSearchCondition condition && QueryHelper.IsEqualityMatchingNulls(condition)))
 								{
 									return optimized;
 								}

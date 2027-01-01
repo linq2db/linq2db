@@ -288,33 +288,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (selectQuery.Select.Columns.Exists(c => QueryHelper.IsAggregationFunction(c.Expression)))
 				return false;
 
-			if (selectQuery.Where.SearchCondition.Predicates.Exists(p => p is SqlSearchCondition condition && !IsEqualityMatchingNulls(condition)))
+			if (selectQuery.Where.SearchCondition.Predicates.Exists(p => p is SqlSearchCondition condition && !QueryHelper.IsEqualityMatchingNulls(condition)))
 				return false;
 
 			if (QueryHelper.IsDependsOnOuterSources(selectQuery, elementsToIgnore : new[] { selectQuery.Where }))
 				return false;
 
 			return true;
-		}
-
-		// `a = b OR a IS NULL AND b IS NULL`: with CompareNulls.LikeClr one predicate stands for it, and renders as the same SQL.
-		static bool IsEqualityMatchingNulls(SqlSearchCondition condition)
-		{
-			return condition is
-				{
-					IsOr      : true,
-					Predicates:
-					[
-						SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal,
-						SqlSearchCondition
-						{
-							IsAnd     : true,
-							Predicates: [SqlPredicate.IsNull { IsNot: false } isNull1, SqlPredicate.IsNull { IsNot: false } isNull2],
-						},
-					],
-				}
-				&& equal.Expr1.Equals(isNull1.Expr1, SqlExtensions.DefaultComparer)
-				&& equal.Expr2.Equals(isNull2.Expr1, SqlExtensions.DefaultComparer);
 		}
 
 		protected internal override IQueryElement VisitSqlSearchCondition(SqlSearchCondition element)
@@ -396,7 +376,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			// whether an outer join found a row, is read correctly.
 			if (predicate.IsNot
 				&& _currentSources != null
-				&& predicate.Expr1 is not SqlColumn { Expression: SqlValue }
+				&& !QueryHelper.IsConstant(predicate.Expr1)
 				&& QueryHelper.IsDependsOnOuterSources(predicate, currentSources: _currentSources))
 			{
 				SetInvalid(ErrorHelper.Oracle.Error_ColumnSubqueryShouldNotContainParentIsNotNull);

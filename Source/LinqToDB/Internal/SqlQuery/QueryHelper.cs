@@ -1724,6 +1724,26 @@ namespace LinqToDB.Internal.SqlQuery
 			return new SqlConcatExpression(preserveNull: true, parts.ToArray());
 		}
 
+		// `a = b OR a IS NULL AND b IS NULL`: with CompareNulls.LikeClr one predicate stands for it, and renders as the same SQL.
+		internal static bool IsEqualityMatchingNulls(SqlSearchCondition condition)
+		{
+			return condition is
+				{
+					IsOr      : true,
+					Predicates:
+					[
+						SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal,
+						SqlSearchCondition
+						{
+							IsAnd     : true,
+							Predicates: [SqlPredicate.IsNull { IsNot: false } isNull1, SqlPredicate.IsNull { IsNot: false } isNull2],
+						},
+					],
+				}
+				&& equal.Expr1.Equals(isNull1.Expr1, SqlExtensions.DefaultComparer)
+				&& equal.Expr2.Equals(isNull2.Expr1, SqlExtensions.DefaultComparer);
+		}
+
 		public static bool IsAggregationFunction(IQueryElement expr)
 		{
 			return expr switch

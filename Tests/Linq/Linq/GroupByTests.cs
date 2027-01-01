@@ -5478,7 +5478,7 @@ namespace Tests.Linq
 				.ShouldBe(expectedByPatient);
 		}
 
-		// The same int key by the strategies left out above, on SQLite as it is.
+		// The int key and the entity key by the strategies left out above, on SQLite as it is.
 		[Test]
 		[ActiveIssue(6699, Details = "The keyed strategy loads the group of a missing row without items, the union one reads its NULL key as an int.")]
 		public void OuterJoinedKeyGroupLoadsItsItemsByOtherStrategies(
@@ -5512,11 +5512,34 @@ namespace Tests.Linq
 				orderby g.Key
 				select new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) };
 
+			var entityKey =
+				from p in db.Person
+				from pt in db.Patient
+					.Where(pt => pt.PersonID == p.ID)
+					.DefaultIfEmpty()
+				group p by pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Items    = g.ToList(),
+				};
+
+			var expectedByPatient = Person
+				.GroupBy(p => Patient.Any(pt => pt.PersonID == p.ID) ? p.ID : (int?)null)
+				.Select(g => new { PersonID = g.Key, Ids = JoinIds(g.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID);
+
 			query
 				.ToList()
 				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
 				.OrderBy(r => r.Key)
 				.ShouldBe(expected);
+
+			entityKey
+				.ToList()
+				.Select(r => new { r.PersonID, Ids = JoinIds(r.Items.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
 		}
 
 		// The items are found by the whole key, as the aggregates are (GroupKeyFindsItsRowsByItsWholeValue). The builder writes
@@ -5744,6 +5767,91 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(query);
+		}
+
+		// The first row is read by a join on a row number where the provider has no LATERAL, by `=` with two IS NULL beside it too.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3, TestProvName.AllSybase)]
+		public void FirstReadsTheFirstRowOfANullKeyGroup([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseGuardGrouping(false));
+
+			var query =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					First = g
+						.OrderBy(p => p.ParentID)
+						.First(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// The loaded items don't need the column that tells a missing group. It would keep the grouping's query from becoming a
+		// SELECT DISTINCT, and SQL Server CE reads another group's rows beside the GROUP BY form (#6752).
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void AnyBesideTheItemsOfAGroup([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseGuardGrouping(false));
+
+			var query =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Any   = g.Any(p => p.ParentID > 5),
+					Items = g.ToList(),
+				};
+
+			var expected = Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new { g.Key, Any = g.Any(p => p.ParentID > 5), Ids = JoinIds(g.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key);
+
+			query
+				.ToList()
+				.Select(r => new { r.Key, r.Any, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		// A key that cannot be NULL is compared by `=` alone, which the keyed strategy writes as IN.
+		[Test]
+		public void KeyedQueryLoadsTheItemsOfANotNullKey([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery)
+				.UseGuardGrouping(false));
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Ids = JoinIds(g.Select(c => c.ChildID)) })
+				.OrderBy(r => r.Key);
+
+			query
+				.ToList()
+				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(c => c.ChildID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
 		}
 
 		// A subquery over the group finds the rows of a NULL key too. The builder writes that correlation, so SQLite is enough.
@@ -6230,6 +6338,46 @@ namespace Tests.Linq
 				.ShouldBe(expected.Where(r => r.Any).Select(r => r.ParentID));
 		}
 
+		// One more query between: without LATERAL or a window function its columns are read by subqueries, the key and the one that
+		// tells a missing group among them. Oracle 12 and later read a constant of an outer-joined query as NULL below an APPLY with
+		// a row limit, by their choice of the plan, and find no group then.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void MissingGroupOfALimitedQueryHasNoRows([DataSources(TestProvName.AllOracle12Plus)] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Person
+				from q in
+				(
+					from x in db.Person
+					from g in db.Parent
+						.GroupBy(y => y.Value1)
+						.Where(g => g.Key == x.ID)
+						.DefaultIfEmpty()
+					select new { x.ID, Group = g }
+				)
+				.Where(q => q.ID == p.ID)
+				.Take(1)
+				.DefaultIfEmpty()
+				select new
+				{
+					p.ID,
+					Any = q.Group.Any(x => x.ParentID > 0),
+				};
+
+			var expected = Person
+				.Select(p => new { p.ID, Any = Parent.Any(x => x.Value1 == p.ID) })
+				.OrderBy(r => r.ID);
+
+			query
+				.ToList()
+				.OrderBy(r => r.ID)
+				.ShouldBe(expected);
+		}
+
 		// The same for items loaded from a missing group.
 		[Test]
 		public void MissingGroupLoadsNoItems([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
@@ -6239,7 +6387,8 @@ namespace Tests.Linq
 			CheckItemsOfMissingGroup(db);
 		}
 
-		// The other strategies read the group through a CTE or by its keys. The builder writes both, so SQLite is enough.
+		// The other strategies read the group through a CTE or by its keys. The builder writes both, so SQLite is enough. The keyed
+		// one takes only the limited query and loads the other as the default strategy does.
 		[Test]
 		public void MissingGroupLoadsNoItemsByOtherStrategies(
 			[IncludeDataSources(TestProvName.AllSQLite)]                             string               context,
@@ -6251,6 +6400,38 @@ namespace Tests.Linq
 				.UseDefaultEagerLoadingStrategy(strategy));
 
 			CheckItemsOfMissingGroup(db);
+
+			var limited =
+				from p in db.Parent
+				from q in
+				(
+					from x in db.Parent
+					from g in db.Parent
+						.GroupBy(y => y.Value1)
+						.Where(g => g.Key == x.ParentID)
+						.DefaultIfEmpty()
+					select new { x.ParentID, Group = g }
+				)
+				.Where(q => q.ParentID == p.ParentID)
+				.Take(1)
+				.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Items = q.Group
+						.Where(x => x.ParentID > 0)
+						.ToList(),
+				};
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, Ids = JoinIds(Parent.Where(x => x.Value1 == p.ParentID).Select(x => x.ParentID)) })
+				.OrderBy(r => r.ParentID);
+
+			limited
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(x => x.ParentID)) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
 		}
 
 		// A set operation takes no column after its branches are built, so the one that tells a missing group is among them from
