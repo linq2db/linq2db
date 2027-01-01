@@ -1148,5 +1148,200 @@ namespace Tests.DataProvider
 
 			Assert.That(schema, Is.Not.Null);
 		}
+
+		static void CheckFalseCasts(string? sql, int expectedCasts)
+		{
+			var parts = sql!.Split(["CBool(False)"], StringSplitOptions.None);
+
+			parts.Length.ShouldBe(expectedCasts + 1);
+		}
+
+		static void CheckFalseCasts<T>(IQueryable<T> query, int expectedCasts, params T[] expected)
+		{
+			var sql  = query.ToSqlQuery().Sql;
+			var rows = query.ToArray();
+
+			CheckFalseCasts(sql, expectedCasts);
+			rows.ShouldBe(expected);
+		}
+
+		// Jet and ACE misread a DISTINCT list with a constant zero and a constant False. LibRed does not.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctFalseBesideZeroIsCast([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var casts = context.IsAnyOf(TestProvName.AllNativeAccess) ? 1 : 0;
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { B = false, A = 0 })
+					.Distinct(),
+				casts,
+				new { B = false, A = 0 });
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { B = false, A = 0 })
+					.Take(2)
+					.Distinct(),
+				casts,
+				new { B = false, A = 0 });
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { B = (bool?)false, A = 0 })
+					.Take(2)
+					.Distinct(),
+				casts,
+				new { B = (bool?)false, A = 0 });
+		}
+
+		// Access-only: the cast works around a Jet / ACE defect.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctFalseBesideZeroIsCastInLeftJoin([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var falses = db.Parent
+				.Select(x => new { x.ParentID, Value = false })
+				.Take(2);
+
+			var query =
+				(
+					from p in db.Parent
+					from s in falses.LeftJoin(x => x.ParentID == p.ParentID)
+					select new { A = 0, B = s.Value }
+				)
+				.Distinct();
+
+			var sql = query.ToSqlQuery().Sql;
+
+			CheckFalseCasts(sql, context.IsAnyOf(TestProvName.AllNativeAccess) ? 1 : 0);
+
+			// LibRed reads NULL, not False, for an unmatched row, so it returns two rows
+			query
+				.ToArray()
+				.Distinct()
+				.ShouldBe([new { A = 0, B = false }]);
+		}
+
+		// Access-only: the cast works around a Jet / ACE defect, and these lists do not trigger it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctFalseWithoutConstantZeroIsNotCast([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var zero = 0;
+			var no   = false;
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { A = 1, B = false })
+					.Distinct(),
+				0,
+				new { A = 1, B = false });
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { A = 0, B = true })
+					.Distinct(),
+				0,
+				new { A = 0, B = true });
+
+			CheckFalseCasts(
+				db.Parent
+					.Where(p => p.ParentID == 1)
+					.Select(p => new { A = 0, B = false }),
+				0,
+				new { A = 0, B = false });
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { A = zero, B = false })
+					.Distinct(),
+				0,
+				new { A = 0, B = false });
+
+			CheckFalseCasts(
+				db.Parent
+					.Select(p => new { A = 0, B = no })
+					.Distinct(),
+				0,
+				new { A = 0, B = false });
+		}
+
+		// Access-only: set operations cast the constant already, so the workaround must not add a second cast.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctFalseOfSetOperationIsCastOnce([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Concat(db.Parent.Select(p => new { A = 0, B = false }))
+				.Distinct();
+
+			CheckFalseCasts(query, 2, new { A = 0, B = false });
+		}
+
+		[Table]
+		sealed class DistinctConstantsTable
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int  A  { get; set; }
+			[Column]     public bool B  { get; set; }
+		}
+
+		// Access-only: these queries work on Jet / ACE without the cast and must keep their rows with it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctFalseBesideZeroReadByOtherQuery([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable<DistinctConstantsTable>();
+
+			var casts  = context.IsAnyOf(TestProvName.AllNativeAccess) ? 1 : 0;
+			var source = db.Parent
+				.Where(p => p.ParentID <= 2)
+				.Select(p => new { Id = p.ParentID, A = 0, B = false });
+
+			source
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+
+			CheckLastQuery();
+
+			source
+				.Distinct()
+				.Insert(target, r => new DistinctConstantsTable { Id = r.Id, A = r.A, B = r.B })
+				.ShouldBe(2);
+
+			CheckLastQuery();
+
+			target
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, r.A, r.B })
+				.ToArray()
+				.ShouldBe([new { Id = 1, A = 0, B = false }, new { Id = 2, A = 0, B = false }]);
+
+			// the ORDER BY key is a second column of the sub-query
+			CheckFalseCasts(
+				source
+					.Take(2)
+					.Distinct()
+					.OrderBy(r => r.B)
+					.ThenBy(r => r.Id),
+				casts * 2,
+				new { Id = 1, A = 0, B = false },
+				new { Id = 2, A = 0, B = false });
+
+			// a remote context does not expose the SQL of its last command
+			void CheckLastQuery()
+			{
+				if (db is DataConnection dc)
+					CheckFalseCasts(dc.LastQuery, casts);
+			}
+		}
 	}
 }
