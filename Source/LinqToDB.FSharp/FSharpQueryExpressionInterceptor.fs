@@ -11,6 +11,7 @@ open LinqToDB.Interceptors
 open LinqToDB.Mapping
 open LinqToDB.Reflection
 open LinqToDB.Internal.Common
+open LinqToDB.Internal.Expressions
 open LinqToDB.Internal.Interceptors
 open LinqToDB.Internal.Reflection
 
@@ -50,7 +51,7 @@ type private FlattenInvariantException(message: string) =
 ///     rejects) rather than re-emitting the full all-column UPDATE.
 /// (Kept out of core so F# quirks live in the F# library.)
 type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
-    inherit ExpressionVisitor()
+    inherit ExpressionVisitorBase()
 
     // FreeVarMarker is private, so its member compiles as assembly-visible - NonPublic is required here.
     static let markerMethod =
@@ -128,9 +129,8 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
             | _ -> mc :> Expression
         | _ -> mc :> Expression
 
-    // Do not descend into non-reducible linq2db custom nodes: the BCL ExpressionVisitor would call
-    // VisitChildren on them and throw "must be reducible node". F# constructs we rewrite live in the raw
-    // standard-node tree, so leaving extension nodes untouched is safe.
+    // Custom nodes that ExpressionVisitorBase does not know: the BCL ExpressionVisitor would call VisitChildren on
+    // them and throw "must be reducible node".
     override _.VisitExtension(node: Expression) : Expression = node
 
     override this.VisitBlock(node: BlockExpression) =

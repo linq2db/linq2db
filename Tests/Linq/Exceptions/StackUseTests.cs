@@ -413,6 +413,40 @@ namespace Tests.Exceptions
 			_ = result.ToSqlQuery().Sql;
 		}
 
+		// The query interceptor of UseFSharp(), which every test context has, sees the condition of a function filter before it
+		// is balanced.
+		[Test]
+		public void LargeOrQueryFilterInSmallStackThread([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			var param = Expression.Parameter(typeof(Model.Child));
+			var field = Expression.PropertyOrField(param, nameof(Model.Child.ChildID));
+
+			Expression condition = Expression.Equal(field, Expression.Constant(0));
+
+			for (var i = 1; i < 1500; i++)
+				condition = Expression.OrElse(condition, Expression.Equal(field, Expression.Constant(i)));
+
+			var predicate = Expression.Lambda<Func<Model.Child, bool>>(condition, param);
+			var ms        = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Model.Child>()
+					.HasQueryFilter((q, _) => q.Where(predicate))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			string? sql = null;
+
+			// StackOverflowException cannot be handled and will terminate process
+			var thread = new Thread(() => sql = db.GetTable<Model.Child>().ToSqlQuery().Sql, 128 * 1024);
+			thread.Start();
+			thread.Join();
+
+			sql.ShouldNotBeNull();
+			sql.ShouldContain("1499");
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/447"), QueryCacheTest]
 		public void LargeOrPredicateIsServedFromQueryCache([DataSources] string context)
 		{

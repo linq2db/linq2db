@@ -61,6 +61,39 @@ let CapturedQueryWithCorrelatedLambda (db: IDataContext, min: int) =
         select p.ParentID
     }).ToArray()
 
+// Both joins must stay LEFT: some parents have no child, and some no parent that names them in Value1.
+let CapturedChainedGroupJoin (db: IDataContext) =
+    let rows = query {
+        for p in db.GetTable<Parent>() do
+        groupJoin c in db.GetTable<Child>() on (p.ParentID = c.ParentID) into children
+        for _ in children.DefaultIfEmpty() do
+        groupJoin o in db.GetTable<Parent>() on (p.ParentID = o.Value1) into others
+        for _ in others.DefaultIfEmpty() do
+        select p.ParentID
+    }
+
+    (query {
+        for p in db.GetTable<Parent>() do
+        select (p.ParentID, rows.Count(fun id -> id = p.ParentID))
+    }).ToArray()
+
+// The rows of CapturedChainedGroupJoin: the trailing join matches each of them once.
+let CapturedChainedGroupJoinFollowedByInnerJoin (db: IDataContext) =
+    let rows = query {
+        for p in db.GetTable<Parent>() do
+        groupJoin c in db.GetTable<Child>() on (p.ParentID = c.ParentID) into children
+        for _ in children.DefaultIfEmpty() do
+        groupJoin o in db.GetTable<Parent>() on (p.ParentID = o.Value1) into others
+        for _ in others.DefaultIfEmpty() do
+        join same in db.GetTable<Parent>() on (p.ParentID = same.ParentID)
+        select same.ParentID
+    }
+
+    (query {
+        for p in db.GetTable<Parent>() do
+        select (p.ParentID, rows.Count(fun id -> id = p.ParentID))
+    }).ToArray()
+
 let ExpressionMethodWithCorrelatedLambda (db: IDataContext) =
     (query {
         for c in db.GetTable<Child>() do

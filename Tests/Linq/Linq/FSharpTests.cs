@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -647,6 +648,38 @@ namespace Tests.Linq
 						.Distinct(),
 					FSharp.RewriteStageTests.CapturedQueryWithCorrelatedLambda(db, min));
 			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void CapturedChainedGroupJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				ChainedGroupJoinCounts(),
+				FSharp.RewriteStageTests.CapturedChainedGroupJoin(db));
+		}
+
+		[ActiveIssue(5794, ErrorMessage = "(2, 2) <> (2, 0)",
+			Details = "the trailing join turns the second left join into an inner one, which drops the unmatched parents.")]
+		// SQLite only: the wrong join comes from the translation, the same for every provider, and YDB and ClickHouse refuse the sub-query
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5794")]
+		public void CapturedChainedGroupJoinFollowedByInnerJoin([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				ChainedGroupJoinCounts(),
+				FSharp.RewriteStageTests.CapturedChainedGroupJoinFollowedByInnerJoin(db));
+		}
+
+		// a left join keeps a parent without a match once
+		IEnumerable<Tuple<int, int>> ChainedGroupJoinCounts()
+		{
+			return Parent.Select(p => Tuple.Create(
+				p.ParentID,
+				Math.Max(1, Child.Count(c => c.ParentID == p.ParentID)) * Math.Max(1, Parent.Count(o => o.Value1 == p.ParentID))));
 		}
 
 		[ThrowsRequiresCorrelatedSubquery]
