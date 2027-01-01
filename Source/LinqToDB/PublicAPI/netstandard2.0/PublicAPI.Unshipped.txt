@@ -1,1 +1,3 @@
 #nullable enable
+override LinqToDB.Mapping.MappingAttribute.Equals(object? obj) -> bool
+override LinqToDB.Mapping.MappingAttribute.GetHashCode() -> int
