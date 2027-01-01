@@ -1081,6 +1081,111 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		// Only the null-safe join finds the row with the NULL key, so the join that rejects NULL cannot stand for it.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void EqualLeftJoinsWithSqlComparisonFirstStayApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from b in keyed.LeftJoin(b => b.ParentID == r.A && b.Value1 == r.B && b.Value1 != null)
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, B = (int?)b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1, B = (int?)1 },
+					new { Id = 2, A = (int?)2, B = (int?)null },
+					new { Id = 3, A = (int?)null, B = (int?)null },
+				],
+				query);
+		}
+
+		// The LEFT JOIN rejects NULL and the INNER JOIN accepts it, so the merged join would lose the match on the NULL key.
+		[Test]
+		public void NullSafeInnerJoinAfterSqlLeftJoinKeepsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.InnerJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, B = b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1, B = 1 },
+					new { Id = 2, A = (int?)null, B = 2 },
+				],
+				query);
+		}
+
+		// No row with NULL is left after the INNER JOIN, so it can stand for a LEFT JOIN that accepts NULL.
+		[Test]
+		public void NullSafeLeftJoinAfterSqlInnerJoinIsMerged([DataSources] string context)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.InnerJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.LeftJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = a.ParentID, B = (int?)b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual([new { Id = 1, A = 1, B = (int?)1 }], query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(1);
+		}
+
+		// Joins that treat NULL alike are still merged, also over a LEFT JOIN between them.
+		[Test]
+		public void EqualJoinsAroundLeftJoinAreMerged([DataSources] string context, [Values] bool leftJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+			using var t  = db.CreateLocalTable<KeyedNullableRow>();
+
+			var joinType = leftJoins ? SqlJoinType.Left : SqlJoinType.Inner;
+			var keyed    = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.Join(joinType, a => a.ParentID == r.A && a.Value1 == r.B)
+				from p in db.Person.LeftJoin(p => p.ID == r.Id)
+				from b in keyed.Join(joinType, b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, p.FirstName, B = (int?)b.ParentID };
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
 		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
 		// turn into a comparison of a column with itself.
 		[Test]

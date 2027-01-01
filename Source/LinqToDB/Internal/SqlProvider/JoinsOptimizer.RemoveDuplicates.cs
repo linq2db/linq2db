@@ -155,8 +155,10 @@ namespace LinqToDB.Internal.SqlProvider
 						var f1 = found1[j];
 						found = IsSimilarFields(f1.RightField, f2.RightField)
 							&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
-							// a null-safe comparison cannot stand for one that rejects NULL
-							&& (RejectsNull(f1, join1Nullability) || !RejectsNull(f2, join2Nullability));
+							// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
+							&& (RejectsNull(f1, join1Nullability)
+								? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
+								: !RejectsNull(f2, join2Nullability));
 					}
 
 					if (!found)
