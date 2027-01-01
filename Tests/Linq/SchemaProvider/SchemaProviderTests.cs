@@ -516,6 +516,43 @@ namespace Tests.SchemaProvider
 			}
 		}
 
+		// SQL Server 2012+: the providers that read procedure result columns in two ways; direct only, schema loading needs a connection
+		[Test]
+		public void ProcedureResultColumnLength([IncludeDataSources(false, TestProvName.AllSqlServer2012Plus)] string context, [Values] bool schemaOnly)
+		{
+			const string drop = "IF OBJECT_ID('ResultColumnLength') IS NOT NULL DROP PROCEDURE ResultColumnLength";
+
+			using var db = GetDataConnection(context);
+
+			db.Execute(drop);
+
+			try
+			{
+				db.Execute("CREATE PROCEDURE ResultColumnLength AS SELECT CAST(N'a' AS NVARCHAR(MAX)) AS NMax, CAST('a' AS VARCHAR(MAX)) AS VMax, CAST(N'a' AS NVARCHAR(20)) AS N20, CAST(N'a' AS NCHAR(5)) AS NC5");
+
+				var procedure = db.DataProvider
+					.GetSchemaProvider()
+					.GetSchema(db, new GetSchemaOptions
+					{
+						GetTables     = false,
+						UseSchemaOnly = schemaOnly,
+						LoadProcedure = p => p.ProcedureName == "ResultColumnLength",
+					})
+					.Procedures
+					.Single(p => p.ProcedureName == "ResultColumnLength");
+
+				procedure.ResultTable
+					.ShouldNotBeNull()
+					.Columns
+					.Select(c => c.ColumnType)
+					.ShouldBe(["nvarchar(max)", "varchar(max)", "nvarchar(20)", "nchar(5)"]);
+			}
+			finally
+			{
+				db.Execute(drop);
+			}
+		}
+
 		[Test]
 		public void ClickHouseDataTypeTest([IncludeDataSources(TestProvName.AllClickHouse)] string context)
 		{

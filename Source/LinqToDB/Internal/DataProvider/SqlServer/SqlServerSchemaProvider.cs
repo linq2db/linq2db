@@ -512,7 +512,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			try
 			{
 				var tsql  = $"exec {commandText} {string.Join(", ", parameters.Select(p => p.Name))}";
-				var parms = string.Join(", ", parameters.Select(p => $"{p.Name} {p.DbType}"));
+				var parms = string.Join(", ", parameters.Select(p => $"{p.Name} {p.DbType}{(p.DataType == DataType.Structured ? " READONLY" : null)}"));
 
 				var dt = new DataTable();
 
@@ -550,7 +550,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					row["DataTypeName"]     = item.system_type_name.Split('(')[0];
 					row["ColumnName"]       = item.name ?? "";
 					row["AllowDBNull"]      = item.is_nullable;
-					row["ColumnSize"]       = item.system_type_name.Contains("nchar", StringComparison.Ordinal) || item.system_type_name.Contains("nvarchar", StringComparison.Ordinal) ? item.max_length / 2 : item.max_length;
+					row["ColumnSize"]       = item.max_length > 0 && (item.system_type_name.Contains("nchar", StringComparison.Ordinal) || item.system_type_name.Contains("nvarchar", StringComparison.Ordinal)) ? item.max_length / 2 : item.max_length;
 					row["NumericPrecision"] = item.precision;
 					row["NumericScale"]     = item.scale;
 					row["IsIdentity"]       = item.is_identity_column;

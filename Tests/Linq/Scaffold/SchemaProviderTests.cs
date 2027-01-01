@@ -104,6 +104,39 @@ namespace Tests.Scaffold
 			execute .ShouldBe(mode == "unsafe" ? 1 : 0);
 		}
 
+		// SQL Server 2012+: sp_describe_first_result_set takes READONLY for a table-type parameter and refuses it for any other; direct only, schema loading needs a connection
+		[Test]
+		public void SafeSchemaLoadDescribesProcedureWithParameter(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2012Plus)] string context,
+			[Values("TableTypeTestProc", "Person_SelectByKey")] string procedureName)
+		{
+			using var db = GetDataConnection(context);
+
+			var queries = new SaveQueriesInterceptor();
+			db.AddInterceptor(queries);
+
+			var options = ScaffoldOptions.Default().Schema;
+			options.LoadedObjects        = SchemaObjects.StoredProcedure;
+			options.LoadProceduresSchema = true;
+			options.LoadStoredProcedure  = name => name.Name == procedureName;
+
+			ISchemaProvider provider = new LegacySchemaProvider(db, options, LanguageProviders.CSharp);
+
+			var resultSet = provider
+				.GetProcedures(true, true)
+				.ShouldHaveSingleItem()
+				.ResultSets
+				.ShouldNotBeNull()
+				.ShouldHaveSingleItem();
+
+			resultSet.ShouldContain(c => c.Name == (procedureName == "TableTypeTestProc" ? "Name" : "FirstName"));
+
+			var describe = queries.Queries.Count(q => q.Contains("sp_describe_first_result_set", StringComparison.Ordinal));
+
+			describe.ShouldBe(1);
+			queries.Queries.ShouldNotContain(q => q.Contains(procedureName, StringComparison.Ordinal));
+		}
+
 		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "database part of the table name",
 			Details = "include-db-name alone emits no database: the schema provider drops it unless schema.database-in-name is also set; measured on SQL Server 2022 and on CI (all SQL Server versions)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4606")]

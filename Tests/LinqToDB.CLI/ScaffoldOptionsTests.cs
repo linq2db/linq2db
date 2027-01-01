@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -53,6 +54,27 @@ namespace Tests.LinqToDB.CLI
 				.ToArray();
 
 			missing.ShouldBeEmpty();
+		}
+
+		[TestCase("default", "sync"      , true , false)]
+		[TestCase("default", "async"     , false, true )]
+		[TestCase("default", "sync,async", true , true )]
+		[TestCase("default", null        , true , true )]
+		[TestCase("t4"     , "sync"      , true , false)]
+		[TestCase("t4"     , "async"     , false, true )]
+		[TestCase("t4"     , "sync,async", true , true )]
+		[TestCase("t4"     , null        , true , false)]
+		public void ProcedureTypesReplaceDefaults(string template, string? types, bool sync, bool async)
+		{
+			var options = new Dictionary<CliOption, object?> { [ScaffoldCommand.General.OptionsTemplate] = template };
+
+			if (types != null)
+				options.Add(ScaffoldCommand.DataModel.StoredProcedureTypes, types.Split(','));
+
+			var settings = ScaffoldCommand.ProcessScaffoldOptions(options).DataModel;
+
+			settings.GenerateProcedureSync .ShouldBe(sync);
+			settings.GenerateProcedureAsync.ShouldBe(async);
 		}
 	}
 }
