@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
+using LinqToDB.Expressions;
 using LinqToDB.Internal.Linq;
 
 namespace LinqToDB.Internal.Expressions.ExpressionVisitors
@@ -116,15 +117,8 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 					break;
 
 				case ExpressionType.Call:
-					{
-						path = ConvertPathTo(typeof(MethodCallExpression));
-
-						Path(((MethodCallExpression)expr).Object,    ReflectionHelper.MethodCall.Object);
-						_path = path;
-						Path(((MethodCallExpression)expr).Arguments, ReflectionHelper.MethodCall.Arguments);
-
-						break;
-					}
+					MethodCallPath((MethodCallExpression)expr, ConvertPathTo(typeof(MethodCallExpression)), 0);
+					return;
 
 				case ExpressionType.Conditional:
 					{
@@ -277,6 +271,45 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 			}
 
 			_func(_context, expr, path);
+		}
+
+		private static readonly MethodInfo _getSource = MemberHelper.MethodOf<MethodCallExpression>(call => GetSource(call, 0));
+
+		private static MethodCallExpression GetSource(MethodCallExpression call, int depth)
+		{
+			for (var i = 0; i < depth; i++)
+				call = (MethodCallExpression)call.Arguments[0];
+
+			return call;
+		}
+
+		private void MethodCallPath(MethodCallExpression call, Expression root, int depth)
+		{
+			var path = _path;
+
+			Path(call.Object, ReflectionHelper.MethodCall.Object);
+
+			// Each parameter compiles its own path. Unrolling the whole source chain in every
+			// getter makes compilation quadratic. Keep a single hop inline and count longer runs.
+			var arguments = Expression.Property(path, ReflectionHelper.MethodCall.Arguments);
+			for (var i = 0; i < call.Arguments.Count; i++)
+			{
+				var argument = call.Arguments[i];
+				if (i == 0 && argument is MethodCallExpression source)
+				{
+					_path = depth == 0
+						? Expression.Convert(Expression.Call(arguments, ReflectionHelper.ExprItem, ExpressionInstances.Int32Array(0)), typeof(MethodCallExpression))
+						: Expression.Call(_getSource, root, ExpressionInstances.Int32(depth + 1));
+					MethodCallPath(source, root, depth + 1);
+				}
+				else
+				{
+					_path = Expression.Call(arguments, ReflectionHelper.ExprItem, ExpressionInstances.Int32Array(i));
+					Path(argument);
+				}
+			}
+
+			_func(_context, call, path);
 		}
 
 		private void ElementInitPath(ElementInit ei)
