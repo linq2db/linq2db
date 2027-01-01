@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -961,6 +961,379 @@ namespace Tests.Linq
 				.ShouldBe([2]);
 		}
 
+		sealed class FoldedFlagConverter() : ValueConverter<bool, string>(v => v ? "Y" : "N", p => p == "Y", false);
+
+		sealed class FoldedLevelConverter() : ValueConverter<int, int>(v => v + 10, p => p - 10, false);
+
+		[Table]
+		sealed class FoldedFlagRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 1), ValueConverter(ConverterType = typeof(FoldedFlagConverter))]
+			public bool Active { get; set; }
+
+			[Column, ValueConverter(ConverterType = typeof(FoldedLevelConverter))]
+			public int Level { get; set; }
+
+			[Column]
+			public bool Plain { get; set; }
+
+			[Column]
+			public string Short { get; set; } = "a";
+
+			[Column]
+			public string Long { get; set; } = "bb";
+
+			[Association(QueryExpressionMethod = nameof(SameExpr), CanBeNull = true)]
+			public FoldedFlagRow? Same(bool flag) => throw new ServerSideOnlyException(nameof(Same));
+
+			static Expression<Func<FoldedFlagRow, bool, IDataContext, IQueryable<FoldedFlagRow>>> SameExpr() =>
+				(row, flag, db) => db
+					.GetTable<FoldedFlagRow>()
+					.Where(r => r.Id == row.Id && flag && r.Active == flag);
+
+			public static readonly FoldedFlagRow[] Data =
+			[
+				new() { Id = 1, Active = false, Plain = false, Level = 1 },
+				new() { Id = 2, Active = true,  Plain = true,  Level = 2 },
+			];
+		}
+
+		[ExpressionMethod(nameof(FlagBeforeColumnExpr))]
+		static bool FlagBeforeColumn(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagBeforeColumn));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagBeforeColumnExpr() => (row, flag) => flag && row.Active == flag;
+
+		[ExpressionMethod(nameof(FlagAfterColumnExpr))]
+		static bool FlagAfterColumn(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagAfterColumn));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagAfterColumnExpr() => (row, flag) => row.Active == flag && flag;
+
+		[ExpressionMethod(nameof(FlagInBothColumnsExpr))]
+		static bool FlagInBothColumns(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagInBothColumns));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagInBothColumnsExpr() => (row, flag) => row.Plain == flag && row.Active == flag;
+
+		[ExpressionMethod(nameof(FlagInProjectionExpr))]
+		static int FlagInProjection(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagInProjection));
+
+		static Expression<Func<FoldedFlagRow, bool, int>> FlagInProjectionExpr() =>
+			(row, flag) => flag && row.Active == flag ? 1 : 3;
+
+		[ExpressionMethod(nameof(FlagInMemberExpr))]
+		static bool FlagInMember(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagInMember));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagInMemberExpr() =>
+			(row, flag) => (flag && row.Id > 0 ? row.Short : row.Long).Length == 1 && row.Active == flag;
+
+		[ExpressionMethod(nameof(FlagInMethodCallExpr))]
+		static bool FlagInMethodCall(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagInMethodCall));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagInMethodCallExpr() =>
+			(row, flag) => (flag && row.Id > 0 ? row.Short : row.Long)
+				.ToUpper() == "A" && row.Active == flag;
+
+		[Sql.Expression("lower({0})", ServerSideOnly = true)]
+		static string MappedLower(string value) => throw new ServerSideOnlyException(nameof(MappedLower));
+
+		[ExpressionMethod(nameof(FlagInMappedFunctionExpr))]
+		static bool FlagInMappedFunction(FoldedFlagRow row, bool flag) => throw new ServerSideOnlyException(nameof(FlagInMappedFunction));
+
+		static Expression<Func<FoldedFlagRow, bool, bool>> FlagInMappedFunctionExpr() =>
+			(row, flag) => MappedLower(flag && row.Id > 0 ? row.Short : row.Long) == "a" && row.Active == flag;
+
+		public enum FoldedLiteralPlace { ComparedSubquery, ComparedAny, SubqueryColumn, LimitedColumn, CteColumn, UnionColumn, Member, MethodCall, MappedFunction, Association }
+
+		// The comparison translates its operands twice, and the second time reads the stored translation of the first.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedLiteralInStoredTranslation([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] FoldedLiteralPlace place)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(FoldedFlagRow.Data);
+
+			IQueryable<int> Query(bool flag)
+			{
+				return (place, flag) switch
+				{
+					(FoldedLiteralPlace.ComparedSubquery, true) => t
+						.Where(p => t
+							.Where(r => FlagBeforeColumn(r, true))
+							.OrderBy(r => r.Id)
+							.Select(r => r.Id)
+							.FirstOrDefault() == p.Id)
+						.Select(p => p.Id),
+					(FoldedLiteralPlace.ComparedSubquery, false) => t
+						.Where(p => t
+							.Where(r => FlagBeforeColumn(r, false))
+							.OrderBy(r => r.Id)
+							.Select(r => r.Id)
+							.FirstOrDefault() == p.Id)
+						.Select(p => p.Id),
+					(FoldedLiteralPlace.ComparedAny, true) => t
+						.Where(p => p.Id == (t.Any(r => FlagBeforeColumn(r, true)) ? 2 : 5))
+						.Select(p => p.Id),
+					(FoldedLiteralPlace.ComparedAny, false) => t
+						.Where(p => p.Id == (t.Any(r => FlagBeforeColumn(r, false)) ? 2 : 5))
+						.Select(p => p.Id),
+					(FoldedLiteralPlace.SubqueryColumn, true) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, true) })
+						.Distinct()
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.SubqueryColumn, false) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, false) })
+						.Distinct()
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.LimitedColumn, true) => t
+						.OrderBy(r => r.Id)
+						.Select(r => new { r.Id, Value = FlagInProjection(r, true) })
+						.Take(5)
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.CteColumn, true) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, true) })
+						.AsCte()
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.UnionColumn, true) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, true) })
+						.Concat(t.Select(r => new { r.Id, Value = 0 }))
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.LimitedColumn, false) => t
+						.OrderBy(r => r.Id)
+						.Select(r => new { r.Id, Value = FlagInProjection(r, false) })
+						.Take(5)
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.CteColumn, false) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, false) })
+						.AsCte()
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.UnionColumn, false) => t
+						.Select(r => new { r.Id, Value = FlagInProjection(r, false) })
+						.Concat(t.Select(r => new { r.Id, Value = 0 }))
+						.Where(x => x.Value == 1)
+						.Select(x => x.Id),
+					(FoldedLiteralPlace.Member, true) => t
+						.Where(r => FlagInMember(r, true))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.Member, false) => t
+						.Where(r => FlagInMember(r, false))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.MethodCall, true) => t
+						.Where(r => FlagInMethodCall(r, true))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.MethodCall, false) => t
+						.Where(r => FlagInMethodCall(r, false))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.MappedFunction, true) => t
+						.Where(r => FlagInMappedFunction(r, true))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.MappedFunction, false) => t
+						.Where(r => FlagInMappedFunction(r, false))
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.Association, true) => t
+						.Where(r => r.Same(true)!.Id == r.Id)
+						.Select(r => r.Id),
+					(FoldedLiteralPlace.Association, false) => t
+						.Where(r => r.Same(false)!.Id == r.Id)
+						.Select(r => r.Id),
+					_ => throw new InvalidOperationException(),
+				};
+			}
+
+			Query(true)
+				.ToArray()
+				.ShouldBe([2]);
+
+			Query(false)
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		// One literal is a parameter in one place, because of the value converter, and a folded condition in the other.
+		// `FlagInBothColumns` is a control: the plain column keeps the literal in the SQL.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedLiteralBesideConvertedParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(FoldedFlagRow.Data);
+
+			int[] Before(bool flag)
+			{
+				return flag
+					? t
+						.Where(r => FlagBeforeColumn(r, true))
+						.Select(r => r.Id)
+						.ToArray()
+					: t
+						.Where(r => FlagBeforeColumn(r, false))
+						.Select(r => r.Id)
+						.ToArray();
+			}
+
+			int[] After(bool flag)
+			{
+				return flag
+					? t
+						.Where(r => FlagAfterColumn(r, true))
+						.Select(r => r.Id)
+						.ToArray()
+					: t
+						.Where(r => FlagAfterColumn(r, false))
+						.Select(r => r.Id)
+						.ToArray();
+			}
+
+			int[] Both(bool flag)
+			{
+				return flag
+					? t
+						.Where(r => FlagInBothColumns(r, true))
+						.Select(r => r.Id)
+						.ToArray()
+					: t
+						.Where(r => FlagInBothColumns(r, false))
+						.Select(r => r.Id)
+						.ToArray();
+			}
+
+			void CheckRows()
+			{
+				Before(true)
+					.ShouldBe([2]);
+
+				Before(false)
+					.ShouldBeEmpty();
+
+				After(true)
+					.ShouldBe([2]);
+
+				After(false)
+					.ShouldBeEmpty();
+
+				Both(true)
+					.ShouldBe([2]);
+
+				Both(false)
+					.ShouldBe([1]);
+			}
+
+			CheckRows();
+
+			var missCount = t
+				.Select(r => r.Id)
+				.GetCacheMissCount();
+
+			CheckRows();
+
+			t.Select(r => r.Id)
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void LiteralBesideConvertedColumnReusesQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(FoldedFlagRow.Data);
+
+			var first = t
+				.Where(r => 1 == r.Level)
+				.Select(r => r.Id);
+
+			first
+				.ToArray()
+				.ShouldBe([1]);
+
+			var missCount = first.GetCacheMissCount();
+
+			t.Where(r => 2 == r.Level)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			first
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+
+			t.Where(r => r.Level == 1)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			missCount = first.GetCacheMissCount();
+
+			t.Where(r => r.Level == 2)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			first
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+
+			t.Where(r => (r.Id == 1 ? 1 : 5) == r.Level)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			missCount = first.GetCacheMissCount();
+
+			t.Where(r => (r.Id == 1 ? 7 : 2) == r.Level)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			first
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		// The same constant object is the Skip count, which is a parameter, and a value in a condition that is folded.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedSharedConstantBesideSkipParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int value)
+			{
+				var p    = Expression.Parameter(typeof(Model.Person), "p");
+				var c    = Expression.Constant(value);
+				var body = Expression.OrElse(
+					Expression.GreaterThan(Expression.Call(typeof(Sql), nameof(Sql.AsSql), [typeof(int)], c), Expression.Constant(1)),
+					Expression.Equal(Expression.PropertyOrField(p, nameof(Model.Person.ID)), Expression.Constant(4)));
+
+				var where = db.Person
+					.OrderBy(x => x.ID)
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p));
+
+				return where.Provider
+					.CreateQuery<Model.Person>(Expression.Call(typeof(Queryable), nameof(Queryable.Skip), [typeof(Model.Person)], where.Expression, c))
+					.Select(x => x.ID);
+			}
+
+			Query(2)
+				.ToArray()
+				.ShouldBe([3, 4]);
+
+			Query(0)
+				.ToArray()
+				.ShouldBe([4]);
+		}
+
 		static readonly decimal _foldedRate = 1.5m;
 
 		// Query-cache test: provider-independent.
@@ -992,7 +1365,6 @@ namespace Tests.Linq
 			}
 		}
 
-		// Unlike `==` on strings, which is an operator with a method, only ToString is a method call here.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -1037,7 +1409,7 @@ namespace Tests.Linq
 			public int Level { get; } = _currentLevel;
 		}
 
-		// Both values are literals that the cache compares, so a changed one builds the query again.
+		// On modern .NET both values are literals that the cache compares, so a changed one builds the query again.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
