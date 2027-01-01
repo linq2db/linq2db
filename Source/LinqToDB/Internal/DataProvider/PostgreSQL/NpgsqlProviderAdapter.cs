@@ -326,34 +326,30 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				// Note that obsoletion was removed in v8
 				// (IPAddress, int) => NpgsqlInet
 				{
-					var valueTypeType = Type.GetType("System.ValueTuple`2", throwOnError: false);
-					if (valueTypeType != null)
+					// v8 switched from int to byte for NpgsqlInet.Netmask
+					var netmaskType = typeof(byte);
+					var ctor = npgsqlInetType.GetConstructorEx(BindingFlags.ExactBinding | BindingFlags.Public | BindingFlags.Instance, new[] { typeof(IPAddress), netmaskType });
+					if (ctor == null)
 					{
-						// v8 switched from int to byte for NpgsqlInet.Netmask
-						var netmaskType = typeof(byte);
-						var ctor = npgsqlInetType.GetConstructorEx(BindingFlags.ExactBinding | BindingFlags.Public | BindingFlags.Instance, new[] { typeof(IPAddress), netmaskType });
-						if (ctor == null)
-						{
-							netmaskType = typeof(int);
-							ctor = npgsqlInetType.GetConstructorEx(new[] { typeof(IPAddress), netmaskType })
-								?? throw new InvalidOperationException("Cannot find NpgsqlInet constructor");
-						}
-
-						var inetTupleType = valueTypeType.MakeGenericType(typeof(IPAddress), typeof(int));
-						var p = Expression.Parameter(inetTupleType, "p");
-
-						var tupleToInetTypeMapper = Expression.Lambda(
-							Expression.New(
-								ctor,
-								ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item1)),
-								netmaskType == typeof(byte)
-									? Expression.Convert(ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2)), netmaskType)
-									: ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2))
-							),
-							p);
-
-						mappingSchema.SetConvertExpression(inetTupleType!, npgsqlInetType, tupleToInetTypeMapper);
+						netmaskType = typeof(int);
+						ctor = npgsqlInetType.GetConstructorEx(new[] { typeof(IPAddress), netmaskType })
+							?? throw new InvalidOperationException("Cannot find NpgsqlInet constructor");
 					}
+
+					var inetTupleType = typeof(ValueTuple<IPAddress, int>);
+					var p = Expression.Parameter(inetTupleType, "p");
+
+					var tupleToInetTypeMapper = Expression.Lambda(
+						Expression.New(
+							ctor,
+							ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item1)),
+							netmaskType == typeof(byte)
+								? Expression.Convert(ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2)), netmaskType)
+								: ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2))
+						),
+						p);
+
+					mappingSchema.SetConvertExpression(inetTupleType, npgsqlInetType, tupleToInetTypeMapper);
 				}
 
 				// Cidr was extracted from NpgsqlInet in Npgsql 8
@@ -362,27 +358,23 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 					AddScalarType(npgsqlCidrType);
 
 					// (IPAddress, int) => NpgsqlCidr
-					var valueTypeType = Type.GetType("System.ValueTuple`2", false);
-					if (valueTypeType != null)
-					{
-						var ctor = npgsqlCidrType.GetConstructorEx(new[] { typeof(IPAddress), typeof(byte) })
-							?? throw new InvalidOperationException("Cannot find NpgsqlCidr constructor");
+					var ctor = npgsqlCidrType.GetConstructorEx(new[] { typeof(IPAddress), typeof(byte) })
+						?? throw new InvalidOperationException("Cannot find NpgsqlCidr constructor");
 
-						var cidrTupleType = valueTypeType.MakeGenericType(typeof(IPAddress), typeof(int));
-						var p = Expression.Parameter(cidrTupleType, "p");
+					var cidrTupleType = typeof(ValueTuple<IPAddress, int>);
+					var p = Expression.Parameter(cidrTupleType, "p");
 
-						var tupleToCidrTypeMapper = Expression
-							.Lambda(
-								Expression.New(
-									ctor,
-									ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item1)),
-									Expression.Convert(ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2)), typeof(byte))
-								),
-								p
-							);
+					var tupleToCidrTypeMapper = Expression
+						.Lambda(
+							Expression.New(
+								ctor,
+								ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item1)),
+								Expression.Convert(ExpressionHelper.Field(p, nameof(ValueTuple<,>.Item2)), typeof(byte))
+							),
+							p
+						);
 
-						mappingSchema.SetConvertExpression(cidrTupleType!, npgsqlCidrType, tupleToCidrTypeMapper);
-					}
+					mappingSchema.SetConvertExpression(cidrTupleType, npgsqlCidrType, tupleToCidrTypeMapper);
 				}
 
 				// ranges
