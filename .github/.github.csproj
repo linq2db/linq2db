@@ -7,7 +7,7 @@
 	-->
 	<PropertyGroup>
 		<TargetFrameworks />
-		<TargetFramework>net10.0</TargetFramework>
+		<TargetFramework>$(LowestSupportedTargetFramework)</TargetFramework>
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 

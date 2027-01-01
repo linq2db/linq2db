@@ -88,6 +88,7 @@ namespace LinqToDB.DataModel
 			catch (LinqToDBException)
 			{
 				// the database provider cannot write this name, so there is no call to generate
+				// TODO: use logger (#6954)
 				return;
 			}
 
