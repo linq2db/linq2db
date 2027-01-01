@@ -382,6 +382,39 @@ namespace Tests.Linq
 		}
 
 		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6943")]
+		public void SelectManyWithoutResultSelectorSeesMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Parent
+				.SelectMany(p => db.GrandChild
+					.Where(g => g.ParentID == p.ParentID)
+					.DefaultIfEmpty());
+
+			var matched = joined
+				.Where(g => g != null)
+				.Select(g => new { g!.GrandChildID });
+
+			AssertQuery(matched);
+
+			var missing = joined
+				.Where(g => g == null)
+				.Select(g => new { One = 1 });
+
+			AssertQuery(missing);
+
+			var all = joined
+				.Select(g => new
+				{
+					Flag = g == null ? 0 : 1,
+					Id   = g == null ? -1 : g.GrandChildID,
+				});
+
+			AssertQuery(all);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
 		[Test]
 		public void NestedAggregateOfJoinedConstantKeepsRows([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
@@ -477,9 +510,11 @@ namespace Tests.Linq
 			AssertQuery(ofNestedObject);
 		}
 
-		// DuckDB runs the nested query as a LATERAL join; SQLite turns it into a ROW_NUMBER join that loses the outer columns (#6536)
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow; DuckDB runs the nested query as a LATERAL join
+		[ActiveIssue(6536, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column",
+			Details = "The ROW_NUMBER derived table selects the outer query's columns out of scope; measured on SQLite.MS and SQLite.Classic")]
 		[Test]
-		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 
