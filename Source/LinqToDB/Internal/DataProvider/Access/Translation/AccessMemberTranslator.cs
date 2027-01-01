@@ -215,104 +215,93 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 				return factory.Binary(type, x, "^", y, LinqToDB.SqlQuery.Precedence.Unary + 1);
 			}
 
+			/// <summary>
+			/// The <c>10 ^ precision</c> that scales a value of <paramref name="type"/> for rounding.
+			/// </summary>
+			protected virtual ISqlExpression RoundingScale(ISqlExpressionFactory factory, DbDataType type, ISqlExpression precision)
+			{
+				return Power(factory, type, factory.Value(type, 10), precision);
+			}
+
+			// Access's own Round already rounds a midpoint to even.
 			protected override ISqlExpression? TranslateRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 			{
-				var factory   = translationContext.ExpressionFactory;
-				var valueType = factory.GetDbDataType(value);
-				var intType   = factory.GetDbDataType(typeof(int));
-
 				if (precision is null or SqlValue { Value: 0 })
 				{
-					/*
-					 IIf(Abs([Value] * 10 Mod 10) = 5 And Int([Value]) Mod 2 = 0,
-						Int([Value]),
-						Round([Value]))
-					*/
+					var factory = translationContext.ExpressionFactory;
 
-					var value10 = factory.Multiply(valueType, value, factory.Value(10));
-					var mod10   = factory.Mod(value10, factory.Value(10));
-
-					var absMod10 = factory.Function(factory.GetDbDataType(typeof(int)), "ABS", mod10);
-					var intCast  = factory.Cast(value, intType);
-
-					var is5    = factory.Equal(absMod10,                               factory.Value(5));
-					var isEven = factory.Equal(factory.Mod(intCast, factory.Value(2)), factory.Value(2));
-
-					var condition = factory.SearchCondition()
-						.Add(is5)
-						.Add(isEven);
-
-					var trueValue  = intCast;
-					var falseValue = factory.Function(valueType, "ROUND", value);
-
-					return factory.Condition(condition, trueValue, falseValue);
+					return factory.Function(factory.GetDbDataType(value), "ROUND", value);
 				}
-				else
-				{
-					return base.TranslateRoundToEven(translationContext, methodCall, value, precision);
-				}
+
+				return base.TranslateRoundToEven(translationContext, methodCall, value, precision);
+			}
+
+			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(value), "Round", value, precision ?? factory.Value(0));
 			}
 
 			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 			{
-				var factory   = translationContext.ExpressionFactory;
-				var valueType = factory.GetDbDataType(value);
-				var intType   = factory.GetDbDataType(typeof(int));
+				var factory = translationContext.ExpressionFactory;
 
-				ISqlExpression result;
+				var power = precision is null or SqlValue { Value: 0 }
+					? null
+					: RoundingScale(factory, factory.GetDbDataType(value), precision);
 
+				return RoundAwayFromZero(factory, value, power, power);
+			}
+
+			protected override ISqlExpression? TranslateSqlRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
 				if (precision is null or SqlValue { Value: 0 })
+					return TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				var factory = translationContext.ExpressionFactory;
+				var power   = RoundingScale(factory, factory.GetDbDataType(value), precision);
+
+				// 10 ^ p is a Double, which takes a Currency value off its midpoint: CCur(1.005) * 10 ^ 2 is 100.49999999999999.
+				// Times an integer it stays a Currency. That has four decimals, so its midpoints end at a precision of 3.
+				ISqlExpression IntegerScale(int digits) => factory.Value((int)Math.Pow(10, digits));
+
+				var scale = power;
+
+				if (precision is SqlValue { Value: int constant })
 				{
-					/*
-					IIf([Value] >= 0, Int([Value] + 0.5), Int([Value] - 0.5))
-					 */
-
-					// Create condition: [Value] >= 0
-					var isPositive = factory.GreaterOrEqual(value, factory.Value(valueType, 0));
-
-					// True branch: Int([Value] + 0.5)
-					var addHalf        = factory.Add(valueType, value, factory.Value(valueType, 0.5));
-					var positiveResult = factory.Function(intType, "Int", addHalf);
-
-					// False branch: Int([Value] - 0.5)
-					var subtractHalf   = factory.Sub(valueType, value, factory.Value(valueType, 0.5));
-					var negativeResult = factory.Function(intType, "Int", subtractHalf);
-
-					// IIf condition
-					var condition = factory.SearchCondition().Add(isPositive);
-					result = factory.Condition(condition, positiveResult, negativeResult);
+					if (constant is >= 1 and <= 3)
+						scale = IntegerScale(constant);
 				}
 				else
 				{
-					/*
-					Int([Value] * (10 ^ [Precision]) + IIf([Value] >= 0, 0.5, -0.5)) / (10 ^ [Precision])
-					 */
-
-					// Calculate 10 ^ [Precision]
-					var ten   = factory.Value(valueType, 10);
-					var power = Power(factory, valueType, ten, precision);
-
-					// [Value] * (10 ^ [Precision])
-					var scaled = factory.Multiply(valueType, value, power);
-
-					// IIf([Value] >= 0, 0.5, -0.5)
-					var isPositive = factory.GreaterOrEqual(value, factory.Value(valueType, 0));
-					var condition  = factory.SearchCondition().Add(isPositive);
-					var adjustment = factory.Condition(condition,
-						factory.Value(valueType, 0.5),
-						factory.Value(valueType, -0.5));
-
-					// [Value] * (10 ^ [Precision]) + IIf([Value] >= 0, 0.5, -0.5)
-					var adjusted = factory.Add(valueType, scaled, adjustment);
-
-					// Int(...)
-					var truncated = factory.Function(valueType, "Int", adjusted);
-
-					// Int(...) / (10 ^ [Precision])
-					result = factory.Div(valueType, truncated, power);
+					for (var digits = 3; digits > 0; digits--)
+						scale = factory.Condition(factory.Equal(precision, factory.Value(digits)), IntegerScale(digits), scale);
 				}
 
-				return result;
+				return RoundAwayFromZero(factory, value, scale, power);
+			}
+
+			static ISqlExpression RoundAwayFromZero(ISqlExpressionFactory factory, ISqlExpression value, ISqlExpression? scale, ISqlExpression? power)
+			{
+				var valueType = factory.GetDbDataType(value);
+
+				/*
+					m = Abs([Value]) * (10 ^ [Precision])
+					Sgn([Value]) * (Int(m) + Int((m - Int(m)) * 2)) / (10 ^ [Precision])
+
+					Int(m + 0.5) is wrong for doubles (0.49999999999999994 + 0.5 is 1.0), and Access compares a double with the
+					literal 0.5 imprecisely (0.49999999999999994 < 0.5 is false). The fraction and its doubling are exact.
+				*/
+
+				var magnitude = factory.Function(valueType, "Abs", value);
+				var scaled    = scale == null ? magnitude : factory.Multiply(valueType, magnitude, scale);
+				var floor     = factory.Function(valueType, "Int", scaled);
+				var rounded   = factory.Add(valueType, floor,
+					factory.Function(valueType, "Int", factory.Multiply(valueType, factory.Sub(valueType, scaled, floor), factory.Value(valueType, 2))));
+				var unscaled  = power == null ? rounded : factory.Div(valueType, rounded, power);
+
+				return factory.Multiply(valueType, factory.Function(valueType, "Sgn", value), unscaled);
 			}
 
 			protected override ISqlExpression? TranslatePow(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression xValue, ISqlExpression yValue)

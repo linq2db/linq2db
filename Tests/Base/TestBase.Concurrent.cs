@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -26,6 +27,63 @@ namespace Tests
 			string         LastQuery,
 			DbParameter[]? Parameters,
 			Exception?     Failure);
+
+		/// <summary>
+		/// Runs <paramref name="body"/> once for every index below <paramref name="count"/>, on up to
+		/// <paramref name="maxThreads"/> dedicated threads that start together.
+		/// </summary>
+		/// <remarks>
+		/// Use it instead of <c>Task.Run</c> for bodies that block. Some drivers (ClickHouse.Driver) and the remote
+		/// context implement the sync API over async calls, so a blocked pool thread waits for another pool thread.
+		/// Enough such bodies starve the pool, and async calls of tests on other providers time out (#6327).
+		/// The body has to block until its work is done.
+		/// </remarks>
+		/// <exception cref="AggregateException">Holds the exception of every body that failed.</exception>
+		protected static void RunConcurrently(int count, Action<int> body, int maxThreads = 10)
+		{
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxThreads);
+
+			var threads   = new Thread[Math.Min(count, maxThreads)];
+			var failures  = new ConcurrentQueue<Exception>();
+			var lastIndex = -1;
+
+			// not disposed: if a thread fails to start, the others are still waiting on it
+			var start = new Barrier(threads.Length);
+
+			for (var i = 0; i < threads.Length; i++)
+			{
+				threads[i] = new Thread(() =>
+				{
+					start.SignalAndWait();
+
+					int index;
+					while ((index = Interlocked.Increment(ref lastIndex)) < count)
+					{
+						try
+						{
+							body(index);
+						}
+						catch (Exception ex)
+						{
+							failures.Enqueue(ex);
+						}
+					}
+				})
+				{
+					IsBackground = true
+				};
+			}
+
+			foreach (var thread in threads)
+				thread.Start();
+
+			foreach (var thread in threads)
+				thread.Join();
+
+			if (!failures.IsEmpty)
+				throw new AggregateException(failures);
+		}
 
 		[SuppressMessage("ReSharper", "AccessToDisposedClosure")]
 		protected void ConcurrentRunner<TParam, TResult>(DataConnection dc, string context, int threadsPerParam, Func<DataConnection, TParam, TResult> queryFunc,

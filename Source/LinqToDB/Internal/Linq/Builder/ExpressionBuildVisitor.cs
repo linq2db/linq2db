@@ -2111,10 +2111,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			if (!notNullPath.Type.IsNullableOrReferenceType)
-			{
-				notNullPath = Expression.Convert(notNullPath, typeof(Nullable<>).MakeGenericType(notNullPath.Type));
-			}
+			notNullPath = notNullPath.EnsureNullable();
 
 			var notNullExpression = Expression.NotEqual(notNullPath, Expression.Constant(null, notNullPath.Type));
 
@@ -3955,7 +3952,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (clientItems?.Count > 1)
 			{
-				var clientCondition = clientItems.Aggregate(node.NodeType == ExpressionType.AndAlso ? Expression.AndAlso : Expression.OrElse);
+				var clientCondition = clientItems.Aggregate(node.NodeType is ExpressionType.OrElse or ExpressionType.Or ? Expression.OrElse : Expression.AndAlso);
 
 				if (HandleValue(clientCondition, out var translatedValue))
 				{

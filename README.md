@@ -100,6 +100,8 @@ In your `web.config` or `app.config` make sure you have a connection string (che
 </connectionStrings>
 ```
 
+This works without code on .NET Framework 4.7 or later. Applications that target .NET Framework 4.6.2 or .NET need the [linq2db.Compat](https://www.nuget.org/packages/linq2db.Compat) package and its startup code.
+
 ### Using Connection String Settings Provider
 
 Alternatively, you can implement custom settings provider with `ILinqToDBSettings` interface, for example:
