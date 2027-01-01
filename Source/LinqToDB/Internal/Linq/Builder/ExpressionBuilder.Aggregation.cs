@@ -499,18 +499,30 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// The sequence with the source it starts from replaced; the operators applied over it stay. Null when `root` is not where
 		// the sequence starts.
-		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
+		internal static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
 		{
 			if (ReferenceEquals(sequence, root))
 				return replacement;
 
-			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
-				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
+			return sequence switch
 			{
-				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
-			}
+				MethodCallExpression { Object: { } instance } call =>
+					ReplaceSequenceRoot(instance, root, replacement) is { } replaced
+						? call.Update(replaced, call.Arguments)
+						: null,
 
-			return null;
+				MethodCallExpression { Arguments.Count: > 0 } call =>
+					ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced
+						? call.Update(null, [replaced, .. call.Arguments.Skip(1)])
+						: null,
+
+				MemberExpression { Expression: { } instance } member =>
+					ReplaceSequenceRoot(instance, root, replacement) is { } replaced
+						? member.Update(replaced)
+						: null,
+
+				_ => null,
+			};
 		}
 
 		public Expression? BuildAggregationFunction( 

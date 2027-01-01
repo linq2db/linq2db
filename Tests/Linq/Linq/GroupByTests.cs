@@ -5759,19 +5759,51 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			var query =
+			var byCount =
 				from c in db.Child
 				group c by c.ParentID into g
 				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
 				select g.Key;
 
+			var byCountOverVariable =
+				from c in db.Child
+				group c by c.ParentID into g
+				let max = g.Max(x => x.ChildID)
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < max) descending, g.Key
+				select g.Key;
+
+			var byCountOverDerivedQuery =
+				from x in
+					from c in db.Child
+					group c by c.ParentID into g
+					select new { g.Key, Max = g.Max(y => y.ChildID) }
+				orderby db.Child.Count(c => c.ParentID == x.Key && c.ChildID < x.Max) descending, x.Key
+				select x.Key;
+
+			// The aggregate in the projection keeps the GROUP BY, yet MySQL and MariaDB order such a query wrong, and Oracle refuses it.
+			var byCountBesideAggregate =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
+				select new { g.Key, Min = g.Min(x => x.ChildID) };
+
 			var expected = Child
 				.GroupBy(c => c.ParentID)
 				.OrderByDescending(g => g.Count(c => c.ChildID < g.Max(x => x.ChildID)))
 				.ThenBy(g => g.Key)
-				.Select(g => g.Key);
+				.Select(g => new { g.Key, Min = g.Min(x => x.ChildID) })
+				.ToList();
 
-			AssertQuery(query)
+			AssertQuery(byCount)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountOverVariable)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountOverDerivedQuery)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountBesideAggregate)
 				.ShouldBe(expected);
 		}
 
@@ -5800,6 +5832,81 @@ namespace Tests.Linq
 
 			AssertQuery(filtered);
 			AssertQuery(selected);
+		}
+
+		// SQLite only: the rule is the same for every provider, and SQLite refuses an aggregate of the outer query inside EXISTS
+		// even where the GROUP BY is kept.
+		[Test]
+		public void ExistsOfOrderByReadsGroupAggregate([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var byAny =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Any(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)), g.Key
+				select g.Key;
+
+			var byAnyOverVariable =
+				from c in db.Child
+				group c by c.ParentID into g
+				let max = g.Max(x => x.ChildID)
+				orderby db.Child.Any(c => c.ParentID == g.Key && c.ChildID < max), g.Key
+				select g.Key;
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderBy(g => g.Any(c => c.ChildID < g.Max(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => g.Key)
+				.ToList();
+
+			AssertQuery(byAny)
+				.ShouldBe(expected);
+
+			AssertQuery(byAnyOverVariable)
+				.ShouldBe(expected);
+		}
+
+		// EXISTS over an aggregate of the groups. With the aggregate inside it SQLite and Oracle refuse the query, and over a unique
+		// key the GROUP BY would be lost on every provider.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void ExistsReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var overKey =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)),
+				};
+
+			var overUniqueKey =
+				from p in db.Parent1
+				group p by p.ParentID into g
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID % 10 < g.Max(x => x.ParentID)),
+				};
+
+			var overVariable =
+				from p in db.Parent1
+				group p by p.ParentID into g
+				let max = g.Max(x => x.ParentID)
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID % 10 < max),
+				};
+
+			AssertQuery(overKey);
+			AssertQuery(overUniqueKey);
+			AssertQuery(overVariable);
 		}
 	}
 }

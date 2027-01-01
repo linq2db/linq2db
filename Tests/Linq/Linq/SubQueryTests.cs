@@ -42,6 +42,40 @@ namespace Tests.Linq
 						.Count(),
 				};
 
+			var parents = db.GetTable<Parent>();
+
+			var nullable =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = parents
+						.Where(x => x.ParentID <= p.ParentID && x.ParentID > parents.Count(y => y.ParentID == x.ParentID))
+						.Max(x => x.Value1),
+				};
+
+			AssertQuery(query);
+			AssertQuery(nullable);
+		}
+
+		// Here the repeated node is the range variable of the group join, not a table. SQLite only: the query fails before any SQL
+		// is generated, the same for every provider.
+		[Test]
+		public void AggregateFilteredBySubQueryOverTheSameGroupJoin([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				join c in db.Child on p.ParentID equals c.ParentID into ch
+				select new
+				{
+					p.ParentID,
+					Count = ch
+						.Where(c => c.ChildID > ch.Min(x => x.ChildID))
+						.Count(),
+				};
+
 			AssertQuery(query);
 		}
 

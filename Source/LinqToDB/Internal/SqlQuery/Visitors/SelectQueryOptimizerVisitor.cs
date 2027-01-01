@@ -1127,9 +1127,25 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
+		// A subquery can read the column through columns of the queries between: of one around the clause, or of one merged
+		// already, as a merge does not correct the references inside a subquery it has just put into the clause.
 		static bool IsReadBySubQuery(IQueryElement clause, SqlColumn column)
 		{
-			return clause.AnyElement(e => e is SelectQuery subQuery && subQuery.HasElement(column));
+			HashSet<SqlColumn>? visited = null;
+
+			return clause.AnyElement(e => e is SelectQuery subQuery && IsRead(subQuery));
+
+			bool IsRead(IQueryElement element)
+			{
+				return element.AnyElement(e => e is SqlColumn read
+					&& (ReferenceEquals(read, column) || (IsFirstVisit(read) && IsRead(read.Expression))));
+			}
+
+			bool IsFirstVisit(SqlColumn read)
+			{
+				visited ??= new(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default);
+				return visited.Add(read);
+			}
 		}
 
 		static bool IsGroupingQueryCanBeOptimized(SelectQuery selectQuery)
@@ -2726,9 +2742,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						return false;
 					}
 
-					if (IsReadBySubQuery(parentQuery.OrderBy, column))
+					if (IsReadBySubQuery(parentQuery.OrderBy, column) || IsReadBySubQuery(parentQuery.Select, column))
 					{
-						// A subquery of ORDER BY would hold the aggregate, and nothing else would keep the GROUP BY.
+						// The aggregate would stand inside the subquery: some databases refuse it there or compute it wrong, and the
+						// GROUP BY could be dropped, as the query itself would have no aggregate.
 						return false;
 					}
 

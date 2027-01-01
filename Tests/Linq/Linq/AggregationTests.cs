@@ -8,11 +8,14 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -1021,6 +1024,37 @@ namespace Tests.Linq
 		private static T SumCustom<T>([ExprParameter] IEnumerable<T> items)
 		{
 			throw new ServerSideOnlyException(nameof(SumCustom));
+		}
+
+		[Sql.Extension("Sum({expr})", IsAggregate = true, ServerSideOnly = true)]
+		private static TV SumCustomQuery<T, TV>(IQueryable<T> source, [ExprParameter] Expression<Func<T, TV>> expr)
+		{
+			return source.Provider.Execute<TV>(
+				Expression.Call(
+					null,
+					MethodHelper.GetMethodInfo(SumCustomQuery, source, expr),
+					source.Expression, Expression.Quote(expr)));
+		}
+
+		// The argument counts rows of the table the aggregate reads. A table in a variable is the same node in both places. SQLite
+		// only: the query is built the same way for every provider.
+		[Test]
+		public void CustomAggregateOverSubQueryOfTheSameTable([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.GetTable<Child>();
+			var expected = Child.Sum(c => Child.Count(x => x.ParentID == c.ParentID));
+
+			var inSubQuery = db.Parent
+				.Select(p => new { p.ParentID, Sum = SumCustom(children, c => children.Count(x => x.ParentID == c.ParentID)) })
+				.ToList();
+
+			var ofQuery = SumCustomQuery(children, c => children.Count(x => x.ParentID == c.ParentID));
+
+			inSubQuery.Count.ShouldBe(Parent.Count());
+			inSubQuery.ShouldAllBe(r => r.Sum == expected);
+			ofQuery.ShouldBe(expected);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3259")]
