@@ -1186,6 +1186,232 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		[Test]
+		public void InnerJoinAfterEqualLeftJoinDropsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { p.ParentID, a.FirstName, b.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		[Test]
+		public void InsertOverInnerJoinAfterEqualLeftJoinInsertsMatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable<KeyedNullableRow>();
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { p.ParentID, A = (int?)a.ID, B = b.ID };
+
+			query.Insert(t, r => new KeyedNullableRow { Id = r.ParentID, A = r.A, B = r.B });
+
+			var expected =
+				from p in Parent
+				join b in Person on p.Value1 equals b.ID
+				select new { Id = p.ParentID, A = (int?)b.ID, B = (int?)b.ID };
+
+			AreEqual(expected, t.Select(r => new { r.Id, r.A, r.B }));
+		}
+
+		// The INNER JOIN finds a match for every row, so only the comparison with NULL decides whether the LEFT JOIN may become INNER.
+		[Test]
+		public void NullSafeInnerJoinAfterSqlLeftJoinKeepsEveryRow([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.InnerJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1 },
+					new { Id = 2, A = (int?)null },
+				],
+				query);
+		}
+
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void InnerJoinAfterEqualLeftSelfJoinDropsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on l.ID equals r.ID
+				from c in db.Parent.RightJoin(c => c.ParentID == l.ID)
+				from a in db.Person.LeftJoin(a => a.ID == r.ID)
+				from b in db.Person.InnerJoin(b => b.ID == r.ID)
+				select new { c.ParentID, a.FirstName, b.LastName };
+
+			var expected =
+				from c in Parent
+				join p in Person on c.ParentID equals p.ID
+				select new { c.ParentID, p.FirstName, p.LastName };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		// The second join to Person reads Child, which is joined after the first one, so it cannot move there.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinThatReadsLaterTableStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID * 10 + 1 != c.ChildID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			// for YDB the condition is in WHERE, so the second join can be removed
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins && context.IsAnyOf(TestProvName.AllYdb) ? 2 : 3);
+		}
+
+		// The rest of the condition does not read Child, so it can move over that join.
+		[Test]
+		public void InnerJoinWithOtherConditionIsMergedOverOtherJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID != p.ParentID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// `b.ID = p.ParentID` and `b.ID = c.ParentID` are one comparison, so `a.ID = p.Value1` has no pair.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void EqualLeftJoinWithExtraComparisonStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var leftThenLeft =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenLeft);
+
+			leftThenLeft
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+
+			var leftThenInner =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenInner);
+
+			leftThenInner
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		// The first join is INNER, so it has already dropped the rows that fail its extra comparison.
+		[Test]
+		public void EqualLeftJoinIsMergedIntoInnerJoinWithExtraComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.InnerJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// The join that becomes INNER must not take in a join that reads a later table.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinThatReadsLaterTableStaysApartFromMergedLeftJoin([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from d in db.Person.InnerJoin(d => d.ID == p.Value1 && d.ID * 10 + 1 != c.ChildID)
+				select new { p.ParentID, a.FirstName, b.LastName, d.Gender, c.ChildID };
+
+			AssertQuery(query);
+
+			// for YDB the condition is in WHERE, so the last join can be removed too
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(!optimizeJoins ? 4 : context.IsAnyOf(TestProvName.AllYdb) ? 2 : 3);
+		}
+
 		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
 		// turn into a comparison of a column with itself.
 		[Test]
@@ -1613,6 +1839,8 @@ namespace Tests.Linq
 
 		// ACE starts this message with `JOIN`, Jet with `Join`
 		const string AccessSelfJoinWithRightJoin = "expression not supported";
+
+		const string AccessJoinOnTwoTables = "expression not supported";
 
 		// A conditional projection of an outer-joined source reads NULL for an outer row without a match. Lifting the
 		// projection out of the joined subquery evaluates it over the NULL-extended row instead, where `Value1 IS NULL`

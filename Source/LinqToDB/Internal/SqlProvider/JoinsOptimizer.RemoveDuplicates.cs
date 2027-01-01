@@ -151,15 +151,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 					var found = false;
 					for (var j = 0; !found && j < found1.Count; j++)
-					{
-						var f1 = found1[j];
-						found = IsSimilarFields(f1.RightField, f2.RightField)
-							&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
-							// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
-							&& (RejectsNull(f1, join1Nullability)
-								? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
-								: !RejectsNull(f2, join2Nullability));
-					}
+						found = IsSameComparison(found1[j], f2);
 
 					if (!found)
 					{
@@ -176,12 +168,26 @@ namespace LinqToDB.Internal.SqlProvider
 					if (found2.Count != join1.Condition.Predicates.Count)
 						return false;
 
+					// join2 can repeat one comparison of join1 and lack another one, and a left join1 would find fewer rows then
+					if (join1.JoinType == JoinType.Left && found1.Any(f1 => !found2.Exists(f2 => IsSameComparison(f1, f2))))
+						return false;
+
 					// currently no dependencies in search condition allowed for left join
 					if (IsDepended(statement, join1, join2))
 						return false;
 				}
 
 				foundPairs = found2;
+
+				bool IsSameComparison(EqualityFields f1, EqualityFields f2)
+				{
+					return IsSimilarFields(f1.RightField, f2.RightField)
+						&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
+						// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
+						&& (RejectsNull(f1, join1Nullability)
+							? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
+							: !RejectsNull(f2, join2Nullability));
+				}
 			}
 			else
 			{
@@ -231,6 +237,20 @@ namespace LinqToDB.Internal.SqlProvider
 			if (uniqueFields == null)
 				return false;
 
+			// the rest of the condition moves to join1, which cannot read a table joined after it
+			if (join1 != null)
+			{
+				var laterSources = fromTable.Joins
+					.SkipWhile(j => j != join1)
+					.Skip(1)
+					.TakeWhile(j => j != join2)
+					.SelectMany(j => QueryHelper.EnumerateAccessibleSources(j.Table))
+					.ToList();
+
+				if (QueryHelper.IsDependsOnSources(join2.Condition, laterSources))
+					return false;
+			}
+
 			var notNullPairs = new List<EqualityFields>();
 
 			if (join1 == null)
@@ -249,6 +269,13 @@ namespace LinqToDB.Internal.SqlProvider
 				// without a filter the rows an earlier outer join adds with an empty left side would stay
 				if (notNullPairs.Count == 0 && join2Nullability.CanBeNullSource(fromTable.Source) == true)
 					return false;
+			}
+
+			// the merged join has to drop the rows without a match, as the inner join2 does
+			if (join1?.JoinType == JoinType.Left && join2.JoinType == JoinType.Inner)
+			{
+				join1.JoinType = JoinType.Inner;
+				join1.IsWeak   = false;
 			}
 
 			foreach (var item in foundPairs)
