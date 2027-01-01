@@ -483,6 +483,21 @@ namespace LinqToDB.Internal.DataProvider.Oracle.Translation
 		{
 			protected virtual bool IsWithinGroupRequired => true;
 
+			public override ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
+			{
+				// SUBSTR(value, GREATEST(LENGTH(value) - length + 1, 1), length)
+				// Oracle counts a negative start from the right, so a length beyond the string is clamped to the first character.
+
+				var factory = translationContext.ExpressionFactory;
+				var intType = factory.GetDbDataType(typeof(int));
+
+				var start = factory.Function(intType, "GREATEST",
+					factory.Add(intType, factory.Sub(intType, factory.Length(value), length), factory.Value(1)),
+					factory.Value(1));
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Substr", value, start, length);
+			}
+
 			// Oracle treats empty string as NULL, so LTRIM/RTRIM may return NULL even when
 			// both arguments are non-null (e.g. LTRIM('aaa','a') -> '' -> NULL). Mark the
 			// function nullable so the optimizer keeps `IS NULL` predicates on the result.
