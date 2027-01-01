@@ -732,6 +732,126 @@ namespace Tests.Linq
 			visitor.FirstIterationPassesExecuted.ShouldBe(visitor.FirstIterationPassesReached);
 			visitor.LaterIterationPassesExecuted.ShouldBe(0);
 		}
+
+		// FROM (FROM (FROM Child c JOIN Parent p) s1 JOIN Parent p1) s2 JOIN Parent p2 ... — the self-join chain shape.
+		// A finalized statement is already flattened, so the tree is built by hand.
+		static (SelectQuery Query, SqlColumn Key) BuildJoinChain(MappingSchema ms, int depth)
+		{
+			var child  = new SqlTable(ms.GetEntityDescriptor(typeof(Model.Child)));
+			var parent = new SqlTable(ms.GetEntityDescriptor(typeof(Model.Parent)));
+
+			var query  = new SelectQuery();
+			var source = new SqlTableSource(child, "c");
+
+			source.Joins.Add(new SqlJoinedTable(JoinType.Inner, new SqlTableSource(parent, "p"), false, new SqlSearchCondition()
+				.AddEqual(child.FindFieldByMemberName(nameof(Model.Child.ParentID))!, parent.FindFieldByMemberName(nameof(Model.Parent.ParentID))!, CompareNulls.LikeSql)));
+
+			query.From.Tables.Add(source);
+
+			var key = query.Select.AddNewColumn(parent.FindFieldByMemberName(nameof(Model.Parent.ParentID))!);
+
+			for (var i = 1; i <= depth; i++)
+			{
+				parent = new SqlTable(ms.GetEntityDescriptor(typeof(Model.Parent)));
+
+				var next = new SelectQuery();
+
+				source = new SqlTableSource(query, $"s{i}");
+
+				source.Joins.Add(new SqlJoinedTable(JoinType.Inner, new SqlTableSource(parent, $"p{i}"), false, new SqlSearchCondition()
+					.AddEqual(key, parent.FindFieldByMemberName(nameof(Model.Parent.ParentID))!, CompareNulls.LikeSql)));
+
+				next.From.Tables.Add(source);
+
+				key   = next.Select.AddNewColumn(parent.FindFieldByMemberName(nameof(Model.Parent.ParentID))!);
+				query = next;
+			}
+
+			return (query, key);
+		}
+
+		static LinqToDB.Internal.SqlQuery.Visitors.SelectQueryOptimizerVisitor OptimizeStatement(Model.TestDataConnection db, SqlStatement statement)
+		{
+			var visitor = new LinqToDB.Internal.SqlQuery.Visitors.SelectQueryOptimizerVisitor();
+
+			visitor.Optimize(
+				statement,
+				statement,
+				db.DataProvider.SqlProviderFlags,
+				removeWeakJoins: true,
+				db.Options,
+				db.MappingSchema,
+				new EvaluationContext());
+
+			return visitor;
+		}
+
+		[Test]
+		public void CorrectionWalksSkipPulledUpJoinsInJoinChain()
+		{
+			using var db = GetDataConnection();
+
+			var (query, _) = BuildJoinChain(db.MappingSchema, 4);
+
+			var visitor = OptimizeStatement(db, new SqlSelectStatement(query));
+
+			visitor.CorrectionWalks.ShouldBeGreaterThan(0);
+			visitor.ScopedCorrectionWalks.ShouldBeGreaterThan(0);
+		}
+
+		[Test]
+		public void CorrectionWalksStayFullWithEnclosingQueryReference()
+		{
+			using var db = GetDataConnection();
+
+			var (query, key) = BuildJoinChain(db.MappingSchema, 4);
+
+			// OUTER APPLY body referencing a column of the query that encloses it
+			var child = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(Model.Child)));
+			var apply = new SelectQuery();
+
+			apply.From.Table(child);
+			apply.Where.SearchCondition.AddEqual(child.FindFieldByMemberName(nameof(Model.Child.ParentID))!, key, CompareNulls.LikeSql);
+
+			var applyColumn = apply.Select.AddNewColumn(child.FindFieldByMemberName(nameof(Model.Child.ChildID))!);
+
+			query.From.Tables[0].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, new SqlTableSource(apply, "a"), false, new SqlSearchCondition()));
+			query.Select.AddNew(applyColumn);
+
+			var visitor = OptimizeStatement(db, new SqlSelectStatement(query));
+
+			visitor.CorrectionWalks.ShouldBeGreaterThan(0);
+			visitor.ScopedCorrectionWalks.ShouldBe(0);
+		}
 #endif
+
+		[Table]
+		sealed class NullableGuardRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N1 { get; set; }
+			[Column]     public int? N2 { get; set; }
+		}
+
+		[ActiveIssue(6555, ErrorMessage = "Count equal to 12{0}But was:{1}8", Details = "The negated AND list drops the IS NOT NULL guard, losing the rows with N2 NULL (8 of 12 rows); measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6555")]
+		public void NegatedNullGuardWithEqualityAndCoalesce([DataSources] string context)
+		{
+			int?[] values = [null, 0, 3, 5];
+
+			var data = values
+				.SelectMany((n1, i) => values.Select((n2, j) => new NullableGuardRow { Id = i * values.Length + j + 1, N1 = n1, N2 = n2 }))
+				.ToArray();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var flag = false;
+
+			var query = table
+				.Where(r => !(r.N2 != null && (r.N2 == 5 || flag) && (r.N2 ?? 0) > 2));
+
+			AssertQuery(query);
+		}
 	}
 }

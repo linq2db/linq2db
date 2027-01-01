@@ -14,7 +14,8 @@ namespace Tests.Model.Remote.SignalR
 	public class TestSignalRDataContext : SignalRDataContext, ITestDataContext
 	{
 		// Started hub connections not leased by any context, per hub URL. Contexts alive at the same time get
-		// separate connections: the test hub runs one invocation per connection at a time.
+		// separate connections: the test hub sets no LinqToDBHubOptions, so it runs the calls of one connection
+		// one at a time and a shared connection would queue one context's calls behind another's.
 		static readonly Dictionary<string, Stack<PooledHubConnection>> _idleConnections = new(StringComparer.Ordinal);
 		static readonly Lock                                           _idleConnectionsLock = new();
 
@@ -117,8 +118,9 @@ namespace Tests.Model.Remote.SignalR
 		}
 
 		// One context's use of a pooled connection. A call after Return is refused, and the connection is
-		// pooled again only if no call is running and none was cancelled or failed: the hub keeps running a
-		// cancelled invocation and runs one invocation per connection at a time.
+		// pooled again only if no call is running and none was cancelled or failed: a cancelled call may still
+		// hold the connection's only call slot on the hub until its operation notices the cancellation, and
+		// discarding the connection after any failure keeps the next test off a connection in an unknown state.
 		sealed class Lease(string hubUrl, PooledHubConnection connection) : ILinqService
 		{
 			readonly Lock _lock = new();
@@ -226,7 +228,7 @@ namespace Tests.Model.Remote.SignalR
 			public SignalRLinqServiceClient Client     { get; }
 
 			// Without automatic reconnect a connection that drops stays down. It reports Disconnected
-			// before it raises Closed, so check both where the client has State. The net462 client has
+			// before it raises Closed, so check both where the client has State. The NETFX client has
 			// no State, so a connection that dropped but has not raised Closed yet can still be handed
 			// out there; only the test using it fails, and it is not pooled again after that failure.
 #if NETFRAMEWORK
@@ -257,8 +259,8 @@ namespace Tests.Model.Remote.SignalR
 				Task.Run(DisposeConnectionAsync).GetAwaiter().GetResult();
 			}
 
-			// DisposeAsync returns Task on net462 and ValueTask on net8.0+, so awaiting it is the one form
-			// that compiles on both; MA0215 fires on net462 only, where returning the task would compile.
+			// DisposeAsync returns Task on NETFX and ValueTask on .NET, so awaiting it is the one form
+			// that compiles on both; MA0215 fires on NETFX only, where returning the task would compile.
 #pragma warning disable MA0215 // Return the task instead of awaiting it
 			async Task DisposeConnectionAsync()
 			{

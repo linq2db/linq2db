@@ -1,5 +1,13 @@
 # LINQ to DB<!-- omit in toc -->
 
+<!--
+Note for AI coding agents: this package contains an Agent Skill for linq2db that matches this package
+version: skills/linq2db/SKILL.md, with references in skills/linq2db/references/. After restore it is in the
+NuGet global packages folder, next to this file: <global-packages>/linq2db/<version>/skills/linq2db/
+(`dotnet nuget locals global-packages --list` prints the folder). See "Agent Skill" below for how a user
+copies it into a repository.
+-->
+
 [![License](https://img.shields.io/github/license/linq2db/linq2db)](MIT-LICENSE.txt)
 
 - [Standout Features](#standout-features)
@@ -28,6 +36,7 @@
   - [Merge](#merge)
   - [Window (Analytic) Functions](#window-analytic-functions)
 - [Analyzers](#analyzers)
+- [Agent Skill](#agent-skill)
 - [MiniProfiler](#miniprofiler)
 - [More](#more)
 
@@ -42,11 +51,11 @@ In other words **LINQ to DB is type-safe SQL**.
 ## Standout Features
 
 - Rich Querying API:
-  - [Explicit Join Syntax](https://linq2db.github.io/articles/sql/join-operators.html) (In addition to standard LINQ join syntax)
-  - [CTE Support](https://linq2db.github.io/articles/sql/cte.html)
-  - [Bulk Copy/Insert](https://linq2db.github.io/articles/sql/bulk-copy.html)
-  - [Window/Analytic Functions](https://linq2db.github.io/articles/sql/window-functions-%28analytic-functions%29.html)
-  - [Merge API](https://linq2db.github.io/articles/sql/merge/merge-api-description.html)
+  - [Explicit Join Syntax](https://linq2db.github.io/documentation/sql/join-operators.html) (In addition to standard LINQ join syntax)
+  - [CTE Support](https://linq2db.github.io/documentation/sql/cte.html)
+  - [Bulk Copy/Insert](https://linq2db.github.io/documentation/sql/bulk-copy.html)
+  - [Window/Analytic Functions](https://linq2db.github.io/documentation/sql/window-functions-%28analytic-functions%29.html)
+  - [Merge API](https://linq2db.github.io/documentation/sql/merge/merge-api-description.html)
 - Extensibility:
   - [Ability to Map Custom SQL to Static Functions](https://github.com/linq2db/linq2db/tree/master/Source/LinqToDB/Sql/)
 
@@ -117,6 +126,8 @@ In your `web.config` or `app.config` make sure you have a connection string (che
 </connectionStrings>
 ```
 
+This works without code on .NET Framework 4.7 or later. Applications that target .NET Framework 4.6.2 or .NET need the [linq2db.Compat](https://www.nuget.org/packages/linq2db.Compat) package and its startup code.
+
 ### Using Connection String Settings Provider
 
 Alternatively, you can implement custom settings provider with `ILinqToDBSettings` interface, for example:
@@ -164,7 +175,7 @@ DataConnection.DefaultSettings = new MySettings();
 
 ### Use with ASP.NET Core and Dependency Injection
 
-See [article](https://linq2db.github.io/articles/get-started/asp-dotnet-core/index.html).
+See [article](https://linq2db.github.io/documentation/get-started/asp-dotnet-core/index.html).
 
 ## Define **POCO** class
 
@@ -324,7 +335,7 @@ public static List<Product> GetProducts()
 }
 ```
 
-Make sure you **always** wrap your `DataConnection` class (in our case `DbNorthwind`) in a `using` statement. This is required for proper resource management, like releasing the database connections back into the pool ([more details](https://linq2db.github.io/articles/general/managing-data-connection.html)).
+Make sure you **always** wrap your `DataConnection` class (in our case `DbNorthwind`) in a `using` statement. This is required for proper resource management, like releasing the database connections back into the pool ([more details](https://linq2db.github.io/documentation/general/managing-data-connection.html)).
 
 ## Queries
 
@@ -434,7 +445,7 @@ select new Product
 };
 ```
 
-[More samples are here](https://linq2db.github.io/articles/sql/join-operators.html)
+[More samples are here](https://linq2db.github.io/documentation/sql/join-operators.html)
 
 ### Creating your POCOs
 
@@ -585,7 +596,7 @@ db.Product
 
 ### Bulk Copy
 
-Bulk copy feature supports the transfer of large amounts of data into a table from another data source. For more details read this [article](https://linq2db.github.io/articles/sql/bulk-copy.html).
+Bulk copy feature supports the transfer of large amounts of data into a table from another data source. For more details read this [article](https://linq2db.github.io/documentation/sql/bulk-copy.html).
 
 ```c#
 using LinqToDB.Data;
@@ -685,11 +696,11 @@ public class DbNorthwind : LinqToDB.Data.DataConnection
 
 ### Merge
 
-[Here](https://linq2db.github.io/articles/sql/merge/merge-api.html) you can read about SQL MERGE support.
+[Here](https://linq2db.github.io/documentation/sql/merge/merge-api.html) you can read about SQL MERGE support.
 
 ### Window (Analytic) Functions
 
-[Here](https://linq2db.github.io/articles/sql/window-functions-%28analytic-functions%29.html) you can read about Window (Analytic) Functions support.
+[Here](https://linq2db.github.io/documentation/sql/window-functions-%28analytic-functions%29.html) you can read about Window (Analytic) Functions support.
 
 ## Analyzers
 
@@ -697,10 +708,11 @@ Roslyn analyzers and code fixes that flag legacy API usage, offer automatic migr
 
 | Id | Severity | Description |
 |----|----------|-------------|
-| [L2DB1001](https://github.com/linq2db/linq2db/wiki/L2DB1001) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
-| [L2DB1002](https://github.com/linq2db/linq2db/wiki/L2DB1002) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
-| [L2DB1003](https://github.com/linq2db/linq2db/wiki/L2DB1003) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
-| [L2DB1004](https://github.com/linq2db/linq2db/wiki/L2DB1004) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
+| [L2DB1001](https://linq2db.github.io/documentation/analyzers/L2DB1001.html) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
+| [L2DB1002](https://linq2db.github.io/documentation/analyzers/L2DB1002.html) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
+| [L2DB1003](https://linq2db.github.io/documentation/analyzers/L2DB1003.html) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
+| [L2DB1004](https://linq2db.github.io/documentation/analyzers/L2DB1004.html) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
+| [L2DB1005](https://linq2db.github.io/documentation/analyzers/L2DB1005.html) | Info | A hint passed as text (`TableHint("NOLOCK")`, `With`, `TablesInScopeHint`, `QueryHint`) has a typed provider helper that emits the same SQL (`AsSqlServer().WithNoLock()`). A code fix rewrites the call; when the call binds a generic overload it offers one rewrite per provider, each restricting the hint to that provider. |
 
 Adjust a rule's severity in `.editorconfig` (`none` disables the rule):
 
@@ -740,7 +752,22 @@ Turn all of them off for a project:
 </PropertyGroup>
 ```
 
-To run the rules against an older linq2db — sizing and applying a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
+To run the rules against an older linq2db — sizing a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. The L2DB1001 code fix needs linq2db 6.4.0 or later; on an older version the rule only reports. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
+
+## Agent Skill
+
+The package carries an [Agent Skill](https://agentskills.io/) for coding agents (Claude Code, Codex, GitHub Copilot,
+Cursor and others): `skills/linq2db/`, written for this package version. After restore it is in the NuGet
+global-packages folder, `<global-packages>/linq2db/<version>/skills/linq2db/`. Agents read skills from the
+repository, so copy it there with NuGet's `dotnet-package-skills` tool:
+
+```sh
+dotnet tool install --global dotnet-package-skills --prerelease
+dotnet-package-skills install                                  # skills of the direct package references
+dotnet-package-skills install --package linq2db@<version>      # when linq2db comes through another package
+```
+
+It writes `.agents/skills/linq2db/`; add `--destination .claude/skills` for Claude Code.
 
 ## MiniProfiler
 
@@ -807,4 +834,4 @@ public class DbDataContext : DataConnection
 
 ## More
 
-Still have questions left? Check out our [documentation site](https://linq2db.github.io) and [FAQ](https://linq2db.github.io/articles/faq.html)
+Still have questions left? Check out our [documentation site](https://linq2db.github.io) and [FAQ](https://linq2db.github.io/documentation/faq.html)

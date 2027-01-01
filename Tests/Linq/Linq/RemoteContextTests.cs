@@ -307,6 +307,32 @@ namespace Tests.Linq
 			}
 		}
 
+#if SUPPORTS_DATEONLY
+		[Table]
+		sealed class TimeOnlyRow
+		{
+			[PrimaryKey] public int      Id   { get; set; }
+			[Column]     public TimeOnly Time { get; set; }
+		}
+
+		[Test]
+		// SQLite cannot read a TimeOnly column back on a direct connection either
+		public void TimeOnlyKeepsSecondsAndFractions([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var early = new TimeOnly(10, 30, 20);
+			var late  = new TimeOnly(10, 30, 45, 123, 456);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<TimeOnlyRow>();
+
+			db.Insert(new TimeOnlyRow { Id = 1, Time = early });
+			db.Insert(new TimeOnlyRow { Id = 2, Time = late  });
+
+			table.OrderBy(r => r.Id).Select(r => r.Time).ToArray().ShouldBe([early, late]);
+			table.Where(r => r.Time == late).Select(r => r.Id).ToArray().ShouldBe([2]);
+		}
+#endif
+
 		[Table]
 		sealed class CombinedOptionRow
 		{
@@ -678,5 +704,26 @@ namespace Tests.Linq
 				public Task<int>             ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
 			}
 		}
+
+#if !NETFRAMEWORK
+		[ActiveIssue(6176, ErrorTypeName = "System.Net.Http.HttpRequestException", ErrorMessage = "404 (Not Found)",
+			Details = "The HttpClient transport puts a configuration name containing '/' into the route unescaped; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6176")]
+		[UsesRemoteContext]
+		// SQLite is only the backing database; the HttpClient transport puts the configuration name unescaped into the route, so the provider does not matter
+		public void HttpClientConfigurationNameWithSlashReachesService([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
+		{
+			// the alias shares the real configuration's connection and provider; only its name carries the slash
+			var alias = $"Cfg/Slash.{context}";
+
+			DataConnection.AddConfiguration(alias, GetConnectionString(context), GetDataProvider(context));
+
+			using var db = GetDataContext(alias + LinqServiceSuffix, transport: RemoteTransport.Http);
+
+			var count = db.Person.Count();
+
+			count.ShouldBe(Person.Count());
+		}
+#endif
 	}
 }

@@ -11,6 +11,7 @@ open LinqToDB.Interceptors
 open LinqToDB.Mapping
 open LinqToDB.Reflection
 open LinqToDB.Internal.Common
+open LinqToDB.Internal.Interceptors
 open LinqToDB.Internal.Reflection
 
 /// Stands in for a captured free variable while the quotation is converted back to an expression tree: the
@@ -168,7 +169,7 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
 
     // A call on Microsoft.FSharp.Linq.RuntimeHelpers.LeafExpressionConverter, matched by name + declaring-type
     // full name (never a cached MethodInfo) so it tolerates the FSharp.Core version difference between the
-    // net10.0 (10.1.x) and net462 (v9) builds.
+    // net11.0 (11.0.x) and other (10.0.x) builds.
     member private _.IsLeafCall (m: System.Reflection.MethodInfo) (name: string) =
         match m.DeclaringType with
         | null -> false
@@ -417,3 +418,7 @@ type FSharpQueryExpressionInterceptor private () =
                 FSharpRewriteVisitor(args.DataContext.MappingSchema).Visit expression
             else
                 expression
+
+    // A single stateless instance: its rewrites depend on the query and the mapping schema alone.
+    interface IInterceptorCacheKey with
+        member _.CacheKey = null

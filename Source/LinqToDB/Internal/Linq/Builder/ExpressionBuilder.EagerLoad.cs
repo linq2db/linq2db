@@ -411,7 +411,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			query.Init(sequence);
 			query.SetParametersAccessors(_parametersContext.CurrentSqlParameters.ToList());
 
-			BuildQuery(query, sequence, queryParameter, ref harvesters!, []);
+			if (!BuildQuery(query, sequence, queryParameter, ref harvesters!, []))
+				return query.ErrorExpression!;
 
 			var idx       = harvesters.Count;
 			var harvester = new DetachedHarvester<T>(query);
@@ -422,7 +423,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return resultExpression;
 		}
 
-		static Type BuildValueTupleType(Type[] types)
+		internal static Type BuildValueTupleType(Type[] types)
 		{
 			if (types.Length == 0)
 				throw new ArgumentException("Cannot build ValueTuple for 0 fields.", nameof(types));
@@ -440,7 +441,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return typeof(ValueTuple<,,,,,,,>).MakeGenericType(topTypes);
 		}
 
-		static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
+		internal static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
 		{
 			if (args.Length <= 7)
 			{
@@ -545,6 +546,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		EagerLoadingStrategy ResolveStrategy(IBuildContext buildContext)
 		{
+			// Default and CteUnion re-query the main query, which would run its data-modifying CTE again.
+			// KeyedQuery matches children to the buffered main rows instead.
+			if (HasInsertOutputQuery)
+				return EagerLoadingStrategy.KeyedQuery;
+
 			var strategy = buildContext.TranslationModifier.EagerLoadingStrategy
 			            ?? DataContext.Options.LinqOptions.DefaultEagerLoadingStrategy;
 
@@ -601,7 +607,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				Dictionary<Expression, Expression>? cteUnionCache = null;
 
 				if (strategy == EagerLoadingStrategy.CteUnion)
-					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, queryParameter, localHarvesters, previousKeys, attempt);
+					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, localHarvesters, previousKeys, attempt);
 
 				// Phase 2: Process each remaining eager load with the current strategy
 				var failed             = false;
@@ -614,6 +620,21 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (e.NodeType != ExpressionType.Extension || e is not SqlEagerLoadExpression eagerLoad)
 						return e;
+
+					// A child query runs as its own statement: a data-modifying CTE in it would insert again.
+					if (HasInsertOutputQuery && eagerLoad.SequenceExpression.Find(static se => IsInsertOutputQueryCall(se)) != null)
+						throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
+
+					// A query batch stream has a harvester of its own whatever the strategy: it is read after the main row, so
+					// it shares nothing with a buffered load of the same sequence.
+					if (eagerLoad.Stream != null)
+					{
+						// The command commits after its last stream, so a stream that fails would undo an insert already reported.
+						if (HasInsertOutputQuery)
+							throw new LinqToDBException(ErrorHelper.Error_QueryBatch_StreamWithOutputQuery);
+
+						return ProcessStreamedEagerLoad(eagerLoad, queryParameter, localHarvesters);
+					}
 
 					if (cteUnionCache != null && cteUnionCache.TryGetValue(eagerLoad.SequenceExpression, out var cachedExpression))
 						return cachedExpression;
@@ -657,12 +678,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Commit the attempt and apply any deferred query-level effects.
 					_eagerLoadState                = attempt;
 					LastEagerLoadFallbackChain     = fallbackChain;
-					if (attempt.QueryFinalizedRequested)
-						_query.IsFinalized = true;
 
-					// Single-query CteUnion (parent branch inlined into carrier) reconstructs from
-					// path-based carrier slots — ToColumns must be skipped. All other modes (harvester-only
-					// CteUnion, KeyedQuery, Default) use column-index-based projection via ToColumns.
+					// CteUnion (parent branch inlined into carrier) reconstructs from path-based carrier
+					// slots — ToColumns must be skipped. KeyedQuery and Default use column-index-based
+					// projection via ToColumns.
 					finalizer = attempt.HasCteUnionQuery
 						? static e => e
 						: e => ToColumns(buildContext.GetResultQuery(), e);
@@ -676,6 +695,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				(fallbackChain ??= new()).Add((strategy, attempt.FallbackReason));
 
 				localHarvesters.RemoveRange(harvesterSnapshot, localHarvesters.Count - harvesterSnapshot);
+
+				if (HasInsertOutputQuery)
+					throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
 
 				strategy = strategy switch
 				{
@@ -694,6 +716,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			List<T>?                   _prevList;
 			readonly IEqualityComparer<TKey>? _comparer;
 
+			// The key of a single nullable correlation value (a column, a window value, a nested
+			// branch's key boxed to object) can be NULL. A parent row with a NULL key gets the detail
+			// rows the SQL matched to it: none for `= NULL`, the NULL-keyed rows when the predicate
+			// compares NULLs as equal (CompareNulls.LikeClr). A dictionary rejects a null key, so
+			// those rows are kept apart.
+			List<T>?                   _nullKeyItems;
+
 			public HarvesterResult()
 			{
 			}
@@ -706,6 +735,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			public void Add(TKey key, T item)
 			{
 				List<T>? list;
+
+				if (key is null)
+				{
+					_nullKeyItems ??= new List<T>();
+					_nullKeyItems.Add(item);
+
+					return;
+				}
 
 				if (_prevList != null && (_comparer != null ? _comparer.Equals(_prevKey, key) : _prevKey!.Equals(key)))
 				{
@@ -735,6 +772,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public List<T> GetList(TKey key)
 			{
+				if (key is null)
+					return _nullKeyItems ?? new List<T>();
+
 				if (_items == null || !_items.TryGetValue(key, out var list))
 					return new List<T>();
 				return list;

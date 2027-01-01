@@ -17,7 +17,10 @@ namespace LinqToDB.Benchmarks
 
 		private static IConfig Create()
 		{
-			var netfx = Job.Default.WithRuntime(ClrRuntime.Net462).WithDefault().AsBaseline();
+			var netfx = Job.Default
+				.WithRuntime(ClrRuntime.Net47)
+				.WithDefault()
+				.AsBaseline();
 			var net80 = Job.Default.WithRuntime(CoreRuntime.Core80).WithDefault();
 			var net90 = Job.Default.WithRuntime(CoreRuntime.Core90).WithDefault();
 			var net10 = Job.Default.WithRuntime(CoreRuntime.Core10_0).WithDefault();

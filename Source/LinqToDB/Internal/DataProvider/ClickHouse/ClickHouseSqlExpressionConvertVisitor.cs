@@ -22,6 +22,7 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 		protected override bool SupportsNullInColumn             => false;
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		protected override bool HasNativeUnsignedIntegers        => true;
 
 		/// <summary>
 		/// <c>intDiv</c>, because ClickHouse's <c>/</c> produces a float even between two integers.
@@ -92,6 +93,39 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			return element.IsSubtract
 				? Factory.Sub(type, temporal, interval)
 				: Factory.Add(type, temporal, interval);
+		}
+
+		/// <summary>
+		/// A <c>DateTime64</c> holds the instant and labels it with a zone, which no reader hands back as an offset, so
+		/// a value converted to a zone cannot be produced. Reading the wall clock in a zone and attaching a zone to a
+		/// wall clock can.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <summary>
+		/// <c>toTimeZone</c> takes its zone as a constant: a column fails with <c>Code 44</c>.
+		/// </summary>
+		public override bool RequiresConstantTimeZone => true;
+
+		/// <remarks>
+		/// Both directions go through the wall clock's text. Re-read without a zone it would follow the session's, so
+		/// a wall clock is re-read as UTC, which keeps it what it says; an attached value is taken back to UTC, the
+		/// zone a <see cref="DateTimeOffset"/> is written in.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			return element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(element.Type, Precedence.Primary, "toDateTime64(toString(toTimeZone({0}, {1})), 7, 'UTC')", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, re-read as UTC.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> ZoneConversion(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, 'UTC') - {1}, 'UTC')", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, {1}), 'UTC')", element.Value, element.Zone),
+				_                                    => null,
+			};
 		}
 
 		/// <summary>
@@ -204,10 +238,18 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		{
 			return element.Operation switch
 			{
-				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", element.Expr),
+				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", UnsignedOperand()),
 				SqlUnaryOperation.Negation        => new SqlFunction(element.Type, "negate", element.Expr),
 				_                                 => base.ConvertSqlUnaryExpression(element),
 			};
+
+			// toUInt64 / toUInt32 keep the bits of a negative value
+			ISqlExpression UnsignedOperand()
+			{
+				return ReadsSignedStorage(element.Expr)
+					? Factory.Cast(element.Expr, Factory.GetDbDataType(element.SystemType!.ToUnderlying()), true)
+					: element.Expr;
+			}
 		}
 
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)

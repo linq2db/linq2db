@@ -65,12 +65,15 @@ namespace LinqToDB.Internal.DataProvider.Access
 			SqlProviderFlags.CalculateSupportedCorrelatedLevelWithAggregateQueries = true;
 			SqlProviderFlags.DefaultMultiQueryIsolationLevel                       = IsolationLevel.Unspecified;
 			SqlProviderFlags.IsOuterJoinSupportsInnerJoin                          = false;
+			SqlProviderFlags.IsNestedJoinsSupported                                = false;
 			SqlProviderFlags.IsMultiTablesSupportsJoins                            = false;
-			SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability              = true;
+			// LibRed's engine NULL-extends a derived table's constant column on an unmatched outer-join row
+			SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability              = provider != AccessProvider.LibRed;
 			SqlProviderFlags.SupportsPredicatesComparison                          = true;
 			SqlProviderFlags.IsSimpleCoalesceSupported                             = false;
 			SqlProviderFlags.IsSubqueryExpressionInsidePredicateSupported          = false;
 			SqlProviderFlags.IsSubqueryJoinOnOuterReferenceSupported               = false;
+			SqlProviderFlags.IsFromRequiredForSubQueryColumn                       = provider != AccessProvider.LibRed;
 
 			// LibRed's engine accepts a superset of Jet SQL
 			if (provider == AccessProvider.LibRed)

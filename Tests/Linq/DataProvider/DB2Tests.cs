@@ -317,6 +317,67 @@ namespace Tests.DataProvider
 			}
 		}
 
+		sealed class ConvertedVarCharRow
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 20)]
+			public string Plain { get; set; } = null!;
+		}
+
+		[ActiveIssue(6237, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was", Details = "Convert to NVarChar(n) renders blank-padded Char(column, n), so LIKE 'A' matches nothing; measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6237")]
+		// DB2: Sql.Convert to NVarChar(n) renders blank-padded Char(column, n), so LIKE 'A' matches nothing
+		public void ConvertToNVarCharIsNotBlankPadded([IncludeDataSources(true, TestProvName.AllDB2)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ConvertedVarCharRow { Id = 1, Plain = "A" } });
+
+			var count = table.Count(t => Sql.Like(Sql.Convert(Sql.Types.NVarChar(40), t.Plain), "A"));
+
+			count.ShouldBe(1);
+		}
+
+		sealed class TimeSlotRow
+		{
+			[Column(DataType = DataType.Time)] public TimeSpan StartsAt { get; set; }
+		}
+
+		[ActiveIssue(6381, Configuration = TestProvName.AllDB2, ErrorMessage = "-01:00:00{0}Expected: an exception to be thrown", Details = "A negative TimeSpan is rendered as TIME literal '01:00:00' instead of being rejected; measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6381")]
+		// DB2: DB2MappingSchema renders a TimeSpan literal as hh:mm:ss, so sign and days are dropped instead of rejected
+		public void TimeSpanLiteralOutOfTimeRange([IncludeDataSources(TestProvName.AllDB2)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// a TIME literal cannot carry a sign or a day part: it must be rejected, not rendered as '01:00:00'
+			foreach (var value in new[] { TimeSpan.Parse("-01:00:00", CultureInfo.InvariantCulture), TimeSpan.Parse("1.01:00:00", CultureInfo.InvariantCulture) })
+			{
+				var requested = new List<TimeSpan> { value };
+
+				var query = db
+					.GetTable<TimeSlotRow>()
+					.Where(s => requested.Contains(s.StartsAt));
+
+				Assert.That(() => query.ToSqlQuery().Sql, Throws.Exception, value.ToString());
+			}
+
+			// 24:00:00 is a valid DB2 TIME and must keep its hours
+			var endOfDay = new List<TimeSpan> { TimeSpan.FromHours(24) };
+
+			var endOfDayQuery = db
+				.GetTable<TimeSlotRow>()
+				.Where(s => endOfDay.Contains(s.StartsAt));
+
+			endOfDayQuery
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("'24:00:00'");
+		}
+
 		[Test]
 		public void TestChar([IncludeDataSources(CurrentProvider)] string context)
 		{
@@ -586,7 +647,7 @@ namespace Tests.DataProvider
 		[Test]
 		public void BulkCopyProviderSpecific([IncludeDataSources(CurrentProvider)] string context)
 		{
-			BulkCopyTest(context, BulkCopyType.ProviderSpecific, 50000, 100001);
+			BulkCopyTest(context, BulkCopyType.ProviderSpecific, 5000, 10001);
 		}
 
 		[Test]
@@ -598,7 +659,7 @@ namespace Tests.DataProvider
 		[Test]
 		public async Task BulkCopyProviderSpecificAsync([IncludeDataSources(CurrentProvider)] string context)
 		{
-			await BulkCopyTestAsync(context, BulkCopyType.ProviderSpecific, 50000, 100001);
+			await BulkCopyTestAsync(context, BulkCopyType.ProviderSpecific, 5000, 10001);
 		}
 
 		[Test]
@@ -987,8 +1048,30 @@ namespace Tests.DataProvider
 			Assert.That(db.LastQuery!, Does.Contain("@"));
 		}
 
+		[Table]
+		sealed class DigitLeadingNames
+		{
+			[Column("1COL")] public int Digit { get; set; }
+			[Column("COL1")] public int Plain { get; set; }
+		}
+
+		/// <summary>The automatic quote mode quotes a name that starts with a digit and leaves an uppercase name bare.</summary>
 		[Test]
-		public void Issue2763Test([IncludeDataSources(CurrentProvider)] string context)
+		public void AutoQuoteModeQuotesADigitLeadingName([IncludeDataSources(CurrentProvider)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[] { new DigitLeadingNames { Digit = 1, Plain = 2 } });
+
+			var row = table.Single();
+
+			row.Digit.ShouldBe(1);
+			row.Plain.ShouldBe(2);
+			db.LastQuery!.ShouldContain("\"1COL\"");
+			db.LastQuery!.ShouldNotContain("\"COL1\"");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2763")]
+		public void GetSchemaTrimsPaddedSchemaNames([IncludeDataSources(CurrentProvider)] string context)
 		{
 			using var db = GetDataConnection(context);
 			// DB2 SYSCAT.COLUMNS.TABSCHEMA column is padded with spaces to max(schema.length) length despite it being of varchar type

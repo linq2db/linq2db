@@ -16,6 +16,9 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		/// <inheritdoc/>
 		protected override bool SupportsNullInColumn => false;
 
+		/// <inheritdoc/>
+		protected override bool HasNativeUnsignedIntegers => true;
+
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
 
@@ -85,19 +88,126 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		/// <summary>
+		/// A zoned value cannot be materialised, so a value converted to a zone cannot be produced. Reading the wall
+		/// clock in a zone and attaching a zone to a wall clock can, through <c>DateTime::Split</c>.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <remarks>
+		/// The wall clock a zoned value shows is relabelled as GMT before it is made a timestamp again, and an
+		/// attached value has its zone removed, which leaves the instant in UTC: nothing zoned reaches a reader.
+		/// A zone name is taken as a <c>String</c> only - a <c>Utf8</c> one, which a string is written and bound
+		/// as, fails with <c>Failed to convert type: Utf8 to Uint16</c> - so it is cast. A wide value splits into a
+		/// 64-bit time structure, which only the 64-bit constructors take, and stays wide. Each result is optional in
+		/// YQL, as a shifted value is, so it is cast to its own type for the reason
+		/// <see cref="LowerTemporalArithmetic"/> gives.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			var wide   = IsWide(element.Value);
+			var suffix = wide ? "64" : "";
+			var type   = wide ? element.Type.WithDataType(DataType.Timestamp64) : element.Type;
+
+			var lowered = element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, which leaves the instant.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> ZoneConversion(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
+				_                                    => null,
+			};
+
+			return lowered == null ? null : Factory.Cast(lowered, type, true);
+		}
+
+		/// <summary>
+		/// Reads a component in a zone straight off the zoned value.
+		/// </summary>
+		/// <remarks>
+		/// Made a timestamp first, a wall clock before 1970-01-01, the start of a <c>Timestamp</c>, would be empty. Not
+		/// the day of the year, which YDB counts wrong there. <c>AddTimezone</c> answers NULL for an unknown zone, so over
+		/// a value that cannot be NULL it is unwrapped, which fails the query instead.
+		/// </remarks>
+		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
+		{
+			if (element is
+				{
+					Name: "DateTime::GetYear" or "DateTime::GetMonth" or "DateTime::GetDayOfMonth" or "DateTime::GetWeekOfYearIso8601" or "DateTime::GetDayOfWeek"
+						or "DateTime::GetHour" or "DateTime::GetMinute" or "DateTime::GetSecond" or "DateTime::GetMillisecondOfSecond",
+					Parameters: [var wallClock],
+				}
+				&& QueryHelper.UnwrapNullablity(wallClock) is SqlTimeZoneConversionExpression { Kind: SqlTimeZoneConversionKind.ToWallTime } conversion)
+			{
+				var canBeNull = conversion.Value.CanBeNullable(NullabilityContext)
+					|| (QueryHelper.UnwrapNullablity(conversion.Zone) is not (SqlValue or SqlParameter) && conversion.Zone.CanBeNullable(NullabilityContext));
+
+				var zoned = canBeNull
+					? "AddTimezone({0}, CAST({1} AS String))"
+					: "Unwrap(AddTimezone({0}, CAST({1} AS String)))";
+
+				var component = new SqlFunction(
+					element.Type,
+					element.Name,
+					element.Flags,
+					element.NullabilityType,
+					element.CanBeNullNullable,
+					ZoneConversion(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
+
+				return Visit(Optimize(NotifyReplaced(component, element)));
+			}
+
+			return base.VisitSqlFunction(element);
+		}
+
+		/// <summary>
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
-		/// A shift is lowered before its operand, so in a chain the operand may still be a shift node, typed by the
-		/// CLR mapping alone. Its wideness is that of the value it shifts in turn: the inner shift lowers to a
-		/// <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> here would not hold.
+		/// A shift or a time zone conversion is lowered before its operand, so the operand may still be such a node,
+		/// typed by the CLR mapping alone - as are the interval the member translator adds to a date and the date it
+		/// rebuilds from a split one. Its wideness is that of the value it shifts, converts or rebuilds in turn: the
+		/// inner node lowers to a <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> or a narrow
+		/// constructor here would not take.
 		/// </remarks>
 		bool IsWide(ISqlExpression temporal)
 		{
-			if (QueryHelper.UnwrapNullablity(temporal) is SqlTemporalArithmeticExpression inner)
+			var unwrapped = QueryHelper.UnwrapNullablity(temporal);
+
+			if (unwrapped is SqlTemporalArithmeticExpression inner)
 				return IsWide(inner.Temporal);
 
+			if (unwrapped is SqlTimeZoneConversionExpression conversion)
+				return IsWide(conversion.Value);
+
+			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
+				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
+
+			if (unwrapped is SqlColumn column)
+				return IsWide(column.Expression);
+
+			if (SplitValue(unwrapped) is { } split)
+				return IsWide(split);
+
 			return IsWideDateType(Factory.GetDbDataType(temporal));
+		}
+
+		/// <summary>
+		/// The value whose <c>DateTime::Split</c> the expression truncates, shifts or rebuilds, the way the member
+		/// translator spells <c>.Date</c> and a calendar shift.
+		/// </summary>
+		static ISqlExpression? SplitValue(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlFunction { Name: "DateTime::Split" } split => split.Parameters[0],
+				SqlFunction { Name: "DateTime::MakeTimestamp" or "DateTime::StartOfDay" or "DateTime::ShiftMonths" or "DateTime::ShiftYears" } function
+					=> SplitValue(function.Parameters[0]),
+				_ => null,
+			};
 		}
 
 		/// <summary>
@@ -179,18 +289,6 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		// YQL bitwise operators take unsigned operands only. A signed operand is reinterpreted with BitCast rather
 		// than converted with CAST, which yields NULL for a negative value, and a signed result is reinterpreted
 		// back. The operator inside is then unsigned on both sides, so it is not rewritten again.
-		static Type? UnsignedOf(Type type)
-		{
-			return type.ToUnderlying() switch
-			{
-				var t when t == typeof(sbyte) => typeof(byte),
-				var t when t == typeof(short) => typeof(ushort),
-				var t when t == typeof(int)   => typeof(uint),
-				var t when t == typeof(long)  => typeof(ulong),
-				_                             => null,
-			};
-		}
-
 		ISqlExpression BitCast(ISqlExpression expression, Type type)
 		{
 			var dbType = Factory.GetDbDataType(type);
@@ -204,7 +302,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		{
 			var operandType = operand.SystemType?.ToUnderlying();
 
-			if (operandType == null || UnsignedOf(operandType) == null)
+			if (operandType?.UnsignedIntegerType == null)
 				return null;
 
 			var widened = operandType == resultType ? operand : Factory.Cast(operand, Factory.GetDbDataType(resultType), true);
@@ -216,12 +314,22 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		{
 			if (element.Operation is SqlUnaryOperation.BitwiseNegation
 				&& element.SystemType?.ToUnderlying() is { } resultType
-				&& UnsignedOf(resultType) is { } unsignedType
+				&& resultType.UnsignedIntegerType is { } unsignedType
 				&& UnsignedOperand(element.Expr, resultType, unsignedType) is { } operand)
 			{
 				var negation = new SqlUnaryExpression(Factory.GetDbDataType(unsignedType), operand, element.Operation);
 
 				return BitCast(negation, resultType);
+			}
+
+			// an unsigned member stored as a signed type
+			if (element.Operation is SqlUnaryOperation.BitwiseNegation
+				&& element.SystemType?.ToUnderlying() is { IsIntegerType: true, IsSignedIntegerType: false } type)
+			{
+				var unsignedOperand = UnsignedTypedOperand(element.Expr, Factory.GetDbDataType(type).WithSystemType(element.SystemType!));
+
+				if (!ReferenceEquals(unsignedOperand, element.Expr))
+					return new SqlUnaryExpression(element.Type, unsignedOperand, element.Operation);
 			}
 
 			return base.ConvertSqlUnaryExpression(element);
@@ -250,7 +358,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				}
 
 				case "&" or "|" or "^"
-					when element.SystemType?.ToUnderlying() is { } resultType && UnsignedOf(resultType) is { } unsignedType:
+					when element.SystemType?.ToUnderlying() is { } resultType && resultType.UnsignedIntegerType is { } unsignedType:
 				{
 					var expr1 = UnsignedOperand(element.Expr1, resultType, unsignedType);
 					var expr2 = UnsignedOperand(element.Expr2, resultType, unsignedType);
@@ -262,9 +370,42 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 					return BitCast(operation, resultType);
 				}
+
+				// an unsigned operator needs unsigned operands on both sides; a literal is typed by the base before this
+				// runs, a non-literal operand typed otherwise (a parameter lent a signed type) is cast
+				case "&" or "|" or "^"
+					when element.SystemType?.ToUnderlying() is { } resultType && resultType.IsIntegerType && !resultType.IsSignedIntegerType:
+				{
+					var resultDbType = Factory.GetDbDataType(resultType).WithSystemType(element.SystemType!);
+
+					var expr1 = UnsignedTypedOperand(element.Expr1, resultDbType);
+					var expr2 = UnsignedTypedOperand(element.Expr2, resultDbType);
+
+					if (ReferenceEquals(expr1, element.Expr1) && ReferenceEquals(expr2, element.Expr2))
+						break;
+
+					return new SqlBinaryExpression(element.Type, expr1, element.Operation, expr2);
+				}
 			}
 
 			return base.ConvertSqlBinaryExpression(element);
+		}
+
+		ISqlExpression UnsignedTypedOperand(ISqlExpression operand, DbDataType resultDbType)
+		{
+			if (operand is SqlValue)
+				return operand;
+
+			return (QueryHelper.GetDbDataType(operand, MappingSchema).DataType, resultDbType.SystemType.ToUnderlying()) switch
+			{
+				// an operator over members stored as a signed type is computed in that type, whatever its own type says
+				(DataType.UInt32 or DataType.UInt64, var type) when ReadsSignedStorage(operand) => BitCast(operand, type),
+				(DataType.Byte or DataType.UInt16 or DataType.UInt32 or DataType.UInt64, _)     => operand,
+				// an unsigned value stored in the signed type of its width can be negative there, which a CAST turns into NULL
+				(DataType.Int64, var type) when type == typeof(ulong) => BitCast(operand, type),
+				(DataType.Int32, var type) when type == typeof(uint)  => BitCast(operand, type),
+				_                                                     => Factory.Cast(operand, resultDbType, true),
+			};
 		}
 
 		// Cast a Decimal operand to Double when the other operand is floating-point, so YQL accepts the
@@ -289,7 +430,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 			// a double stored as Decimal beside another Decimal operand (a column, or a literal typed by one): the C# expression
 			// computes in Double, while YQL Decimal arithmetic keeps the operands' scale and refuses differing Decimal types
-			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.UnwrappedNullableType is var type && (type == typeof(double) || type == typeof(float)))
+			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.IsFloatingPointType)
 				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, new SqlCastExpression(element.Expr2, doubleType, null));
 
 			return element;
@@ -326,6 +467,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					return (ISqlExpression)Visit(Optimize(new SqlCastExpression(applied, argType, null)));
 				}
 			}
+
+			// A 64-bit value splits into a 64-bit time structure, which only the 64-bit constructor takes.
+			if (func is { Name: "DateTime::MakeTimestamp" } && SplitValue(func) is { } split && IsWide(split))
+				return new SqlFunction(new DbDataType(func.Type.SystemType, DataType.Timestamp64), "DateTime::MakeTimestamp64", func.Flags, func.NullabilityType, func.CanBeNullNullable, func.Parameters);
 
 			return func.Name switch
 			{
@@ -411,7 +556,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				var fromSys  = fromType.SystemType.UnwrappedNullableType;
 
 				if ((fromType.DataType is DataType.Double or DataType.Single
-					|| fromSys == typeof(double) || fromSys == typeof(float))
+					|| fromSys.IsFloatingPointType)
 					&& !YdbMappingSchema.IsDecimalStorage(fromType))
 				{
 					var stringType = MappingSchema.GetDbDataType(typeof(string)).WithDataType(DataType.NVarChar);

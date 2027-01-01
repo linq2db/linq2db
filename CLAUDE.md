@@ -16,6 +16,8 @@
      re-read when .claude/ appears, so populating the submodule does not repair the session that
      found it empty (skill discovery may refresh on its own; the instruction set does not). -->
 
+**Opening a pull request without write access to linq2db/linq2db?** Read [CONTRIBUTING.md](CONTRIBUTING.md) › *Pull requests from outside contributors* first. The description must justify the change and show a deep understanding of the problem — reproduction, root cause, why the fix belongs where it is, tests, provider impact and what you ran — and state the AI assistance; a fully AI-generated pull request must say so. Maintainers may close a pull request that does not, without a review.
+
 @.claude/AGENTS.md
 @.claude/CLAUDE.md
 @.claude/docs/agent-rules.md

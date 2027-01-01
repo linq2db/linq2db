@@ -10,6 +10,7 @@ using LinqToDB.Data.RetryPolicy;
 using LinqToDB.DataProvider;
 using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Interceptors;
 
 namespace LinqToDB.Data
 {
@@ -35,7 +36,7 @@ namespace LinqToDB.Data
 		}
 
 		/// <summary>
-		/// Gets or sets default connection settings. By default, contains settings from linq2db configuration section from configuration file (not supported by .Net Core).
+		/// Gets or sets default connection settings. By default, contains settings from linq2db configuration section from configuration file (.NET Framework 4.7 or later only).
 		/// <seealso cref="ILinqToDBSettings"/>
 		/// </summary>
 		public static ILinqToDBSettings? DefaultSettings
@@ -493,6 +494,7 @@ namespace LinqToDB.Data
 						.Add(ConfigurationString)
 						.Add(Options)
 						.Add(GetType())
+						.AddTranslationInterceptors(this)
 						.CreateID();
 				}
 

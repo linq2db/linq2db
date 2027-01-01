@@ -29,6 +29,15 @@ namespace LinqToDB.Internal.DataProvider.Access
 		}
 
 		/// <summary>
+		/// Access has no 64-bit integer and strips integer casts, so the unsigned rewrites cannot hold their values here;
+		/// its own <c>-1 - x</c> keeps <c>a BAND ~b</c> correct within 32 bits.
+		/// </summary>
+		protected override bool IsNativeUnsigned(Type unsignedType) => true;
+
+		// ConvertCoalesce converts the item itself, inside the branch that is not NULL
+		protected override bool CoalesceMixesNumberAndText => true;
+
+		/// <summary>
 		/// A second is as fine as Access counts - <c>DateDiff</c> has no millisecond part at all.
 		/// </summary>
 		/// <remarks>
@@ -436,14 +445,17 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 			element = coalesce;
 
-			if (element.Expressions.Length == 2)
+			if (element.Expressions.Length >= 2)
 			{
-				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), element.Expressions[1], element.Expressions[0]);
-			}
+				var value = element.Expressions[0];
 
-			if (element.Expressions.Length > 2)
-			{
-				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), new SqlCoalesceExpression(GetSubArray(element.Expressions)), element.Expressions[0]);
+				// a + beside the IIF would add numbers
+				if (IsEmptyText(element.Expressions[^1]) && IsNonText(value))
+					value = new SqlFunction(Factory.GetDbDataType(typeof(string)), "CStr", parametersNullability: ParametersNullabilityType.NotNullable, canBeNull: false, value);
+
+				var rest = element.Expressions.Length == 2 ? element.Expressions[1] : new SqlCoalesceExpression(GetSubArray(element.Expressions));
+
+				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), rest, value);
 			}
 
 			static ISqlExpression[] GetSubArray(ISqlExpression[] array)
