@@ -16,7 +16,7 @@ internal static class StringExtensions
 	extension(string str)
 	{
 		/// <summary>
-		///	    False proxy for `string.AsSpan()` available in net6+. Returns the instance itself in net462 and
+		///	    False proxy for `string.AsSpan()` available in .NET. Returns the instance itself in NETFX and
 		///     netstandard2.0. This matches existing behavior and so does not reduce performance further.
 		/// </summary>
 		/// <returns>
@@ -25,8 +25,8 @@ internal static class StringExtensions
 		public string AsSpan() => str;
 
 		/// <summary>
-		///	    False proxy for `string.AsSpan()` available in net6+. Returns <see cref="string.Substring(int)"/> in
-		///     net462 and netstandard2.0. This matches existing behavior and so does not reduce performance further.
+		///	    False proxy for `string.AsSpan()` available in .NET. Returns <see cref="string.Substring(int)"/> in
+		///     NETFX and netstandard2.0. This matches existing behavior and so does not reduce performance further.
 		/// </summary>
 		/// <param name="startIndex">
 		///	    The zero-based starting character position of a substring in this instance.
@@ -39,8 +39,8 @@ internal static class StringExtensions
 			str.Substring(startIndex);
 
 		/// <summary>
-		///	    False proxy for `string.AsSpan()` available in net6+. Returns <see cref="string.Substring(int)"/> in
-		///     net462 and netstandard2.0. This matches existing behavior and so does not reduce performance further.
+		///	    False proxy for `string.AsSpan()` available in .NET. Returns <see cref="string.Substring(int)"/> in
+		///     NETFX and netstandard2.0. This matches existing behavior and so does not reduce performance further.
 		/// </summary>
 		/// <param name="startIndex">
 		///	    The zero-based starting character position of a substring in this instance.
