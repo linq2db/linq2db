@@ -20,9 +20,21 @@ namespace DocsSamples.Generator
 
 		/// <summary>The commands one after another, a blank line between them.</summary>
 		public string Render(IEnumerable<string> commands)
-			=> string.Join("\n\n", commands.Select(c => string.Join("\n", Layout(c))));
+			=> string.Join("\n\n", commands.Select(c => string.Join("\n", Layout(c, cutRows: true))));
 
-		List<string> Layout(string sql)
+		/// <summary>Why the page would show something else than the command, or null.</summary>
+		public string? FindProblem(string sql)
+		{
+			// ClickHouse escapes a quote this way; neither the layout nor the tokenizer sees where such a string ends
+			if (sql.Contains(@"\'", StringComparison.Ordinal))
+				return "the layout does not support a backslash before a quote";
+
+			return SqlNormalizer.GetTokens(sql).SequenceEqual(SqlNormalizer.GetTokens(string.Join("\n", Layout(sql, cutRows: false))))
+				? null
+				: "the layout changes more than whitespace";
+		}
+
+		List<string> Layout(string sql, bool cutRows)
 		{
 			var lines = new List<string>();
 
@@ -44,7 +56,9 @@ namespace DocsSamples.Generator
 					lines.Add(new string(' ', indent) + text);
 			}
 
-			CutRows(lines);
+			if (cutRows)
+				CutRows(lines);
+
 			JoinLists(lines);
 			JoinUpdateSet(lines);
 			JoinClauses(lines);

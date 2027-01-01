@@ -74,21 +74,22 @@ namespace DocsSamples.Generator
 				if (csharp == null || fsharp == null)
 					continue;
 
+				var equal = AreEqual(csharp, fsharp);
+
 				if (sample.KnownIssue(database) != null)
-				{
 					result.Add(new(database, null, null));
-					continue;
+				else if (equal)
+					result.Add(new(database, null, csharp));
+				else
+				{
+					result.Add(new(database, "cs",     csharp));
+					result.Add(new(database, "fsharp", fsharp));
 				}
 
-				if (AreEqual(csharp, fsharp))
-				{
-					result.Add(new(database, null, csharp));
+				if (equal)
 					continue;
-				}
 
 				differs = true;
-				result.Add(new(database, "cs",     csharp));
-				result.Add(new(database, "fsharp", fsharp));
 
 				if (sample.SqlDiffers == null)
 					errors.Add($"{sample.Id}: C# and F# generate different SQL for {database.Name}\n--- C#\n{string.Join("\n", csharp)}\n--- F#\n{string.Join("\n", fsharp)}");
@@ -96,6 +97,13 @@ namespace DocsSamples.Generator
 
 			if (sample.SqlDiffers != null && !differs)
 				errors.Add($"{sample.Id}: C# and F# now generate the same SQL: remove SqlDiffers");
+
+			var layout = new SqlLayout(sample.SqlWidth);
+
+			foreach (var (database, _, commands) in result)
+				foreach (var command in commands ?? [])
+					if (layout.FindProblem(command) is { } problem)
+						errors.Add($"{sample.Id}: the page cannot show the SQL for {database.Name}: {problem}\n{command}");
 
 			return result;
 		}

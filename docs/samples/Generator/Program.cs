@@ -43,7 +43,7 @@ namespace DocsSamples.Generator
 
 			var root    = FindRoot();
 			var source  = Path.Combine(root, "docs", "source");
-			var errors  = SqlNormalizerCheck.Run().ToList();
+			var errors  = SqlNormalizerCheck.Run().Concat(SqlLayoutCheck.Run()).ToList();
 			var catalog = new SampleCatalog(source);
 
 			errors.AddRange(catalog.Errors);

@@ -71,7 +71,16 @@ namespace DocsSamples.Generator
 				ResetShop();
 
 				foreach (var sample in selected)
-					Run(sample);
+				{
+					try
+					{
+						Run(sample);
+					}
+					catch (Exception ex)
+					{
+						_errors.Add($"{sample.Id}: cannot be checked on {database.Name}: {ex.GetType().Name}: {ex.Message}");
+					}
+				}
 			}
 			catch (Exception ex)
 			{
@@ -92,7 +101,9 @@ namespace DocsSamples.Generator
 			if (csharp == null || fsharp == null)
 				return;
 
-			if (RowComparer.Difference(csharp, fsharp) is { } difference)
+			if (csharp.Count == 0)
+				_errors.Add($"{sample.Id}: returns no rows on {database.Name}, so C# and F# cannot be compared: change the sample or ShopData");
+			else if (RowComparer.Difference(csharp, fsharp) is { } difference)
 				_errors.Add($"{sample.Id}: C# and F# return different rows on {database.Name}: {difference}");
 		}
 
@@ -237,12 +248,12 @@ namespace DocsSamples.Generator
 		static List<string> Describe(IReadOnlyList<object> rows, bool byPosition)
 			=> rows.Select(r => Describe(r, byPosition)).Order(StringComparer.Ordinal).ToList();
 
-		static string Describe(object row, bool byPosition)
+		static string Describe(object? row, bool byPosition)
 		{
 			if (row is ITuple tuple)
 				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i])));
 
-			if (IsValue(row.GetType()))
+			if (row is null || IsValue(row.GetType()) || IsOption(row.GetType()))
 				return Format(row);
 
 			var values = row

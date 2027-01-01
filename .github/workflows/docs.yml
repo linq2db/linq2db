@@ -73,7 +73,7 @@ jobs:
             echo "docs=false" >> "$GITHUB_OUTPUT"
           fi
           # a library change reaches the databases with the release PR: build.yml already checks the SQL it generates
-          if [ "$TARGET" = "release" ] || grep -qE '^(docs/samples/|docs/source/docfx\.json$|Build/CI/docs-sample-databases\.sh$|Directory\.Packages\.props$|\.github/workflows/docs\.yml$)' <<< "$files"; then
+          if [ "$TARGET" = "release" ] || grep -qE '^(docs/samples/|docs/source/docfx\.json$|Build/CI/(docs-sample-databases|docker-liveness|docker-pull|free-disk-space)\.sh$|Build/Azure/scripts/mssql-wait\.sh$|Directory\.Packages\.props$|\.github/workflows/docs\.yml$)' <<< "$files"; then
             echo "samples=true" >> "$GITHUB_OUTPUT"
           else
             echo "samples=false" >> "$GITHUB_OUTPUT"

@@ -60,7 +60,7 @@ namespace DocsSamples
 	{
 		public string Id { get; } = id;
 
-		/// <summary>Why the SQL is not the one of the C# version. The page then shows both.</summary>
+		/// <summary>Why the SQL is not the one of the C# version, for maintainers. The SQL on the page then follows the chosen language.</summary>
 		public string? SqlDiffers { get; set; }
 	}
 
