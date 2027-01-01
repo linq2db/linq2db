@@ -3295,10 +3295,10 @@ namespace Tests.xUpdate
 				t => new InsertFromWithConstantsTable { Value = 8 });
 		}
 
-		// LibRed, PostgreSQL 9.2 / 9.3, SQL Server 2005 and Sybase keep the join in the UPDATE. Informix, SAP HANA, MySQL 8 and MariaDB accept
-		// the target's table name in a scalar sub-query. The others refuse it, MySQL 5.7 too; the native Access driver crashes.
+		// DuckDB refuses any sub-query in DO UPDATE, MySQL 5.7 doesn't know the updated row inside one, SqlCe has no scalar sub-queries, and the
+		// native Access driver crashes.
 		[Test]
-		public void InsertOrUpdateRepeatingSubqueryOverTargetInUpdate([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateRepeatingSubqueryOverTargetInUpdate([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
@@ -3397,7 +3397,7 @@ namespace Tests.xUpdate
 
 		// The providers of InsertOrUpdateRepeatingSubqueryOverTargetInUpdate without SQL Server 2005, which refuses the target's own table here.
 		[Test]
-		public void InsertOrUpdateAssociationInUpdate([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateAssociationInUpdate([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSqlServer2005)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var target = db.CreateLocalTable(
@@ -3482,7 +3482,7 @@ namespace Tests.xUpdate
 
 		// The providers of InsertOrUpdateAssociationInUpdate, for the same reason.
 		[Test]
-		public void InsertOrUpdateSubqueryOverUpdatedRow([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateSubqueryOverUpdatedRow([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSqlServer2005)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var target = db.CreateLocalTable(
@@ -3521,6 +3521,40 @@ namespace Tests.xUpdate
 			}
 		}
 
+		// The providers of InsertOrUpdateAssociationInUpdate, for the same reason.
+		[Test]
+		public void UpsertAssociationInWhen([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSqlServer2005)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new RepeatingSubqueryChild { Id = 1, Value = 10 },
+				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
+			]);
+
+			Upsert(5);
+			AssertValue(30);
+
+			Upsert(10);
+			AssertValue(7);
+
+			void Upsert(int parentValue)
+			{
+				target.Upsert(new RepeatingSubqueryChild { Id = 3, Value = 7 }, u => u
+					.Update(v => v
+						.When((t, s) => t.Parent!.Value == parentValue)
+						.Set(x => x.Value, s => s.Value)));
+			}
+
+			void AssertValue(int expected)
+			{
+				target
+					.Single(r => r.Id == 3)
+					.Value
+					.ShouldBe(expected);
+			}
+		}
+
 		// MySQL 5.7 doesn't know the updated row inside a sub-query. It must refuse, not read a column of the sub-query's own table.
 		[Test]
 		public void InsertOrUpdateSubqueryOverUpdatedRowRefused([IncludeDataSources(TestProvName.AllMySql57)] string context)
@@ -3554,9 +3588,9 @@ namespace Tests.xUpdate
 		}
 
 		// MySQL assigns the columns from left to right: a sub-query must still find its row by the old value of a column set before it.
-		// The providers of InsertOrUpdateAssociationInUpdate, for the same reason.
+		// The providers of InsertOrUpdateAssociationInUpdate, for the same reason. No remote context: it has no BulkCopy.
 		[Test]
-		public void InsertOrUpdateSubqueryAfterChangedColumn([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateSubqueryAfterChangedColumn([InsertOrUpdateDataSources(false, TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSqlServer2005)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var target = db.CreateLocalTable<RepeatingSubqueryChild>();
@@ -3589,7 +3623,7 @@ namespace Tests.xUpdate
 		// Moving the sub-query of Value1 before the setter of Value must not give Value2 the new Value1.
 		// The providers of InsertOrUpdateRepeatingSubqueryOverTargetInUpdate, for the same reason.
 		[Test]
-		public void InsertOrUpdateColumnAfterMovedSubquery([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		public void InsertOrUpdateColumnAfterMovedSubquery([InsertOrUpdateDataSources(TestProvName.AllDuckDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSqlCe)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());

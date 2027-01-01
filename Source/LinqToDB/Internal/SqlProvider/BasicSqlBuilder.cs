@@ -52,6 +52,8 @@ namespace LinqToDB.Internal.SqlProvider
 			// finalized aliases: names live in this context, not on the AST nodes, so a fresh empty
 			// context would make every name resolve to its raw node value.
 			AliasesContext     = parentBuilder.AliasesContext;
+
+			_isUpsertTargetAliased = parentBuilder._isUpsertTargetAliased;
 		}
 
 		// Default to an empty context (all accessors fall back to the node's own value) so that any
@@ -77,6 +79,9 @@ namespace LinqToDB.Internal.SqlProvider
 		#region Build Flags
 
 		bool _disableAlias;
+
+		// INSERT ... AS t and MERGE INTO ... t hide the table name, so a sub-query must read the upserted row by the alias
+		bool _isUpsertTargetAliased;
 
 		#endregion
 
@@ -1316,6 +1321,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected void BuildInsertOrUpdateQueryAsOnConflictUpdateOrNothing(SqlInsertOrUpdateStatement insertOrUpdate)
 		{
+			_isUpsertTargetAliased = true;
+
 			BuildInsertQuery(insertOrUpdate, insertOrUpdate.Insert, true);
 
 			AppendIndent();
@@ -1375,7 +1382,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected virtual void BuildInsertOrUpdateQueryAsMerge(SqlInsertOrUpdateStatement insertOrUpdate, string? fromDummyTable)
 		{
-			AliasMode = ColumnAliasMode.None;
+			AliasMode              = ColumnAliasMode.None;
+			_isUpsertTargetAliased = true;
 
 			var table       = insertOrUpdate.Insert.Into;
 			var targetAlias = ConvertInline(AliasesContext.GetTableAlias(insertOrUpdate.SelectQuery.From.Tables[0])!, ConvertType.NameToQueryTableAlias);
@@ -3361,6 +3369,12 @@ namespace LinqToDB.Internal.SqlProvider
 								current = current.ParentStatement;
 							}
 							while (current != null);
+
+							if (noAlias && _isUpsertTargetAliased && current is SqlInsertOrUpdateStatement upsert)
+							{
+								ts      = upsert.SelectQuery.From.Tables[0];
+								noAlias = false;
+							}
 						}
 
 						if (ts == null)
