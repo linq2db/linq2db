@@ -19,9 +19,9 @@ package, a SQL dialect version, or set up the connection string.
   more), and so on for each provider.
 - MySQL and MariaDB share `UseMySql`; `MySqlVersion.MariaDB10` selects the MariaDB dialect.
 - Named configurations (`new DataConnection("Name")`, `UseConfiguration("Name")`) need registered connection
-  strings: `DataConnection.AddOrSetConfiguration("Name", cs, ProviderName.SqlServer)`, or on .NET Framework `<connectionStrings>` in
-  app.config with `providerName`. On .NET (Core) app.config is read only through `linq2db.Compat`
-  ([compat.md](compat.md)).
+  strings: `DataConnection.AddOrSetConfiguration("Name", cs, ProviderName.SqlServer)`, or on .NET Framework 4.7+ `<connectionStrings>` in
+  app.config with `providerName`. On .NET (Core) and .NET Framework 4.6.2 app.config is read only through
+  `linq2db.Compat` ([compat.md](compat.md)).
 
 ```csharp
 var options = new DataOptions().UsePostgreSQL(
