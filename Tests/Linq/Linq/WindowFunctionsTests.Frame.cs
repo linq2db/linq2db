@@ -650,6 +650,41 @@ namespace Tests.Linq
 				.ShouldBe([42, 39, 35, 30, 24, 17, 9]);
 		}
 
+		// The key checks the joined row itself and is never NULL either, but the SQL builder recognizes such a check only when
+		// the key returns the checked column, so the frame is refused too.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6733#discussion_r5111815608")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRangeNullableKey)]
+		public void FrameRangeOffsetWithUnboundedOverNullCheckedOuterJoinedKey([SupportsAnalyticFunctionsContext(
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j == null ? 0 : j.IntValue, Sql.NullsPosition.Last)
+						.RangeBetween
+						.Unbounded
+						.And
+						.ValueFollowing(0)),
+				};
+
+			// The key is 0 for t.Id 1 and 2 and (12 - t.Id) * 10 for the rest, so those two rows start every frame.
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe([3, 3, 45, 42, 38, 33, 27, 20, 12]);
+		}
+
 		// Without an UNBOUNDED bound the NULLS position cannot change a RANGE frame: a non-NULL row's value range never
 		// reaches a NULL key, and a NULL row's offset or CURRENT ROW bound stops at its NULL peers. No emulation key is
 		// needed, so the frame runs everywhere and matches the native result.
