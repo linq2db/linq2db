@@ -35,7 +35,7 @@ The lambda only describes the `OVER` clause. It is translated to SQL, not execut
 
 The parts are written in this order, and which of them a function accepts depends on the function - see [What Each Function Accepts](#what-each-function-accepts). For the functions where every part is optional, an empty lambda is a valid window: `Sql.Window.Count(w => w)` is `COUNT(*) OVER ()`, a count of all rows of the query.
 
-> In F#, an aggregate function has several overloads that differ in the lambda only, so its window is cast to the type that says which one is meant: `:> IDefinedFunction`. No cast is needed when the last call has that type already, as `UseWindow` does. The F# samples get that name from `open type LinqToDB.WindowFunctionBuilder`.
+> In F#, an aggregate function has several overloads that differ in the lambda only, so its window is cast to the type that says which one is meant: `:> IDefinedFunction`. The F# samples get that name from `open type LinqToDB.WindowFunctionBuilder`. No cast is needed when the last call has that type already, as `UseWindow` does.
 
 The following query shows several functions, multiple partition and sort keys, and a frame:
 

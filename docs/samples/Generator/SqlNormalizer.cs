@@ -15,6 +15,8 @@ namespace DocsSamples.Generator
 	/// resolves to such a declaration. Everything else, a real column that shares its name with an alias included,
 	/// stays as written, and so do the column aliases of a CTE without a column list, because its uses are not
 	/// traced back to it. Aliases are numbered in the order they appear, so different aliases stay different.
+	/// A column that a sub-query only passes on isn't traced either: two queries that swap such names can compare
+	/// as equal, and then only the rows of the live run differ.
 	/// </para>
 	/// </summary>
 	static partial class SqlNormalizer
