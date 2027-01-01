@@ -20,6 +20,8 @@ namespace DocsSamples.Generator
 				@"SELECT 'it''s', 'a\b' FROM T"),
 			("a line break in a string that stays as it is", true,
 				"SELECT 'a\nb' FROM T"),
+			("a line comment that stays as it is", true,
+				"SELECT -- the price\n\tp.Price\nFROM\n\tProducts p"),
 
 			("a quote escaped with a backslash", false,
 				@"SELECT p.Id FROM Products p WHERE p.Name = 'Bob\'s tools, parts and other useful things, all in one box'"),
@@ -29,6 +31,10 @@ namespace DocsSamples.Generator
 				"SELECT STRING_AGG(p.\"Name\", ', \n') FROM \"Products\" p"),
 			("a string that reads like a join", false,
 				"SELECT p.Id FROM Products p WHERE p.Name = 'JOIN us ON monday'"),
+			("a string that reads like a long VALUES list", false,
+				"SELECT 'VALUES\n(1),\n(2),\n(3),\n(4),\n(5),\n(6),\n(7)' FROM T"),
+			("a line comment that is too long for one line", false,
+				"SELECT 1 -- a comment that is wider than the pane and has an operator + 2"),
 		];
 
 		public static IEnumerable<string> Run()

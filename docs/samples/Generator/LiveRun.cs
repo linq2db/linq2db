@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
@@ -116,21 +117,21 @@ namespace DocsSamples.Generator
 
 			IReadOnlyList<object> rows;
 
-			// a sample that returns no query changes data, so each of its runs starts from the same shop
-			var changesData = code.Method.ReturnType == typeof(void);
+			// a sample that runs its commands itself can change data, so each of its runs starts from the same shop
+			var runsCommands = !typeof(IQueryable).IsAssignableFrom(code.Method.ReturnType);
 
-			if (changesData)
+			if (runsCommands)
 				ResetShop();
 
 			try
 			{
 				using var db = SqlGenerator.CreateShop(code, database.Use(new DataOptions(), connectionString).UseInterceptor(recorder));
 
-				rows = SqlGenerator.Run(code, db) is IQueryable query ? query.Cast<object>().ToList() : [];
+				rows = SqlGenerator.Run(code, db) is IEnumerable result ? result.Cast<object>().ToList() : [];
 			}
 			catch (DbException ex) when (issue != null && ex.Message.Contains(issue.Error, StringComparison.Ordinal))
 			{
-				if (changesData)
+				if (runsCommands)
 					ResetShop();
 
 				return null;
@@ -139,7 +140,7 @@ namespace DocsSamples.Generator
 			{
 				_errors.Add($"{sample.Id}: {language} fails on {database.Name}: {ex.GetType().Name}: {ex.Message}\n{string.Join("\n", expected)}");
 
-				if (changesData)
+				if (runsCommands)
 					ResetShop();
 
 				return null;
@@ -151,9 +152,11 @@ namespace DocsSamples.Generator
 			if (!expected.SequenceEqual(recorder.Commands))
 				_errors.Add($"{sample.Id}: {language} sends other SQL to {database.Name} than the page shows\n--- shown\n{string.Join("\n", expected)}\n--- sent\n{string.Join("\n", recorder.Commands)}");
 
-			if (changesData)
+			if (runsCommands)
 			{
-				rows = ReadShop();
+				if (code.Method.ReturnType == typeof(void))
+					rows = ReadShop();
+
 				ResetShop();
 			}
 

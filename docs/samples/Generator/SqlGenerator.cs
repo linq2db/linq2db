@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -34,8 +35,8 @@ namespace DocsSamples.Generator
 				? query.GetSqlQueries(_options).Select(q => q.Sql).ToList()
 				: capture.Commands;
 
-			if (commands.Count == 0 || result != null && capture.Commands.Count > 0)
-				throw new InvalidOperationException("A sample either returns a query or runs its commands and returns nothing.");
+			if (commands.Count == 0 || capture.Commands.Count > 0 && result is IQueryable or not (null or IEnumerable))
+				throw new InvalidOperationException("A sample either returns a query, or runs its commands and returns the rows it read or nothing.");
 
 			return commands;
 		}

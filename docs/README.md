@@ -85,8 +85,9 @@ let cheapProducts (db: ShopDb) =
 ```
 
 The page shows what is between the markers. A method returns its query, or `void` when it changes data; such a
-sample shows every command it sends. Name the members of a projection in alphabetical order: F# sorts the
-fields of an anonymous record, and the SQL of both versions has to be the same.
+sample shows every command it sends. One that runs its query itself returns the rows, as `IEnumerable`: the run on
+real databases then compares those, and not the shop's tables. Name the members of a projection in alphabetical
+order: F# sorts the fields of an anonymous record, and the SQL of both versions has to be the same.
 
 | Setting | Where | Meaning |
 |---|---|---|

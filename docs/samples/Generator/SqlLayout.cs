@@ -20,7 +20,7 @@ namespace DocsSamples.Generator
 
 		/// <summary>The commands one after another, a blank line between them.</summary>
 		public string Render(IEnumerable<string> commands)
-			=> string.Join("\n\n", commands.Select(c => string.Join("\n", Layout(c, cutRows: true))));
+			=> string.Join("\n\n", commands.Select(c => string.Join("\n", Layout(c))));
 
 		/// <summary>Why the page would show something else than the command, or null.</summary>
 		public string? FindProblem(string sql)
@@ -29,12 +29,19 @@ namespace DocsSamples.Generator
 			if (sql.Contains(@"\'", StringComparison.Ordinal))
 				return "the layout does not support a backslash before a quote";
 
-			return SqlNormalizer.GetTokens(sql).SequenceEqual(SqlNormalizer.GetTokens(string.Join("\n", Layout(sql, cutRows: false))))
-				? null
-				: "the layout changes more than whitespace";
+			var sent  = SqlNormalizer.GetTokens(sql);
+			var shown = SqlNormalizer.GetTokens(string.Join("\n", Layout(sql)));
+			var cut   = shown.IndexOf("…");
+
+			// only the rows that "…" stands for may be missing
+			var same = cut < 0
+				? shown.SequenceEqual(sent)
+				: shown.Take(cut).SequenceEqual(sent.Take(cut)) && shown.Skip(cut + 1).SequenceEqual(sent.TakeLast(shown.Count - cut - 1));
+
+			return same ? null : "the layout changes more than whitespace";
 		}
 
-		List<string> Layout(string sql, bool cutRows)
+		List<string> Layout(string sql)
 		{
 			var lines = new List<string>();
 
@@ -56,9 +63,7 @@ namespace DocsSamples.Generator
 					lines.Add(new string(' ', indent) + text);
 			}
 
-			if (cutRows)
-				CutRows(lines);
-
+			CutRows(lines);
 			JoinLists(lines);
 			JoinUpdateSet(lines);
 			JoinClauses(lines);
