@@ -1283,6 +1283,13 @@ namespace Tests.DataProvider
 				.Distinct();
 
 			CheckFalseCasts(query, 2, new { A = 0, B = false });
+
+			// here the DISTINCT list reads the cast itself
+			var source = db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Distinct();
+
+			CheckFalseCasts(source.Concat(source), 2, new { A = 0, B = false }, new { A = 0, B = false });
 		}
 
 		[Table]
