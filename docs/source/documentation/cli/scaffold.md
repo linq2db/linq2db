@@ -54,7 +54,7 @@ public class Product
 }
 ```
 
-The data context has a property for every table, and `Find` / `FindAsync` methods that load a row by its primary key:
+The data context has a property for every table. `Find` / `FindAsync` extension methods on the table load a row by its primary key:
 
 ```cs
 using var db = new ShopDb(new DataOptions<ShopDb>(new DataOptions().UseSQLite("Data Source=shop.db")));
@@ -100,7 +100,7 @@ dotnet linq2db scaffold -i scaffold.json -c "Data Source=shop.db"
 
 ## Generate the model again
 
-After a change of the database, run the same command again. It doesn't replace existing files unless [`--overwrite`](reference/scaffold.md#option-overwrite) is set, and it never deletes a file. Remove the file of a dropped table yourself, or generate into an empty folder.
+After a change of the database, run the same command again with [`--overwrite true`](reference/scaffold.md#option-overwrite). Without it, the command stops with an error at the first file that exists. It never deletes a file: remove the file of a dropped table yourself, or generate into an empty folder.
 
 Don't edit the generated files, because your changes are lost with the next run. Put your code next to them:
 
@@ -121,7 +121,7 @@ Don't edit the generated files, because your changes are lost with the next run.
 | Change a base class | [`--base-context`](reference/scaffold.md#option-base-context), [`--base-entity`](reference/scaffold.md#option-base-entity) |
 
 > [!WARNING]
-> The result columns of stored procedures are loaded only with [`--load-sproc-schema true`](reference/scaffold.md#option-load-sproc-schema). The tool then calls every procedure in a mode that describes the result. Some databases still run code of the procedure in this mode, so use a development copy of the database.
+> The result columns of stored procedures are loaded only with [`--load-sproc-schema true`](reference/scaffold.md#option-load-sproc-schema). [`--template t4`](#move-from-t4-templates) turns it on, and adds procedures and functions to the objects. The tool then asks the database to describe the result of every procedure. Some databases run code of the procedure for that, so use a development copy of the database.
 
 ### Names
 

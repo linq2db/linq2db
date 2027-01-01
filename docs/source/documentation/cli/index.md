@@ -73,10 +73,10 @@ The tool contains the clients of most databases. These need something from you:
 
 | Database | What to do |
 | --- | --- |
-| DB2, Informix | Download the IBM client package for your system: [`Net.IBM.Data.Db2`](https://www.nuget.org/packages/Net.IBM.Data.Db2) on Windows, [`Net.IBM.Data.Db2-lnx`](https://www.nuget.org/packages/Net.IBM.Data.Db2-lnx) on Linux, [`Net.IBM.Data.Db2-osx`](https://www.nuget.org/packages/Net.IBM.Data.Db2-osx) on macOS. Pass the path to `IBM.Data.Db2.dll` with `--provider-location`. |
-| SAP HANA | Install the SAP HANA client. For its .NET client, which exists for Windows only, pass the path to the `Sap.Data.Hana` assembly with `--provider-location`. |
-| SQL Server Compact | Install the runtime and pass the path to `System.Data.SqlServerCe.dll` with `--provider-location`. |
-| Access | Install the OLE DB or ODBC driver, or use the `AccessLibRed` provider, which needs no driver. |
+| DB2, Informix | Download the IBM client package for your system: [`Net.IBM.Data.Db2`](https://www.nuget.org/packages/Net.IBM.Data.Db2) on Windows, [`Net.IBM.Data.Db2-lnx`](https://www.nuget.org/packages/Net.IBM.Data.Db2-lnx) on Linux, [`Net.IBM.Data.Db2-osx`](https://www.nuget.org/packages/Net.IBM.Data.Db2-osx) on macOS. Pass the path to `IBM.Data.Db2.dll` with `--provider-location`. For Informix in `query`, `execute`, `schema` and `mcp`, use the provider name `Informix.DB2`. The name `Informix` doesn't work with this package. |
+| SAP HANA | Install the SAP HANA client. The tool uses its .NET client on Windows only. On Linux and macOS, use an ODBC connection string with the driver name `HDBODBC`. Its provider name in `query`, `execute`, `schema` and `mcp` is `SapHana.Odbc`. `scaffold` finds the .NET client in its default folder; otherwise pass the path to the `Sap.Data.Hana` assembly with `--provider-location`. |
+| SQL Server Compact | Windows only. Install the runtime. `scaffold` finds it in its default folder; otherwise pass the path to `System.Data.SqlServerCe.dll` with `--provider-location`. |
+| Access | Install the OLE DB or ODBC driver (Windows only), or use the LibRed provider, which needs no driver: `AccessLibRed` in `scaffold`, `Access.LibRed` in the other commands. |
 
 ### DB2 and Informix: "no error information available"
 
@@ -99,7 +99,7 @@ Both generate a data model from a database, and both are supported.
 | | CLI tool | [T4 templates](xref:scaffold-t4) |
 | --- | --- | --- |
 | Runs on | Windows, Linux, macOS | Visual Studio on Windows |
-| Output | C# or F#, several files or one | C#, one file |
+| Output | C# or F#, several files or one | C#, one file; several with the [`MultipleFiles.ttinclude`](xref:scaffold-t4) template |
 | Runs when | You or your build script start it | You save the template in Visual Studio |
 | Customization | A .NET assembly or a T4 template with interceptors | Code in the template itself |
 | Mapping | Attributes, fluent mapping or none | Attributes |

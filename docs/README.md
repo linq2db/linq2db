@@ -42,11 +42,14 @@ option or its help text, regenerate the pages and commit them:
 
 ```powershell
 $env:LINQ2DB_UPDATE_CLI_DOCS = '1'
-dotnet test --project Tests/LinqToDB.CLI/Tests.LinqToDB.CLI.csproj --filter "FullyQualifiedName~CliReferenceDocsTests"
+dotnet test --project Tests/LinqToDB.CLI/Tests.LinqToDB.CLI.csproj -c Testing --filter "FullyQualifiedName~CliReferenceDocsTests"
 Remove-Item Env:LINQ2DB_UPDATE_CLI_DOCS
 ```
 
-The other pages in `source/documentation/cli/` are written by hand.
+`-c Testing` builds one target framework, so that two test runs don't write the same files at the same time.
+
+The other pages in `source/documentation/cli/` are written by hand, and so is the `toc.yml` there: add an entry for a
+new command.
 
 ## Publishing
 

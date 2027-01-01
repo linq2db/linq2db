@@ -84,12 +84,22 @@ namespace Tests.LinqToDB.CLI
 		{
 			if (Environment.GetEnvironmentVariable(UpdateVariable) != null)
 			{
+				Directory.CreateDirectory(ReferenceDirectory);
+
 				foreach (var file in Directory.GetFiles(ReferenceDirectory, "*.md"))
 				{
 					if (!CommandNames.Contains(Path.GetFileNameWithoutExtension(file), StringComparer.Ordinal))
 						File.Delete(file);
 				}
+
+				// this test can run before ReferencePageIsUpToDate writes the page of a new command
+				foreach (var command in DocumentedCommands())
+					File.WriteAllText(Path.Combine(ReferenceDirectory, command.Name + ".md"), CliReferencePage.Render(command));
 			}
+
+			var commands = CommandNames
+				.OrderBy(n => n, StringComparer.Ordinal)
+				.ToArray();
 
 			var pages = Directory
 				.EnumerateFiles(ReferenceDirectory, "*.md")
@@ -97,12 +107,15 @@ namespace Tests.LinqToDB.CLI
 				.OrderBy(n => n, StringComparer.Ordinal)
 				.ToArray();
 
-			pages.ShouldBe(CommandNames.OrderBy(n => n, StringComparer.Ordinal).ToArray());
+			pages.ShouldBe(
+				commands,
+				"docs/source/documentation/cli/reference doesn't have exactly one page for every command. "
+				+ $"Set the {UpdateVariable} environment variable to 1, run the {nameof(CliReferenceDocsTests)} tests, and commit the changed pages.");
 
 			var toc = File.ReadAllText(Path.Combine(CliDirectory, "toc.yml"));
 
-			foreach (var name in CommandNames)
-				toc.ShouldContain($"href: reference/{name}.md");
+			foreach (var name in commands)
+				toc.ShouldContain($"href: reference/{name}.md", customMessage: $"Add the '{name}' command to docs/source/documentation/cli/toc.yml, which is edited by hand.");
 		}
 
 		[Test]
@@ -175,6 +188,7 @@ namespace Tests.LinqToDB.CLI
 	{
 		public const string TypePrefix = "- Type: ";
 
+		// the id that docfx gives to the "Naming options" heading
 		const string NamingSection = "naming-options";
 
 		public static string Render(CliCommand command)
@@ -258,7 +272,7 @@ namespace Tests.LinqToDB.CLI
 			if (option.ShortName != null)
 				Line(page, $"- Short name: {Code("-" + option.ShortName)}");
 
-			Line(page, TypePrefix + TypeName(option) + (option.Required ? ", required" : string.Empty));
+			Line(page, TypePrefix + TypeName(command, option) + (option.Required ? ", required" : string.Empty));
 
 			if (command.SupportsJSON)
 			{
@@ -326,7 +340,7 @@ namespace Tests.LinqToDB.CLI
 			{
 				BooleanCliOption o          => ([o.Default ? "true" : "false"], [o.T4Default ? "true" : "false"]),
 				StringCliOption o           => (o.Default ?? [], o.T4Default ?? []),
-				StringEnumCliOption o       => (o.Values.Where(v => v.Default).Select(v => v.Value).ToArray(), o.Values.Where(v => v.T4Default).Select(v => v.Value).ToArray()),
+				StringEnumCliOption o       => (ValuesWhere(o, v => v.Default), ValuesWhere(o, v => v.T4Default)),
 				ImportCliOption             or
 				ObjectNameFilterCliOption   or
 				StringDictionaryCliOption   => ([], Array.Empty<string>()),
@@ -339,9 +353,15 @@ namespace Tests.LinqToDB.CLI
 			// the T4 mode is an option of the scaffold command, elsewhere both defaults are always the same
 			if (!values.SequenceEqual(t4Values, StringComparer.Ordinal))
 				Line(page, $"- Default in T4 mode: {(t4Values.Length > 0 ? string.Join(", ", t4Values.Select(Code)) : "none")}");
+
+			static string[] ValuesWhere(StringEnumCliOption option, Func<StringEnumOption, bool> isDefault)
+				=> option.Values
+					.Where(isDefault)
+					.Select(v => v.Value)
+					.ToArray();
 		}
 
-		static string TypeName(CliOption option)
+		static string TypeName(CliCommand command, CliOption option)
 		{
 			var type = option.Type switch
 			{
@@ -351,7 +371,7 @@ namespace Tests.LinqToDB.CLI
 				OptionType.JSONImport           => "path to a file",
 				OptionType.DatabaseObjectFilter => "name, or an object with a name or a regular expression in JSON",
 				OptionType.Naming               => "object",
-				OptionType.StringDictionary     => "list of name=value pairs, or an object in JSON",
+				OptionType.StringDictionary     => "comma-separated list of name=value pairs (an object in JSON)",
 
 				_ => throw new InvalidOperationException($"Unknown option type {option.Type}"),
 			};
@@ -359,7 +379,9 @@ namespace Tests.LinqToDB.CLI
 			if (!option.AllowMultiple || option.Type == OptionType.StringDictionary)
 				return type;
 
-			return option.Type == OptionType.StringEnum ? "list of the values below" : "list; each item is a " + type;
+			var list = command.SupportsJSON && option.AllowInJson ? "comma-separated list (an array in JSON)" : "comma-separated list";
+
+			return option.Type == OptionType.StringEnum ? list + " of the values below" : list + "; each item is a " + type;
 		}
 
 		static string Languages(CliOption option)
@@ -387,8 +409,6 @@ namespace Tests.LinqToDB.CLI
 					throw new InvalidOperationException($"Examples of naming option '{option.Name}' are not the common ones: the reference shows only one set of examples for all naming options");
 			}
 
-			Line(page, $"<a id=\"{NamingSection}\"></a>");
-			Line(page);
 			Line(page, "## Naming options");
 			Line(page);
 

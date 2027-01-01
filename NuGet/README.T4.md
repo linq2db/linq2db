@@ -7,7 +7,7 @@
 > third-party software and remain under their own terms, reproduced in the package's
 > `THIRD-PARTY-NOTICES.txt`.
 
-Also check command-line scaffolding tool: [linq2db.cli](https://www.nuget.org/packages/linq2db.cli).
+> Not using Visual Studio on Windows? The command-line tool [linq2db.cli](https://www.nuget.org/packages/linq2db.cli) generates a data model on any system.
 
 This nuget package contains database scaffolding T4 templates to generate POCO classes from your database.
 
@@ -70,3 +70,12 @@ This package includes only scaffolding functionality. Additionally you will need
 - SAP/Sybase ASE
   - [AdoNetCore.AseClient](https://www.nuget.org/packages/AdoNetCore.AseClient) (recommended)
   - `Sybase.AdoNet45.AseClient` native provider (not recommended, low quality provider)
+
+## T4 templates or the command-line tool
+
+Both generate a data model from a database, and both are supported.
+
+- T4 templates suit you if you work in Visual Studio on Windows and want to regenerate the model by saving a file.
+- The [command-line tool](https://linq2db.github.io/documentation/cli/index.html) runs on Windows, Linux and macOS without an IDE, generates C# and F#, and gets the new features.
+
+Visual Studio runs T4 templates with .NET Framework, as a 32-bit process up to Visual Studio 2019 and as a 64-bit process since Visual Studio 2022. Native clients (ODBC, OLE DB and some ADO.NET providers) must match it.

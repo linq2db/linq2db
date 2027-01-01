@@ -14,7 +14,7 @@ an existing database, or need to inspect or query a database from an agent.
 - The same tool reads a live database for agents: `dotnet linq2db schema`, `dotnet linq2db query`, and
   `dotnet linq2db mcp` (an MCP server). `dotnet linq2db skill` prints the tool's own agent instructions: read them
   before using these commands.
-- T4 templates (`linq2db.SqlServer`, `linq2db.PostgreSQL`, ... packages) are the older way; the CLI replaces them
-  for new projects.
+- T4 templates (`linq2db.SqlServer`, `linq2db.PostgreSQL`, ... packages) are supported too, for Visual Studio on
+  Windows. Prefer the CLI for a new project: it runs on any system, generates C# and F#, and gets the new features.
 - There are no migrations: create and change the schema with SQL scripts or a migration tool, or `CreateTable`
   ([ddl.md](ddl.md)) for simple cases and tests.

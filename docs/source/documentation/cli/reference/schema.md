@@ -228,7 +228,7 @@ default schema name
 
 schema name filter; can be repeated or comma-separated
 
-- Type: list; each item is a string
+- Type: comma-separated list; each item is a string
 
 <a id="option-filter-catalog"></a>
 
@@ -236,7 +236,7 @@ schema name filter; can be repeated or comma-separated
 
 catalog name filter; can be repeated or comma-separated
 
-- Type: list; each item is a string
+- Type: comma-separated list; each item is a string
 
 <a id="option-filter-table"></a>
 
@@ -244,7 +244,7 @@ catalog name filter; can be repeated or comma-separated
 
 table or view name filter; can be repeated or comma-separated; matches name, schema.name, or catalog.schema.name; use regex: or rx: prefix for regular expressions
 
-- Type: list; each item is a string
+- Type: comma-separated list; each item is a string
 
 ## Output
 
