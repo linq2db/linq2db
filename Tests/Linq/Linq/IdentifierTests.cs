@@ -260,6 +260,46 @@ namespace Tests.Linq
 			}
 		}
 
+		// Names that differ for C#, while SQL Server compares them by the database collation and takes each pair for one
+		// name: kana types, character widths, sharp s, and letters its collation gives no weight.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasName_EqualForServerCollation_Tables([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				from あ in db.Parent
+				from ア in db.Parent.InnerJoin(p => p.ParentID == あ.ParentID)
+				from Ａ in db.Parent.InnerJoin(p => p.ParentID == ア.ParentID)
+				from a in db.Parent.InnerJoin(p => p.ParentID == Ａ.ParentID)
+				from ß in db.Parent.InnerJoin(p => p.ParentID == a.ParentID)
+				from ss in db.Parent.InnerJoin(p => p.ParentID == ß.ParentID)
+				from ខ in db.Parent.InnerJoin(p => p.ParentID == ss.ParentID)
+				from គ in db.Parent.InnerJoin(p => p.ParentID == ខ.ParentID)
+				select new { First = あ.ParentID, Last = គ.ParentID });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasName_EqualForServerCollation_Columns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent
+				.Select(p => new
+				{
+					あ = p.ParentID + 1,
+					ア = p.ParentID + 2,
+					Ａ = p.ParentID + 3,
+					a  = p.ParentID + 4,
+					ß  = p.ParentID + 5,
+					ss = p.ParentID + 6,
+					ខ  = p.ParentID + 7,
+					គ  = p.ParentID + 8,
+				})
+				.AsSubQuery()
+				.Where(x => x.あ > 0 && x.ア > 0 && x.Ａ > 0 && x.a > 0 && x.ß > 0 && x.ss > 0 && x.ខ > 0 && x.គ > 0));
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestAliasLengthName_ThreeWayCollision_Localized([DataSources] string context)
 		{

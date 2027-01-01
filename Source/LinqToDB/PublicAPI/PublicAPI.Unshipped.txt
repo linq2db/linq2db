@@ -164,6 +164,17 @@ LinqToDB.Internal.DataProvider.SapHana.SapHanaIdentifierService
 LinqToDB.Internal.DataProvider.SapHana.SapHanaIdentifierService.SapHanaIdentifierService() -> void
 LinqToDB.Internal.DataProvider.Sybase.SybaseIdentifierService
 LinqToDB.Internal.DataProvider.Sybase.SybaseIdentifierService.SybaseIdentifierService() -> void
+LinqToDB.Internal.DataProvider.SqlServer.SqlServerIdentifierService
+LinqToDB.Internal.DataProvider.SqlServer.SqlServerIdentifierService.SqlServerIdentifierService() -> void
+override LinqToDB.Internal.DataProvider.SqlServer.SqlServerIdentifierService.AliasComparer.get -> System.StringComparer!
+LinqToDB.Internal.DataProvider.SqlCe.SqlCeIdentifierService
+LinqToDB.Internal.DataProvider.SqlCe.SqlCeIdentifierService.SqlCeIdentifierService() -> void
+override LinqToDB.Internal.DataProvider.SqlCe.SqlCeIdentifierService.AliasComparer.get -> System.StringComparer!
+override LinqToDB.Internal.DataProvider.SqlCe.SqlCeDataProvider.CreateIdentifierService() -> LinqToDB.Internal.DataProvider.IIdentifierService!
+override LinqToDB.Internal.DataProvider.Access.AccessIdentifierService.AliasComparer.get -> System.StringComparer!
+override LinqToDB.Internal.DataProvider.SqlServer.SqlServerDataProvider.CreateIdentifierService() -> LinqToDB.Internal.DataProvider.IIdentifierService!
+LinqToDB.Internal.DataProvider.IIdentifierService.AliasComparer.get -> System.StringComparer!
+virtual LinqToDB.Internal.DataProvider.IdentifierServiceBase.AliasComparer.get -> System.StringComparer!
 const LinqToDB.Internal.Common.ErrorHelper.Error_EmptyIdentifier = "Empty identifier" -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_Access_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}': a bracketed identifier cannot contain a bracket or backtick." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}' over ODBC: the driver cannot read a double quote inside a bracketed identifier." -> string!

@@ -292,6 +292,8 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			};
 		}
 
+		protected override IIdentifierService CreateIdentifierService() => new SqlServerIdentifierService();
+
 		public override ISqlBuilder CreateSqlBuilder(MappingSchema mappingSchema, DataOptions dataOptions)
 		{
 			return Version switch

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace LinqToDB.Internal.DataProvider
 {
@@ -16,6 +17,8 @@ namespace LinqToDB.Internal.DataProvider
 		/// aliases to ASCII, as Informix does.
 		/// </summary>
 		protected virtual bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
+		public virtual StringComparer AliasComparer => StringComparer.OrdinalIgnoreCase;
 
 		public virtual string CorrectAlias(string alias)
 		{

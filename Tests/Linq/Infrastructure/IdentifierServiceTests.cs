@@ -3,6 +3,7 @@
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.Informix;
 using LinqToDB.Internal.DataProvider.MySql;
+using LinqToDB.Internal.DataProvider.SqlServer;
 
 using NUnit.Framework;
 
@@ -142,6 +143,58 @@ namespace Tests.Infrastructure
 			new InformixIdentifierService()
 				.CorrectAlias("顧客")
 				.ShouldBeEmpty();
+		}
+
+		// Pairs SQL Server's default collation reads as one name (measured on SQL Server 2022).
+		[TestCase("Name", "NAME")]
+		[TestCase("あ", "ア")]
+		[TestCase("Ａ", "a")]
+		[TestCase("ｱ", "あ")]
+		[TestCase("ｶﾞ", "が")]
+		[TestCase("straße", "STRASSE")]
+		[TestCase("æ", "ae")]
+		[TestCase("œuvre", "Oeuvre")]
+		[TestCase("þing", "thing")]
+		[TestCase("ខ", "គ")]
+		// the server tells these apart by default, but not under an accent-insensitive collation
+		[TestCase("ano", "año")]
+		[TestCase("ел", "ёл")]
+		public void SqlServer_AliasComparer_Equal(string x, string y)
+		{
+			var comparer = new SqlServerIdentifierService().AliasComparer;
+
+			comparer
+				.Equals(x, y)
+				.ShouldBeTrue();
+
+			comparer
+				.GetHashCode(x)
+				.ShouldBe(comparer.GetHashCode(y));
+		}
+
+		[TestCase("a", "b")]
+		[TestCase("顧客", "注文")]
+		[TestCase("клиент", "заказ")]
+		[TestCase("あ", "い")]
+		[TestCase("고객", "주문")]
+		[TestCase("ខ_1", "គ_2")]
+		public void SqlServer_AliasComparer_Different(string x, string y)
+		{
+			new SqlServerIdentifierService()
+				.AliasComparer
+				.Equals(x, y)
+				.ShouldBeFalse();
+		}
+
+		// Table names go through the comparer too, and a mapping can hold any string.
+		[Test]
+		public void SqlServer_AliasComparer_LoneSurrogate()
+		{
+			var comparer = new SqlServerIdentifierService().AliasComparer;
+
+			comparer
+				.Equals("a\uD800", "A")
+				.ShouldBeTrue();
 		}
 
 		// MySQL caps an object name at 64 characters but an alias at 255.

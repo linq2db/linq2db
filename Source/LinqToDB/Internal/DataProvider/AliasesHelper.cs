@@ -38,7 +38,7 @@ namespace LinqToDB.Internal.DataProvider
 			{
 				_identifierService = identifierService;
 				_newAliases        = new();
-				_allAliases        = new(StringComparer.OrdinalIgnoreCase);
+				_allAliases        = new(identifierService.AliasComparer);
 				_tablesVisited     = default;
 				_rootSelectQuery   = statement.SelectQuery;
 
@@ -66,7 +66,7 @@ namespace LinqToDB.Internal.DataProvider
 							_newAliases.SetTableAlias(ts, n);
 						},
 						ts => SuffixSeed(GetCurrentAlias(ts), "t1"),
-						StringComparer.OrdinalIgnoreCase);
+						_identifierService.AliasComparer);
 				}
 
 				string GetCurrentAlias(SqlTableSource tableSource)
@@ -171,7 +171,7 @@ namespace LinqToDB.Internal.DataProvider
 					f => TruncateAlias(f.PhysicalName),
 					(f, n, a) => { _newAliases.SetFieldName(f, n); },
 					f => SuffixSeed(TruncateAlias(f.PhysicalName), "c1"),
-					StringComparer.OrdinalIgnoreCase);
+					_identifierService.AliasComparer);
 
 				// copy aliases to source query fields
 				if (element.SourceQuery != null)
@@ -200,7 +200,7 @@ namespace LinqToDB.Internal.DataProvider
 						// do not touch name
 					},
 					f => SuffixSeed(TruncateAlias(f.Name), "f1"),
-					StringComparer.OrdinalIgnoreCase);
+					_identifierService.AliasComparer);
 
 				base.VisitCteClause(element);
 
@@ -266,7 +266,7 @@ namespace LinqToDB.Internal.DataProvider
 							_newAliases.SetColumnAlias(c, n);
 						},
 						c => SuffixSeed(TruncateAlias(_newAliases.GetColumnAlias(c) ?? string.Empty), "c1"),
-						StringComparer.OrdinalIgnoreCase);
+						_identifierService.AliasComparer);
 
 					if (selectQuery.HasSetOperators)
 					{

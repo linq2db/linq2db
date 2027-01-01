@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace LinqToDB.Internal.DataProvider
 {
@@ -32,6 +33,11 @@ namespace LinqToDB.Internal.DataProvider
 		/// <param name="alias">Name to sanitize.</param>
 		/// <returns>The sanitized name, which may be empty.</returns>
 		string CorrectAlias(string  alias);
+
+		/// <summary>
+		/// Decides which aliases are the same name for the server, so that one of them gets a suffix.
+		/// </summary>
+		StringComparer AliasComparer { get; }
 
 		// Quoting deliberately lives on ISqlBuilder rather than here: the decision needs the provider's
 		// reserved words, its quote characters and its per-connection quoting options, all of which the
