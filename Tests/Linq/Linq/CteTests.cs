@@ -3449,6 +3449,9 @@ namespace Tests.Linq
 			public List<Child> Children { get; set; } = null!;
 		}
 
+		// Informix rejects a parameterized FIRST in a CTE that the statement reads more than once (linq2db#6523).
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "07001",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void CteOverSubQueryWithLoadWithHasOneFieldPerMember([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
 		{
