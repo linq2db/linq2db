@@ -1300,12 +1300,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var selectQuery = sequence.SelectQuery;
 
-			// 1. Collect unique resolved SqlPlaceholderExpressions
+			// The buffer holds what is read, so the types to read the columns at are settled before it.
+			finalized = ApplyReadConversions(finalized);
+
+			// 1. Collect unique resolved SqlPlaceholderExpressions. A column read at two types, as a key and as a nullable one, is
+			// two values: read as the key, its NULL is the default already.
 			var placeholders  = new List<SqlPlaceholderExpression>();
-			var seenIndices   = new HashSet<int>();
-			finalized.Visit((placeholders, seenIndices), static (ctx, e) =>
+			var seenReads     = new HashSet<(int, Type)>();
+			finalized.Visit((placeholders, seenReads), static (ctx, e) =>
 			{
-				if (e is SqlPlaceholderExpression p && p.Index != null && ctx.seenIndices.Add(p.Index.Value))
+				if (e is SqlPlaceholderExpression p && p.Index != null && ctx.seenReads.Add((p.Index.Value, p.ConvertType)))
 					ctx.placeholders.Add(p);
 
 				return true;
@@ -1319,7 +1323,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// Sort by index to have stable ordering
-			placeholders.Sort((a, b) => a.Index!.Value.CompareTo(b.Index!.Value));
+			placeholders = placeholders.OrderBy(p => p.Index!.Value).ToList();
 
 			// 2. Build TBuffer = ValueTuple<col1Type, col2Type, ...>
 			var colTypes   = placeholders.Select(p => p.ConvertType).ToArray();
@@ -1361,9 +1365,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			QueryRunner.SetRunQuery(bufferQuery, bufferMapper);
 
 			// 5. Build reconstruction using a visitor that handles all custom expression types.
-			var placeholderMap = new Dictionary<int, int>();
+			var placeholderMap = new Dictionary<(int, Type), int>();
 			for (var i = 0; i < placeholders.Length; i++)
-				placeholderMap[placeholders[i].Index!.Value] = i;
+				placeholderMap[(placeholders[i].Index!.Value, placeholders[i].ConvertType)] = i;
 
 			var bufferRowParam = Expression.Parameter(typeof(TBuffer), "bufRow");
 			var harvesterParam = Expression.Parameter(typeof(SqlCommandExecutionContext), "pr");
@@ -1484,7 +1488,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Builds and sets the BufferKeyExtractor on a KeyedQueryKeysHarvester.
 		/// The extractor takes a buffer row (TBuffer as object) and returns TKey.
 		/// </summary>
-		static void SetKeyExtractorFromBuffer<TBuffer, TKey>(KeyedQueryKeysHarvester<TKey> keysHarvester, Expression mainKeyExpression, Dictionary<int, int> placeholderMap)
+		static void SetKeyExtractorFromBuffer<TBuffer, TKey>(KeyedQueryKeysHarvester<TKey> keysHarvester, Expression mainKeyExpression, Dictionary<(int, Type), int> placeholderMap)
 			where TKey : notnull
 		{
 			var bufferRowParam = Expression.Parameter(typeof(object), "row");
@@ -1509,14 +1513,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		sealed class BufferReconstructionVisitor : ExpressionVisitorBase
 		{
-			readonly Dictionary<int, int>  _placeholderMap;
-			readonly Expression            _bufferRowExpr;
-			readonly Expression            _harvesterExpr;
+			readonly Dictionary<(int, Type), int> _placeholderMap;
+			readonly Expression                   _bufferRowExpr;
+			readonly Expression                   _harvesterExpr;
 
 			public BufferReconstructionVisitor(
-				Dictionary<int, int> placeholderMap,
-				Expression           bufferRowExpr,
-				Expression           harvesterExpr)
+				Dictionary<(int, Type), int> placeholderMap,
+				Expression                   bufferRowExpr,
+				Expression                   harvesterExpr)
 			{
 				_placeholderMap = placeholderMap;
 				_bufferRowExpr  = bufferRowExpr;
@@ -1533,18 +1537,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
 			{
-				if (node.Index != null && _placeholderMap.TryGetValue(node.Index.Value, out var pos))
-				{
-					var field = AccessValueTupleField(_bufferRowExpr, pos);
-					return field.Type == node.ConvertType ? field : Expression.Convert(field, node.ConvertType);
-				}
+				if (node.Index != null && _placeholderMap.TryGetValue((node.Index.Value, node.ConvertType), out var pos))
+					return AccessValueTupleField(_bufferRowExpr, pos);
 
 				return Expression.Default(node.ConvertType);
 			}
 
 			internal override Expression VisitSqlReaderIsNullExpression(SqlReaderIsNullExpression node)
 			{
-				if (node.Placeholder.Index != null && _placeholderMap.TryGetValue(node.Placeholder.Index.Value, out var pos))
+				if (node.Placeholder.Index is { } index
+					&& (_placeholderMap.TryGetValue((index, node.Placeholder.MakeNullable().ConvertType), out var pos)
+						|| _placeholderMap.TryGetValue((index, node.Placeholder.ConvertType), out pos)))
 				{
 					var field = AccessValueTupleField(_bufferRowExpr, pos);
 					if (field.Type.IsValueType && Nullable.GetUnderlyingType(field.Type) == null)
@@ -1588,11 +1591,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			internal override Expression VisitConvertFromDataReaderExpression(ConvertFromDataReaderExpression node)
 			{
 				// Should not appear before ToReadExpression — but handle just in case
-				if (_placeholderMap.TryGetValue(node.Index, out var pos))
-				{
-					var field = AccessValueTupleField(_bufferRowExpr, pos);
-					return field.Type == node.Type ? field : Expression.Convert(field, node.Type);
-				}
+				if (_placeholderMap.TryGetValue((node.Index, node.Type), out var pos))
+					return AccessValueTupleField(_bufferRowExpr, pos);
 
 				return Expression.Default(node.Type);
 			}

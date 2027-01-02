@@ -4358,7 +4358,186 @@ namespace Tests.Linq
 				.ShouldBe(["1", "", "3"]);
 		}
 
-		static string DescribeObject(object? value) => "<" + value + ">";
+		[Table]
+		sealed class StrictParent
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Code   { get; set; }
+			[Column]     public int Region { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(StrictChild.ParentId))]
+			public List<StrictChild> ById { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Code), OtherKey = nameof(StrictChild.ParentCode))]
+			public List<StrictChild> ByCode { get; set; } = null!;
+
+			[Association(ThisKey = $"{nameof(Region)},{nameof(Code)}", OtherKey = $"{nameof(StrictChild.ParentRegion)},{nameof(StrictChild.ParentCode)}")]
+			public List<StrictChild> ByRegionAndCode { get; set; } = null!;
+
+			[Association(ThisKey = $"{nameof(Region)},{nameof(Code)}", OtherKey = $"{nameof(StrictChild.NullableRegion)},{nameof(StrictChild.ParentCode)}")]
+			public List<StrictChild> ByNullableRegionAndCode { get; set; } = null!;
+
+			public static readonly StrictParent[] Data =
+			[
+				new() { Id = 0,  Code = 0,  Region = 0 },
+				new() { Id = 10, Code = 20, Region = 1 },
+			];
+		}
+
+		[Table]
+		sealed class StrictChild
+		{
+			[PrimaryKey] public int  Id             { get; set; }
+			[Column]     public int  ParentId       { get; set; }
+			[Column]     public int  ParentCode     { get; set; }
+			[Column]     public int  ParentRegion   { get; set; }
+			[Column]     public int? NullableRegion { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(StrictParent.Id), CanBeNull = true)]
+			public StrictParent? ById { get; set; }
+
+			[Association(ThisKey = nameof(ParentCode), OtherKey = nameof(StrictParent.Code), CanBeNull = true)]
+			public StrictParent? ByCode { get; set; }
+
+			[Association(ThisKey = $"{nameof(ParentRegion)},{nameof(ParentCode)}", OtherKey = $"{nameof(StrictParent.Region)},{nameof(StrictParent.Code)}", CanBeNull = true)]
+			public StrictParent? ByRegionAndCode { get; set; }
+
+			[Association(ThisKey = $"{nameof(NullableRegion)},{nameof(ParentCode)}", OtherKey = $"{nameof(StrictParent.Region)},{nameof(StrictParent.Code)}", CanBeNull = true)]
+			public StrictParent? ByNullableRegionAndCode { get; set; }
+
+			public static readonly StrictChild[] Data =
+			[
+				new() { Id = 1, ParentId = 10, ParentCode = 20, ParentRegion = 1, NullableRegion = 1 },
+				new() { Id = 2, ParentId = 90, ParentCode = 90, ParentRegion = 9, NullableRegion = null },
+				new() { Id = 3, ParentId = 0,  ParentCode = 0,  ParentRegion = 0, NullableRegion = 0 },
+			];
+		}
+
+		// The foreign key is never NULL, and the parent can be missing all the same.
+		[Test]
+		public void CollectionOfMissingParentOfKeyThatIsNeverNull([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var parents  = db.CreateLocalTable(StrictParent.Data);
+			using var children = db.CreateLocalTable(StrictChild.Data);
+
+			Check(children.Select(c => new SiblingRow
+			{
+				Id       = c.Id,
+				Siblings = c.ById!.ById
+					.Select(s => s.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new SiblingRow
+			{
+				Id       = c.Id,
+				Siblings = c.ByCode!.ByCode
+					.Select(s => s.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new SiblingRow
+			{
+				Id       = c.Id,
+				Siblings = c.ByRegionAndCode!.ByRegionAndCode
+					.Select(s => s.Id)
+					.ToList(),
+			}));
+
+			Check(children.Select(c => new SiblingRow
+			{
+				Id       = c.Id,
+				Siblings = c.ByNullableRegionAndCode!.ByNullableRegionAndCode
+					.Select(s => s.Id)
+					.ToList(),
+			}));
+
+			static void Check(IQueryable<SiblingRow> rows)
+			{
+				rows
+					.ToList()
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id + ":" + string.Join(",", r.Siblings))
+					.ShouldBe(["1:1", "2:", "3:3"]);
+			}
+		}
+
+		// The key of the parent is read twice: by the load and by the row itself.
+		[Test]
+		public void KeyOfMissingParentBesideCollection([DataSources] string context, [Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var parents  = db.CreateLocalTable(StrictParent.Data);
+			using var children = db.CreateLocalTable(StrictChild.Data);
+
+			children
+				.Select(c => new
+				{
+					c.Id,
+					Key      = (int?)c.ById!.Id,
+					Siblings = c.ById!.ById
+						.Select(s => s.Id)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Id}:{r.Key}:{string.Join(",", r.Siblings)}")
+				.ShouldBe(["1:10:1", "2::", "3:0:3"]);
+		}
+
+		sealed class SiblingRow
+		{
+			public int       Id       { get; set; }
+			public List<int> Siblings { get; set; } = null!;
+		}
+
+		[Test]
+		public void CollectionThroughOptionalParent([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows = db.Child
+				.Select(c => new
+				{
+					c.ParentID,
+					Siblings = c.Parent!.Children
+						.Select(s => s.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			rows.Count.ShouldBe(Child.Count());
+
+			foreach (var row in rows)
+				row.Siblings.ShouldBe(SiblingsOf(row.ParentID), ignoreOrder: true, customMessage: $"parent {row.ParentID}");
+
+			var loaded = db.Child
+				.LoadWith(c => c.Parent!.Children)
+				.ToList();
+
+			loaded.Count.ShouldBe(Child.Count());
+
+			foreach (var child in loaded)
+			{
+				child.Parent!.Children
+					.Select(s => s.ChildID)
+					.ShouldBe(SiblingsOf(child.ParentID), ignoreOrder: true, customMessage: $"parent {child.ParentID}");
+			}
+
+			IEnumerable<int> SiblingsOf(int parentId)
+			{
+				return Child
+					.Where(c => c.ParentID == parentId)
+					.Select(c => c.ChildID);
+			}
+		}
+
+		static string DescribeObject     (object?       value) => "<" + value + ">";
+		static string DescribeComparable (IComparable?  value) => "<" + value + ">";
+		static string DescribeFormattable(IFormattable? value) => "<" + value + ">";
+		static string DescribeValueType  (ValueType?    value) => "<" + value + ">";
+		static string DescribeEnum       (Enum?         value) => "<" + value + ">";
 
 		// The conversion asks for the NULL of a row that is not there, also where the value is boxed after it.
 		[Test]
@@ -4373,14 +4552,56 @@ namespace Tests.Linq
 				from c in children
 					.Where(c => c.ParentCode == p.Code && c.Id > 2)
 					.DefaultIfEmpty()
-				select new { p.Code, c.ParentCode, N = DescribeObject((int?)c.Parent!.Code) };
+				select new
+				{
+					p.Code,
+					c.ParentCode,
+					N = DescribeObject((int?)c.Parent!.Code),
+					C = DescribeComparable((int?)c.Parent!.Code),
+					F = DescribeFormattable((int?)c.Parent!.Code),
+					V = DescribeValueType((int?)c.Parent!.Code),
+				};
 
 			rows
 				.Distinct()
 				.ToList()
 				.OrderBy(r => r.Code)
-				.Select(r => (r.Code, r.ParentCode, r.N))
-				.ShouldBe([(0, 0, "<0>"), (10, null, "<>"), (20, 20, "<20>")]);
+				.Select(r => (r.Code, r.ParentCode, r.N, r.C, r.F, r.V))
+				.ShouldBe(
+				[
+					(0,  0,    "<0>",  "<0>",  "<0>",  "<0>"),
+					(10, null, "<>",   "<>",   "<>",   "<>"),
+					(20, 20,   "<20>", "<20>", "<20>", "<20>"),
+				]);
+		}
+
+		// A value that is never NULL is boxed the same way, and a string is not boxed at all.
+		[Test]
+		public void DistinctOfClientValueOverColumnPassedAsInterface([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(KeyedParent.Data);
+
+			parents
+				.Select(p => new
+				{
+					p.Id,
+					C = DescribeComparable(p.Id),
+					F = DescribeFormattable(p.Id),
+					V = DescribeValueType(p.Id),
+					O = DescribeObject(p.Id),
+					E = DescribeEnum(p.Kind),
+					S = DescribeComparable(p.Name),
+				})
+				.Distinct()
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.C, r.F, r.V, r.O, r.E, r.S))
+				.ShouldBe(
+				[
+					("<1>", "<1>", "<1>", "<1>", "<First>",  "<a>"),
+					("<2>", "<2>", "<2>", "<2>", "<Second>", "<b>"),
+				]);
 		}
 
 		// The row says whether the left-joined child is there, and with it whether the association of that child is.

@@ -750,14 +750,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region Build Mapper
 
-		public Expression ToReadExpression(
-			ExpressionGenerator expressionGenerator,
-			NullabilityContext  nullability,
-			Expression          expression)
+		// A conversion over a column that says how the column is read becomes the type it is read at.
+		static Expression ApplyReadConversions(Expression expression)
 		{
-			Expression? rowCounter = null;
-
-			var simplified = expression.Transform(e =>
+			return expression.Transform(static e =>
 			{
 				// A widening cast to a nullable type is written by the compiler as a numeric conversion followed by the lift.
 				// Read through the numeric conversion first, a NULL column would already be default(T) when it is lifted.
@@ -783,21 +779,31 @@ namespace LinqToDB.Internal.Linq.Builder
 					return liftedPlaceholder.WithType(lift.Type);
 				}
 
+				// A conversion to object, to an interface of the value or to a base type of it says nothing about how the column is
+				// read: the client converts the value it has read.
 				if (e is UnaryExpression
 					{
 						NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
 						Method: null,
 						Operand: SqlPlaceholderExpression convertPlaceholder,
 					} ue
-					&& ue.Type != typeof(object) && ue.Type != typeof(Enum))
+					&& (ue.Type.IsValueType || !ue.Type.IsAssignableFrom(convertPlaceholder.Type.UnwrapNullableType())))
 				{
 					return convertPlaceholder.WithType(e.Type);
 				}
 
 				return e;
 			});
+		}
 
-			var toRead = simplified.Transform(e =>
+		public Expression ToReadExpression(
+			ExpressionGenerator expressionGenerator,
+			NullabilityContext  nullability,
+			Expression          expression)
+		{
+			Expression? rowCounter = null;
+
+			var toRead = ApplyReadConversions(expression).Transform(e =>
 			{
 				if (e is SqlPlaceholderExpression placeholder)
 				{
