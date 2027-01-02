@@ -348,7 +348,6 @@ body:has(.landing-hero) {
 /* Syntax colors */
 .code-keyword { color: var(--code-keyword); }
 .code-type    { color: var(--code-type); }
-.code-string  { color: var(--code-string); }
 .code-number  { color: var(--code-number); }
 
 /* ============================================================
@@ -580,8 +579,6 @@ body:has(.landing-hero) {
 .demo-container .sql-sample-pane[data-lang="sql"] pre > code {
 	color: var(--code-sql-fg);
 }
-
-.code-comment { color: var(--code-comment); font-style: italic; }
 
 /* ============================================================
    Samples (docs/samples): one block with a pane per language and per database. main.js adds the bar

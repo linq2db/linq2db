@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -188,7 +189,7 @@ namespace DocsSamples.Articles
 
 		// Other providers copy the rows without SQL when they really run it.
 		[Sample("temp-table", Databases = [Db.SQLite])]
-		public static void TempTable(ShopDb db)
+		public static IEnumerable TempTable(ShopDb db)
 		{
 			// <sample temp-table>
 			// Populate temp table from data
@@ -214,6 +215,8 @@ namespace DocsSamples.Articles
 
 			var products = query.ToList();
 			// </sample>
+
+			return products;
 		}
 	}
 }

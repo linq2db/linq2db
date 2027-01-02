@@ -79,6 +79,18 @@ let lockRows (db: ShopDb) : IQueryable =
 
     query
 
+[<FSharpSample("lock-oracle")>]
+let lockOracle (db: ShopDb) : IQueryable =
+    // <sample lock-oracle>
+    let query =
+        db.Orders
+            .Where(fun o -> o.Status = OrderStatus.New)
+            .AsOracle()
+            .ForUpdateSkipLockedHint()
+    // </sample>
+
+    query
+
 [<FSharpSample("join", SqlDiffers = "The hint names the table, and F# gives tables other aliases.")>]
 let join (db: ShopDb) : IQueryable =
     // <sample join>

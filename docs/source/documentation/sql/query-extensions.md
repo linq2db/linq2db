@@ -22,6 +22,19 @@ A typical use is a queue in a table, where several workers take rows at the same
 
 SQL Server has the lock on the table, the others at the end of the query.
 
+### Oracle
+
+Oracle applies a row limit before it skips locked rows, so `ForUpdateSkipLockedHint` with `Take` or `First` throws an exception. Use it without a limit:
+
+[!include[](~/samples/query-hints/lock-oracle.md)]
+
+`ForUpdateHint`, `ForUpdateNoWaitHint` and `ForUpdateWaitHint` can be used with `Take`, but not with `Skip`, and not with `Take` after `OrderBy`. For all four:
+
+- Call them on the outermost query. A lock in a sub-query or a CTE, or on a query with `Distinct`, a grouping or a set operation, throws an exception.
+- Without arguments they lock the rows of every table in the `SELECT`. To choose the tables, name a column of each: `ForUpdateHint(o => o.Id)`. Linq To DB removes a left join that the query doesn't read, so name a column of the joined table to lock its rows too.
+- `Update` and `Delete` lock the rows they change anyway, so a `ForUpdateHint` that locks only their target is left out. Any other lock on them, and any lock on a query that is inserted into a table, throws an exception. Select and lock the rows first, and change them by key in the same transaction.
+- Rows that `LoadWith` loads with a command of its own are not locked. Neither are, in an `Update` or `Delete`, the rows of an association that only a setter reads.
+
 ## Join hints and table names
 
 A hint sometimes has to name a table, but Linq To DB makes up the aliases. Give the table an id with `TableID` and refer to it:
@@ -68,7 +81,7 @@ A database that has no place for a kind of hint ignores it. The texts are also c
 | Access | `AccessHints` | statement (`WITH OWNERACCESS OPTION`) |
 | ClickHouse | `ClickHouseHints` | table (`FINAL`), join, statement (`SETTINGS`) |
 | MySQL, MariaDB | `MySqlHints` | table, index, sub-query (locks), statement |
-| Oracle | `OracleHints` | table, index, statement |
+| Oracle | `OracleHints` | table, index, outermost query (locks), statement |
 | PostgreSQL | `PostgreSQLHints` | sub-query (locks) |
 | SQL Server | `SqlServerHints` | table, index, join, statement |
 | SQL Server Compact | `SqlCeHints` | table |

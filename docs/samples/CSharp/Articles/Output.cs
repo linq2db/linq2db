@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Linq;
 
 using LinqToDB;
@@ -10,7 +11,7 @@ namespace DocsSamples.Articles
 	public static class Output
 	{
 		[Sample("insert")]
-		public static void Insert(ShopDb db)
+		public static IEnumerable Insert(ShopDb db)
 		{
 			// <sample insert>
 			var added = db.Products
@@ -20,11 +21,11 @@ namespace DocsSamples.Articles
 				.InsertWithOutput();
 			// </sample>
 
-			_ = added;
+			return new[] { added };
 		}
 
 		[Sample("insert-query")]
-		public static void InsertQuery(ShopDb db)
+		public static IEnumerable InsertQuery(ShopDb db)
 		{
 			// <sample insert-query>
 			// start the stock of the products that have none
@@ -37,11 +38,11 @@ namespace DocsSamples.Articles
 				.ToList();
 			// </sample>
 
-			_ = started;
+			return started;
 		}
 
 		[Sample("update", Databases = [Db.SqlServer, Db.PostgreSQL, Db.Firebird])]
-		public static void Update(ShopDb db)
+		public static IEnumerable Update(ShopDb db)
 		{
 			// <sample update>
 			var changes = db.Products
@@ -56,11 +57,11 @@ namespace DocsSamples.Articles
 				.ToList();
 			// </sample>
 
-			_ = changes;
+			return changes;
 		}
 
 		[Sample("delete")]
-		public static void Delete(ShopDb db)
+		public static IEnumerable Delete(ShopDb db)
 		{
 			// <sample delete>
 			var deleted = db.Orders
@@ -69,11 +70,11 @@ namespace DocsSamples.Articles
 				.ToList();
 			// </sample>
 
-			_ = deleted;
+			return deleted;
 		}
 
 		[Sample("merge", Databases = [Db.SqlServer, Db.PostgreSQL, Db.DuckDB])]
-		public static void Merge(ShopDb db)
+		public static IEnumerable Merge(ShopDb db)
 		{
 			// <sample merge>
 			var counted = new[]
@@ -97,7 +98,7 @@ namespace DocsSamples.Articles
 				.ToList();
 			// </sample>
 
-			_ = changes;
+			return changes;
 		}
 	}
 }

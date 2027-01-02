@@ -81,6 +81,20 @@ namespace DocsSamples.Articles
 			return query;
 		}
 
+		[Sample("lock-oracle", Databases = [Db.Oracle])]
+		public static IQueryable LockOracle(ShopDb db)
+		{
+			// <sample lock-oracle>
+			var query =
+				db.Orders
+					.Where(o => o.Status == OrderStatus.New)
+				.AsOracle()
+					.ForUpdateSkipLockedHint();
+			// </sample>
+
+			return query;
+		}
+
 		[Sample("join", Databases = [Db.SqlServer, Db.Oracle])]
 		public static IQueryable Join(ShopDb db)
 		{

@@ -59,11 +59,11 @@ namespace DocsSamples.Articles
 
 				return query
 					.OrderBy(p => p.Id)
-					.Skip(page * 20)
+					.Skip((page - 1) * 20)
 					.Take(20);
 			}
 
-			var found = Search("desk", null, 1);
+			var found = Search("board", null, 1);
 			// </sample>
 
 			return found;

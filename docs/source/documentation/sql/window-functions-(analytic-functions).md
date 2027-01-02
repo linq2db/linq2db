@@ -35,7 +35,7 @@ The lambda only describes the `OVER` clause. It is translated to SQL, not execut
 
 The parts are written in this order, and which of them a function accepts depends on the function - see [What Each Function Accepts](#what-each-function-accepts). For the functions where every part is optional, an empty lambda is a valid window: `Sql.Window.Count(w => w)` is `COUNT(*) OVER ()`, a count of all rows of the query.
 
-> In F#, an aggregate function has several overloads that differ in the lambda only, so its window is cast to the type that says which one is meant: `:> IDefinedFunction`. The F# samples get that name from `open type LinqToDB.WindowFunctionBuilder`.
+> In F#, an aggregate function has several overloads that differ in the lambda only, so its window is cast to the type that says which one is meant: `:> IDefinedFunction`. The F# samples get that name from `open type LinqToDB.WindowFunctionBuilder`. No cast is needed when the last call has that type already, as `UseWindow` does.
 
 The following query shows several functions, multiple partition and sort keys, and a frame:
 
@@ -54,7 +54,7 @@ The C# type of a window function is fixed by its declaration, not by the databas
 
 ## Ordering
 
-`OrderBy`, `OrderByDesc`, `ThenBy` and `ThenByDesc` have an overload that takes the position of `NULL` values, `Sql.NullsPosition.First` or `Sql.NullsPosition.Last`. Databases without `NULLS FIRST` / `NULLS LAST` get an extra sort key instead:
+`OrderBy`, `OrderByDesc`, `ThenBy` and `ThenByDesc` have an overload that takes the position of `NULL` values, `Sql.NullsPosition.First` or `Sql.NullsPosition.Last`. Databases without `NULLS FIRST` / `NULLS LAST` get an extra sort key instead, and nothing is written where the database sorts that way already, as PostgreSQL, Oracle, ClickHouse and DuckDB do here:
 
 [!include[](~/samples/window-functions/nulls-position.md)]
 
@@ -110,7 +110,7 @@ When several functions use the same window, define it once with `Sql.Window.Defi
 
 The definition is written out in every `OVER` clause - no `WINDOW` clause is generated - so this query produces exactly the SQL of [the first example](#a-first-example), which repeats the window in each function.
 
-`UseWindow` takes the place of the partitioning, ordering and frame calls, so nothing can follow it. Function modifiers such as `Distinct()` or `IgnoreNulls()` go before it. For every order, the last shipping date among the earlier orders of the same customer:
+`UseWindow` takes the place of the partitioning, ordering and frame calls, so nothing can follow it. Function modifiers such as `Distinct()` or `IgnoreNulls()` go before it. For every order, the shipping date of the nearest earlier order of the same customer that has shipped:
 
 [!include[](~/samples/window-functions/ignore-nulls.md)]
 

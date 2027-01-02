@@ -13,7 +13,10 @@ namespace DocsSamples.Generator
 	/// An alias is recognised by its position, never by its name: a table alias where it is declared, after a table
 	/// or a sub-query, and a column alias where a sub-query's select list declares it. A use is renamed when it
 	/// resolves to such a declaration. Everything else, a real column that shares its name with an alias included,
-	/// stays as written. Aliases are numbered in the order they appear, so different aliases stay different.
+	/// stays as written, and so do the column aliases of a CTE without a column list, because its uses are not
+	/// traced back to it. Aliases are numbered in the order they appear, so different aliases stay different.
+	/// A column that a sub-query only passes on isn't traced either: two queries that swap such names can compare
+	/// as equal, and then only the rows of the live run differ.
 	/// </para>
 	/// </summary>
 	static partial class SqlNormalizer
@@ -59,9 +62,11 @@ namespace DocsSamples.Generator
 			// aliased columns of the first SELECT
 			public Dictionary<string, Alias> Outputs    { get; } = new(StringComparer.Ordinal);
 			public bool                      IsUnion    { get; set; }
+			// the body of a CTE that has no column list
+			public bool                      NamesCte   { get; set; }
 		}
 
-		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>\d+(?:\.\d+)?|\S)")]
+		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>--[^\r\n]*|\d+(?:\.\d+)?|\S)")]
 		private static partial Regex TokenRegex();
 
 		static readonly HashSet<string> _notAnAlias = new(StringComparer.OrdinalIgnoreCase)
@@ -108,6 +113,25 @@ namespace DocsSamples.Generator
 			return sb.ToString();
 		}
 
+		/// <summary>The text without its whitespace.</summary>
+		public static List<string> GetTokens(string sql) => TokenRegex().Matches(sql).Select(m => m.Value).ToList();
+
+		/// <summary>The numbers of the lines that start inside a string.</summary>
+		public static HashSet<int> GetLinesInStrings(string sql)
+		{
+			var result = new HashSet<int>();
+
+			foreach (var match in TokenRegex().Matches(sql).Where(m => m.Groups["string"].Success))
+			{
+				var line = sql.Take(match.Index).Count(c => c == '\n');
+
+				for (var i = match.Value.Count(c => c == '\n'); i > 0; i--)
+					result.Add(line + i);
+			}
+
+			return result;
+		}
+
 		static List<Token> Tokenize(string sql)
 			=> TokenRegex()
 				.Matches(sql)
@@ -139,6 +163,7 @@ namespace DocsSamples.Generator
 							frames.Push(new(OpensQuery(tokens, i) ? new(frame.Scope) : frame.Scope)
 							{
 								ColumnsOf = frame is { Clause: Clause.Tables, TableState: TableState.Aliased, Source: not null } ? result[i - 1] : null,
+								NamesCte  = OpensCte(tokens, i),
 							});
 							break;
 
@@ -200,7 +225,7 @@ namespace DocsSamples.Generator
 						result[i]        = alias;
 					}
 				}
-				else if (frame.Clause == Clause.Select && i > 0 && tokens[i - 1].Is("AS") && EndsSelectItem(tokens, i + 1))
+				else if (frame is { Clause: Clause.Select, NamesCte: false } && i > 0 && tokens[i - 1].Is("AS") && EndsSelectItem(tokens, i + 1))
 				{
 					result[i] = new();
 
@@ -240,7 +265,11 @@ namespace DocsSamples.Generator
 				frame.Source     = null;
 			}
 			else if (_otherClauses.Contains(token.Text))
-				frame.Clause = Clause.None;
+			{
+				// CASE WHEN, WITHIN GROUP and DISTINCT ON are parts of a select list
+				if (frame.Clause != Clause.Select || !(token.Is("WHEN") || token.Is("GROUP") || token.Is("ON")))
+					frame.Clause = Clause.None;
+			}
 			else if (_setOperators.Contains(token.Text))
 			{
 				// the next SELECT has its own tables, and an ORDER BY after it sees none of them
@@ -256,6 +285,20 @@ namespace DocsSamples.Generator
 
 		static bool OpensQuery(List<Token> tokens, int open)
 			=> open + 1 < tokens.Count && (tokens[open + 1].Is("SELECT") || tokens[open + 1].Is("WITH"));
+
+		// "T AS (SELECT", "T AS NOT MATERIALIZED (SELECT"; after a column list the names inside mean nothing
+		static bool OpensCte(List<Token> tokens, int open)
+		{
+			if (!OpensQuery(tokens, open))
+				return false;
+
+			var i = open - 1;
+
+			while (i > 0 && (tokens[i].Is("MATERIALIZED") || tokens[i].Is("NOT")))
+				i--;
+
+			return i > 0 && tokens[i].Is("AS") && tokens[i - 1].Text != ")";
+		}
 
 		static bool EndsSelectItem(List<Token> tokens, int next)
 			=> next == tokens.Count || tokens[next].Text is "," or ")" || tokens[next].Is("FROM") || _setOperators.Contains(tokens[next].Text);

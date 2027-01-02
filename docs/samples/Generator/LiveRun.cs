@@ -72,7 +72,16 @@ namespace DocsSamples.Generator
 				ResetShop();
 
 				foreach (var sample in selected)
-					Run(sample);
+				{
+					try
+					{
+						Run(sample);
+					}
+					catch (Exception ex)
+					{
+						_errors.Add($"{sample.Id}: cannot be checked on {database.Name}: {ex.GetType().Name}: {ex.Message}");
+					}
+				}
 			}
 			catch (Exception ex)
 			{
@@ -106,21 +115,21 @@ namespace DocsSamples.Generator
 
 			IReadOnlyList<object> rows;
 
-			// a sample that returns no query changes data, so each of its runs starts from the same shop
-			var changesData = code.Method.ReturnType == typeof(void);
+			// a sample that runs its commands itself can change data, so each of its runs starts from the same shop
+			var runsCommands = !typeof(IQueryable).IsAssignableFrom(code.Method.ReturnType);
 
-			if (changesData)
+			if (runsCommands)
 				ResetShop();
 
 			try
 			{
 				using var db = SqlGenerator.CreateShop(code, database.Use(new DataOptions(), connectionString).UseInterceptor(recorder));
 
-				rows = SqlGenerator.Run(code, db) is IQueryable query ? query.Cast<object>().ToList() : [];
+				rows = SqlGenerator.Run(code, db) is IEnumerable result ? result.Cast<object>().ToList() : [];
 			}
 			catch (DbException ex) when (issue != null && ex.Message.Contains(issue.Error, StringComparison.Ordinal))
 			{
-				if (changesData)
+				if (runsCommands)
 					ResetShop();
 
 				return null;
@@ -129,7 +138,7 @@ namespace DocsSamples.Generator
 			{
 				_errors.Add($"{sample.Id}: {language} fails on {database.Name}: {ex.GetType().Name}: {ex.Message}\n{string.Join("\n", expected)}");
 
-				if (changesData)
+				if (runsCommands)
 					ResetShop();
 
 				return null;
@@ -141,9 +150,13 @@ namespace DocsSamples.Generator
 			if (!expected.SequenceEqual(recorder.Commands))
 				_errors.Add($"{sample.Id}: {language} sends other SQL to {database.Name} than the page shows\n--- shown\n{string.Join("\n", expected)}\n--- sent\n{string.Join("\n", recorder.Commands)}");
 
-			if (changesData)
+			if (rows.Count == 0 && code.Method.ReturnType != typeof(void))
+				_errors.Add($"{sample.Id}: {language} returns no rows on {database.Name}, so nothing can be compared: change the sample or ShopData");
+
+			if (runsCommands)
 			{
-				rows = ReadShop();
+				// a sample that returns rows can change data as well
+				rows = [.. rows, .. ReadShop()];
 				ResetShop();
 			}
 
@@ -238,12 +251,12 @@ namespace DocsSamples.Generator
 		static List<string> Describe(IReadOnlyList<object> rows, bool byPosition)
 			=> rows.Select(r => Describe(r, byPosition)).Order(StringComparer.Ordinal).ToList();
 
-		static string Describe(object row, bool byPosition)
+		static string Describe(object? row, bool byPosition)
 		{
 			if (row is ITuple tuple)
 				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i], byPosition)));
 
-			if (IsValue(row.GetType()))
+			if (row is null || IsValue(row.GetType()) || IsOption(row.GetType()))
 				return Format(row, byPosition);
 
 			var values = row

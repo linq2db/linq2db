@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Linq;
 
 using LinqToDB;
@@ -10,7 +11,7 @@ namespace DocsSamples.Articles
 	public static class TempTables
 	{
 		[Sample("rows")]
-		public static void Rows(ShopDb db)
+		public static IEnumerable Rows(ShopDb db)
 		{
 			// <sample rows>
 			var prices = new[]
@@ -33,11 +34,11 @@ namespace DocsSamples.Articles
 				.ToList();
 			// </sample>
 
-			_ = cheaper;
+			return cheaper;
 		}
 
 		[Sample("query")]
-		public static void Query(ShopDb db)
+		public static IEnumerable Query(ShopDb db)
 		{
 			// <sample query>
 			var totals =
@@ -52,7 +53,7 @@ namespace DocsSamples.Articles
 			var top   = sold.OrderByDescending(s => s.Sold).Take(3).ToList();
 			// </sample>
 
-			_ = (count, top);
+			return new object[] { count }.Concat(top);
 		}
 	}
 }

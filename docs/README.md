@@ -1,9 +1,9 @@
 # Documentation site
 
 Sources of <https://linq2db.github.io>: articles, table of contents and the docfx configuration under
-`source/`, API reference generated from the projects under `Source/`. The Get Started overview and the
-Contributing article include the repository's `README.md` and `CONTRIBUTING.md`. Code samples with SQL come
-from the projects under `samples/`, see [Samples](#samples).
+`source/`, API reference generated from the projects under `Source/`. The Contributing article includes the
+repository's `CONTRIBUTING.md`. Code samples with SQL come from the projects under `samples/`, see
+[Samples](#samples).
 
 `source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
 the new location, `#anchor` included, published at the path it has under `redirects/`
@@ -45,6 +45,10 @@ it comes from compiled code in `samples/`; nothing in the block is written by ha
 - `Generator/` pairs the two versions by id, generates the SQL without a database, checks it and writes one
   include per sample to `source/samples/` (not committed). `build.ps1` runs it before docfx.
 
+A new article needs a class `CSharp/Articles/<Name>.cs` and a module `FSharp/Articles/<Name>.fs`, both named like
+their file and marked with `[Article("<article>")]`. Add the F# file to `DocsSamples.FSharp.fsproj`: a file that is
+not listed there is reported as a missing F# version.
+
 To add a sample, write a method in both projects and include it in the article:
 
 ```csharp
@@ -54,7 +58,7 @@ public static IQueryable CheapProducts(ShopDb db)
 	// <sample cheap-products>
 	var query =
 		from p in db.Products
-		where p.Price < 10
+		where p.Price < 100
 		select p;
 	// </sample>
 
@@ -69,7 +73,7 @@ let cheapProducts (db: ShopDb) =
     let query =
         query {
             for p in db.Products do
-            where (p.Price < 10m)
+            where (p.Price < 100m)
             select p
         }
     // </sample>
@@ -81,8 +85,9 @@ let cheapProducts (db: ShopDb) =
 ```
 
 The page shows what is between the markers. A method returns its query, or `void` when it changes data; such a
-sample shows every command it sends. Name the members of a projection in alphabetical order: F# sorts the
-fields of an anonymous record, and the SQL of both versions has to be the same.
+sample shows every command it sends. One that reads rows itself returns them, as `IEnumerable`: the run on real
+databases then compares them too, not only the shop's tables. Name the members of a projection in alphabetical
+order: F# sorts the fields of an anonymous record, and the SQL of both versions has to be the same.
 
 | Setting | Where | Meaning |
 |---|---|---|
@@ -92,7 +97,7 @@ fields of an anonymous record, and the SQL of both versions has to be the same.
 | `UnsupportedText` | `[Sample]` | That text; `{0}` is the database |
 | `NoFSharp` | `[Sample]` | Why there is no F# version; shown instead of the code |
 | `NoRows` | `[Sample]` | The generator reads no rows: for a query that can't read its row of `NULL` |
-| `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs; the page then shows both |
+| `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs, for maintainers: the page doesn't show it. The SQL on the page then follows the chosen language |
 | `[KnownIssue(database, issue, error)]` | method | The database refuses the generated SQL because of a bug: a link to the issue and a part of the error |
 
 The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
@@ -104,7 +109,14 @@ project. It is compiled, and the page shows the part between `// <name>` and `//
 [!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#fluent)]
 ```
 
-The generator fails when a version is missing, when the SQL of C# and F# differs in anything but table aliases,
+The demo on the landing page (`source/index.md`) has its own switches, made with CSS only, and no check covers them:
+
+- a new tab needs a radio with its label, a `demo-panel-<n>` and its line in the visibility rule of `main.css`.
+  The rules for `#demo-tab-8` and `.demo-panel-8` belong to Temp Table and move with it;
+- a database added to `_sampleDatabases` needs a radio with its label and a `#demo-dialect-<id>` line in the same
+  rule. Without them its SQL is on the page, but nobody can open it.
+
+The generator fails when a version is missing, when the SQL of C# and F# differs in anything but aliases and whitespace,
 when a database marked as unsupported translates the sample or another one doesn't, when a sample or a snippet is
 on no page, and when a page includes one that doesn't exist. `build.yml` runs the same checks on every pull
 request:
@@ -114,12 +126,13 @@ dotnet run -c Release --project docs/samples/Generator -- --check
 ```
 
 The `Run samples` job of `docs.yml` also runs every sample on real databases: they have to accept the SQL, which
-has to be the SQL shown, and return the same rows to C# and F#. To run it locally, put the connection strings
-into a JSON file, as at the end of `Build/CI/docs-sample-databases.sh`. **It drops and creates the shop's
-tables**, so use a database that has none of your own:
+has to be the SQL shown, and return the same rows, at least one, to C# and F#. To run it locally, put the
+connection strings into a JSON file under `.build/`, which git ignores, as at the end of
+`Build/CI/docs-sample-databases.sh`. **It drops and creates the shop's tables**, so use a database that has none
+of your own:
 
 ```powershell
-dotnet run -c Release --project docs/samples/Generator -- --live databases.json --only postgresql,sqlite
+dotnet run -c Release --project docs/samples/Generator -- --live .build/databases.json --only postgresql,sqlite
 ```
 
 ## Command-line tool reference
@@ -143,7 +156,8 @@ The other pages in `source/documentation/cli/` are written by hand.
 `Directory.Packages.props`, `Source/**/Directory.Build.props`, `Source/Analyzers.Common.props`) or the
 workflow itself, runs the samples on real databases when the pull request touches them or targets `release`,
 and publishes the site to `linq2db/linq2db.github.io` when a GitHub release is published,
-prereleases included. The site is a single snapshot replaced on every deploy, so a release whose version
+prereleases included. It publishes only after both jobs succeed; when a database didn't start, re-run the failed
+job. The site is a single snapshot replaced on every deploy, so a release whose version
 is below the highest existing `v*` tag (a servicing release, or a stable release while a higher preview
 exists) is not deployed: its tree lacks the release-notes pages of newer versions, which packages link to.
 To re-publish the latest release:

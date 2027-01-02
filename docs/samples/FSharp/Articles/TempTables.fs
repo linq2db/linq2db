@@ -9,7 +9,7 @@ open DocsSamples
 open DocsSamples.FSharp
 
 [<FSharpSample("rows")>]
-let rows (db: ShopDb) : unit =
+let rows (db: ShopDb) : System.Collections.IEnumerable =
     // <sample rows>
     let prices =
         [ {| Id = 1; Price = 949.00m |}
@@ -32,10 +32,11 @@ let rows (db: ShopDb) : unit =
         })
             .ToList()
     // </sample>
-    ignore cheaper
+
+    cheaper
 
 [<FSharpSample("query")>]
-let fromQuery (db: ShopDb) : unit =
+let fromQuery (db: ShopDb) : System.Collections.IEnumerable =
     // <sample query>
     let totals =
         query {
@@ -51,4 +52,5 @@ let fromQuery (db: ShopDb) : unit =
     let count = sold.Count()
     let top = sold.OrderByDescending(fun s -> s.Sold).Take(3).ToList()
     // </sample>
-    ignore (count, top)
+
+    Seq.append [ box count ] (Seq.cast<obj> top)

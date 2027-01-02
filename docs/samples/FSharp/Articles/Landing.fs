@@ -145,7 +145,7 @@ let upsert (db: ShopDb) : unit =
     // </sample>
 
 [<FSharpSample("temp-table")>]
-let tempTable (db: ShopDb) : unit =
+let tempTable (db: ShopDb) : System.Collections.IEnumerable =
     // <sample temp-table>
     // Populate temp table from data
     let ids = [ for i in 1..500 -> {| Id = i |} ]
@@ -165,4 +165,5 @@ let tempTable (db: ShopDb) : unit =
 
     let products = query.ToList()
     // </sample>
-    ignore products
+
+    products

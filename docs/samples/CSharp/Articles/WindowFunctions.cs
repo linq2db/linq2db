@@ -129,7 +129,11 @@ namespace DocsSamples.Articles
 			return query;
 		}
 
-		[Sample("range-offset")]
+		// the first database is shown by default, and SQL Server refuses this query
+		[Sample("range-offset", Databases =
+		[
+			Db.PostgreSQL, Db.MySql, Db.Oracle, Db.SQLite, Db.ClickHouse, Db.DuckDB, Db.Firebird, Db.SqlServer,
+		])]
 		[KnownIssue(Db.SqlServer, "https://github.com/linq2db/linq2db/issues/6707", "RANGE is only supported with UNBOUNDED and CURRENT ROW")]
 		public static IQueryable RangeOffset(ShopDb db)
 		{

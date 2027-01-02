@@ -52,10 +52,10 @@ let compose (db: ShopDb) : IQueryable =
 
         query
             .OrderBy(fun p -> p.Id)
-            .Skip(page * 20)
+            .Skip((page - 1) * 20)
             .Take(20)
 
-    let found = search (Some "desk") None 1
+    let found = search (Some "board") None 1
     // </sample>
 
     found

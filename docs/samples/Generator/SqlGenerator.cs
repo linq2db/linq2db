@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -26,8 +27,9 @@ namespace DocsSamples.Generator
 
 			var result = Run(code, db);
 
-			if (capture.Commands.Count > 0 == result is IQueryable)
-				throw new InvalidOperationException("A sample either returns a query or runs its commands and returns nothing.");
+			// a query sample returns its query and sends nothing, the others send their commands
+			if (capture.Commands.Count > 0 == result is IQueryable || result is not (null or IEnumerable))
+				throw new InvalidOperationException("A sample either returns a query, or runs its commands and returns the rows it read or nothing.");
 
 			// a query that loads collections sends more than one command
 			if (result is IQueryable query)
@@ -72,21 +74,22 @@ namespace DocsSamples.Generator
 				if (csharp == null || fsharp == null)
 					continue;
 
+				var equal = AreEqual(csharp, fsharp);
+
 				if (sample.KnownIssue(database) != null)
-				{
 					result.Add(new(database, null, null));
-					continue;
+				else if (equal)
+					result.Add(new(database, null, csharp));
+				else
+				{
+					result.Add(new(database, "cs",     csharp));
+					result.Add(new(database, "fsharp", fsharp));
 				}
 
-				if (AreEqual(csharp, fsharp))
-				{
-					result.Add(new(database, null, csharp));
+				if (equal)
 					continue;
-				}
 
 				differs = true;
-				result.Add(new(database, "cs",     csharp));
-				result.Add(new(database, "fsharp", fsharp));
 
 				if (sample.SqlDiffers == null)
 					errors.Add($"{sample.Id}: C# and F# generate different SQL for {database.Name}\n--- C#\n{string.Join("\n", csharp)}\n--- F#\n{string.Join("\n", fsharp)}");
@@ -94,6 +97,13 @@ namespace DocsSamples.Generator
 
 			if (sample.SqlDiffers != null && !differs)
 				errors.Add($"{sample.Id}: C# and F# now generate the same SQL: remove SqlDiffers");
+
+			var layout = new SqlLayout(sample.SqlWidth);
+
+			foreach (var (database, _, commands) in result)
+				foreach (var command in commands ?? [])
+					if (layout.FindProblem(command) is { } problem)
+						errors.Add($"{sample.Id}: the page cannot show the SQL for {database.Name}: {problem}\n{command}");
 
 			return result;
 		}

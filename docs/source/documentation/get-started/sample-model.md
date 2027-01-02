@@ -24,4 +24,6 @@ erDiagram
 
 ---
 
-The SQL next to each example is generated from its code when this site is built, and tests run it on the databases shown. The examples and the model are [in the repository](https://github.com/linq2db/linq2db/tree/master/docs/samples).
+In F#, `ShopDb` calls `UseFSharp()` from the package `linq2db.FSharp`: records need it. See [F#](fsharp.md).
+
+The SQL next to each example is generated from its code when this site is built, and tests run it on the databases shown. It contains all values, so that you can read it; by default, Linq To DB sends the values of variables as parameters. The examples and the model are [in the repository](https://github.com/linq2db/linq2db/tree/master/docs/samples).

@@ -80,7 +80,7 @@ export default {
 }
 
 // The language and the database a reader picked in any sample, kept for every page. Storage can be
-// unavailable, and then the choice lasts for the page.
+// unavailable or full, and then the choice lasts for the page.
 const picked = {
     get lang() { return this.read('lang'); },
     set lang(value) { this.write('lang', value); },
@@ -90,9 +90,9 @@ const picked = {
     page: {},
     read(name) {
         try {
-            return localStorage.getItem(`sample-${name}`) ?? this.page[name];
+            return this.page[name] ?? localStorage.getItem(`sample-${name}`);
         } catch {
-            return this.page[name];
+            return null;
         }
     },
     write(name, value) {

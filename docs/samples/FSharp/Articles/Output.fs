@@ -9,7 +9,7 @@ open DocsSamples
 open DocsSamples.FSharp
 
 [<FSharpSample("insert")>]
-let insert (db: ShopDb) : unit =
+let insert (db: ShopDb) : System.Collections.IEnumerable =
     // <sample insert>
     let added =
         db.Products
@@ -18,10 +18,11 @@ let insert (db: ShopDb) : unit =
             .Value((fun p -> p.CategoryId), 2)
             .InsertWithOutput()
     // </sample>
-    ignore added
+
+    [ added ]
 
 [<FSharpSample("insert-query")>]
-let insertQuery (db: ShopDb) : unit =
+let insertQuery (db: ShopDb) : System.Collections.IEnumerable =
     // <sample insert-query>
     // start the stock of the products that have none
     let started =
@@ -34,10 +35,11 @@ let insertQuery (db: ShopDb) : unit =
             )
             .ToList()
     // </sample>
-    ignore started
+
+    started
 
 [<FSharpSample("update")>]
-let update (db: ShopDb) : unit =
+let update (db: ShopDb) : System.Collections.IEnumerable =
     // <sample update>
     let changes =
         db.Products
@@ -49,10 +51,11 @@ let update (db: ShopDb) : unit =
                    OldPrice = before.Price |})
             .ToList()
     // </sample>
-    ignore changes
+
+    changes
 
 [<FSharpSample("delete")>]
-let delete (db: ShopDb) : unit =
+let delete (db: ShopDb) : System.Collections.IEnumerable =
     // <sample delete>
     let deleted =
         db.Orders
@@ -62,10 +65,11 @@ let delete (db: ShopDb) : unit =
                    Id = o.Id |})
             .ToList()
     // </sample>
-    ignore deleted
+
+    deleted
 
 [<FSharpSample("merge")>]
-let merge (db: ShopDb) : unit =
+let merge (db: ShopDb) : System.Collections.IEnumerable =
     // <sample merge>
     let counted =
         [ { ProductId = 1; Quantity = 10 }
@@ -84,4 +88,5 @@ let merge (db: ShopDb) : unit =
                    ProductId = after.ProductId |})
             .ToList()
     // </sample>
-    ignore changes
+
+    changes
