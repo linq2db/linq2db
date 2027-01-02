@@ -309,7 +309,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// The one table whose columns a projection such as <c>join … select new Entity(a.Id, a.Name, b.Value)</c>
-		/// carries, or <see langword="null"/> when they come from several tables of the updated type or from grouped rows.
+		/// carries, or <see langword="null"/> when they come from several tables of the updated type, from its CTE or from grouped rows.
 		/// </summary>
 		static ITableContext? FindProjectedTable(ExpressionBuilder builder, IBuildContext sequence, Type objectType)
 		{
@@ -318,10 +318,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			foreach (var column in sequence.MappingSchema.GetEntityDescriptor(objectType).Columns)
 			{
-				if (SequenceHelper.GetTableOrCteContext(builder, column.GetMemberAccessExpression(rowRef)) is not { } tableContext || tableContext.ObjectType != objectType)
+				var source = builder.BuildTableExpression(column.GetMemberAccessExpression(rowRef));
+
+				// a member of a table resolves to the table, a member of a CTE stays a member
+				while (source is MemberExpression { Expression: { } owner })
+					source = owner.UnwrapConvert();
+
+				if (source is not ContextRefExpression { BuildContext: ITableContext tableContext } || tableContext.ObjectType != objectType)
 					continue;
 
-				if (found != null && !ReferenceEquals(found, tableContext))
+				if (tableContext is CteTableContext || found != null && !ReferenceEquals(found, tableContext))
 					return null;
 
 				found = tableContext;
@@ -780,7 +786,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			SqlGenericConstructorExpression generic)
 		{
 			var parameters = new List<SqlGenericConstructorExpression.Parameter>(generic.Parameters.Count);
-			var unchanged  = new List<(SqlGenericConstructorExpression.Parameter parameter, List<SqlField> fields)>();
+			var unchanged  = new List<(SqlGenericConstructorExpression.Parameter parameter, List<SqlField?> fields)>();
 
 			foreach (var parameter in generic.Parameters)
 			{
@@ -803,7 +809,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					assigned = columns.FindAll(c => c.fields.TrueForAll(f => f is { IsPrimaryKey: false, IsIdentity: false }));
 
 				if (assigned.Count == 0)
-					assigned = columns.FindAll(c => c.fields.TrueForAll(f => !f.IsPrimaryKey));
+					assigned = columns.FindAll(c => c.fields.TrueForAll(f => f is { IsPrimaryKey: false }));
+
+				if (assigned.Count == 0)
+					assigned = columns;
 
 				if (assigned.Count == 0)
 					return generic;
@@ -821,7 +830,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			ContextRefExpression                      sourceRef,
 			Expression?                               rowRef,
 			SqlGenericConstructorExpression.Parameter parameter,
-			out List<SqlField>                        fields)
+			out List<SqlField?>                       fields)
 		{
 			fields = [];
 
@@ -851,7 +860,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (targetSql is not SqlGenericConstructorExpression)
 			{
-				if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingField(column) == null)
+				if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingExpression(column) is not SqlFieldBase)
 					return isRowMember;
 
 				descriptor = QueryHelper.GetColumnDescriptor(column);
@@ -869,8 +878,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Whether the value reads the target's own column, or each of its columns when the member is an object made of several.
 		/// </summary>
-		/// <param name="fields">Receives the target's columns.</param>
-		static bool ReadsTarget(Expression targetSql, Expression valueSql, List<SqlField> fields)
+		/// <param name="fields">Receives the target's columns, <see langword="null"/> for a CTE column that is no table column.</param>
+		static bool ReadsTarget(Expression targetSql, Expression valueSql, List<SqlField?> fields)
 		{
 			if (targetSql is SqlGenericConstructorExpression target)
 			{
@@ -879,10 +888,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					&& target.Assignments.All(t => value.Assignments.FirstOrDefault(v => v.MemberInfo == t.MemberInfo) is { } v && ReadsTarget(t.Expression, v.Expression, fields));
 			}
 
-			if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingField(column) is not { } field)
+			if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingExpression(column) is not SqlFieldBase field)
 				return false;
 
-			fields.Add(field);
+			fields.Add(GetTableField(field));
 
 			return valueSql is SqlPlaceholderExpression { Sql: var sql } && ReadsField(sql, field);
 		}
@@ -890,7 +899,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Whether the expression is the field itself, possibly selected through derived tables.
 		/// </summary>
-		static bool ReadsField(ISqlExpression expression, SqlField field)
+		static bool ReadsField(ISqlExpression expression, SqlFieldBase field)
 		{
 			while (expression is SqlColumn { Parent: { HasSetOperators: false } parent } column)
 			{
@@ -898,9 +907,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var source = expression switch
 				{
-					SqlField  inner => inner.Table,
-					SqlColumn inner => inner.Parent,
-					_               => null,
+					SqlField         inner => inner.Table,
+					SqlCteTableField inner => inner.Table,
+					SqlColumn        inner => inner.Parent,
+					_                      => null,
 				};
 
 				// a field from outside the derived table belongs to a correlated subquery, which can return NULL instead of it
@@ -909,6 +919,19 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return ReferenceEquals(expression, field);
+		}
+
+		/// <summary>
+		/// The table column behind a CTE column, <see langword="null"/> when the CTE computes it.
+		/// </summary>
+		static SqlField? GetTableField(SqlFieldBase field)
+		{
+			ISqlExpression? current = field;
+
+			while (current is SqlCteTableField { CteField: var cteField })
+				current = QueryHelper.GetUnderlyingExpression(cteField?.Column);
+
+			return current as SqlField;
 		}
 
 		[DebuggerDisplay("{FieldExpression} = {ValueExpression}")]

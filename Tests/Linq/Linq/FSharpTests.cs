@@ -524,7 +524,7 @@ namespace Tests.Linq
 		public void InsertOrUpdateRecordCopy([InsertOrUpdateDataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			FSharp.UpdateTest.InsertOrUpdateRecordCopy(db);
+			FSharp.UpdateTest.InsertOrUpdateRecordCopy(db, context.IsAnyOf(TestProvName.AllSQLite));
 		}
 
 		[Test]
@@ -534,17 +534,17 @@ namespace Tests.Linq
 			FSharp.UpdateTest.UpdateRecordCopyOverProjection(db);
 		}
 
-		// ClickHouse, YDB and others have no UPDATE over a join
+		// YDB and ClickHouse have no UPDATE over a join
 		[Test]
-		public void UpdateRecordCopyOverJoin([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateRecordCopyOverJoin([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			FSharp.UpdateTest.UpdateRecordCopyOverJoin(db);
 		}
 
-		// an identity column cannot be assigned on SQL Server; PostgreSQL, MySQL and the rest accept it unless it changes
+		// ClickHouse has no identity columns
 		[Test]
-		public void UpdateMutableRecordCopy([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
+		public void UpdateMutableRecordCopy([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			FSharp.UpdateTest.UpdateMutableRecordCopy(db);
@@ -569,6 +569,20 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			FSharp.UpdateTest.MergeFieldsThatDifferInCase(db);
+		}
+
+		[Test]
+		public void InsertOrUpdateFieldsThatDifferInCase([InsertOrUpdateDataSources] string context, [Values] bool exists)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.InsertOrUpdateFieldsThatDifferInCase(db, exists);
+		}
+
+		[Test]
+		public void InsertFromQueryFieldsThatDifferInCase([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.InsertFromQueryFieldsThatDifferInCase(db);
 		}
 
 		[Test]

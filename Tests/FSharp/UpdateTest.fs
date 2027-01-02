@@ -162,6 +162,17 @@ let private withTwoRows (db : IDataContext) (action : ITable<RecordSetterTable> 
                        sortBy r.Id }
     Assert.That(rows.ToArray(), Is.EqualTo(box (Array.ofList expected)))
 
+// the last SET of the statement: an upsert or a merge has more text before it
+let private onlyNumberIsSet (db : IDataContext) =
+    match db with
+    | :? DataConnection as connection ->
+        let sql = nonNull connection.LastQuery
+        let setClause = sql.Substring(sql.LastIndexOf("SET", System.StringComparison.Ordinal))
+        Assert.That(setClause, Does.Contain "Number")
+        Assert.That(setClause, Does.Not.Contain "Text")
+        Assert.That(setClause, Does.Not.Contain "Id")
+    | _ -> ()
+
 let MergeRecordCopy (db : IDataContext) =
     withTwoRows db
         (fun table ->
@@ -170,7 +181,8 @@ let MergeRecordCopy (db : IDataContext) =
                 .Using([ ({ Id = 1; Number = 7; Text = "source" }: RecordSetterTable) ])
                 .OnTargetKey()
                 .UpdateWhenMatched(fun (target: RecordSetterTable) source -> { target with Number = source.Number })
-                .Merge() |> ignore)
+                .Merge() |> ignore
+            onlyNumberIsSet db)
         [ { Id = 1; Number = 7; Text = "one" }; { Id = 2; Number = 6; Text = "two" } ]
 
 let MergeBySourceRecordCopy (db : IDataContext) =
@@ -181,13 +193,15 @@ let MergeBySourceRecordCopy (db : IDataContext) =
                 .Using([ ({ Id = 1; Number = 7; Text = "source" }: RecordSetterTable) ])
                 .OnTargetKey()
                 .UpdateWhenNotMatchedBySource(fun (target: RecordSetterTable) -> { target with Number = 8 })
-                .Merge() |> ignore)
+                .Merge() |> ignore
+            onlyNumberIsSet db)
         [ { Id = 1; Number = 5; Text = "one" }; { Id = 2; Number = 8; Text = "two" } ]
 
-let InsertOrUpdateRecordCopy (db : IDataContext) =
+let InsertOrUpdateRecordCopy (db : IDataContext) (assertSql : bool) =
     withTwoRows db
         (fun table ->
-            table.InsertOrUpdate((fun () -> ({ Id = 1; Number = 0; Text = "new" }: RecordSetterTable)), (fun (row: RecordSetterTable) -> { row with Number = 7 })) |> ignore)
+            table.InsertOrUpdate((fun () -> ({ Id = 1; Number = 0; Text = "new" }: RecordSetterTable)), (fun (row: RecordSetterTable) -> { row with Number = 7 })) |> ignore
+            if assertSql then onlyNumberIsSet db)
         [ { Id = 1; Number = 7; Text = "one" }; { Id = 2; Number = 6; Text = "two" } ]
 
 let UpdateRecordCopyOverProjection (db : IDataContext) =
@@ -208,7 +222,8 @@ let UpdateRecordCopyOverJoin (db : IDataContext) =
                 .Update(fun (row: RecordSetterTable) -> { row with Number = 7 }) |> ignore)
         [ { Id = 1; Number = 5; Text = "one" }; { Id = 2; Number = 7; Text = "joined" } ]
 
-[<CLIMutable; Table>]
+// at most 20 characters: the generator name gets a prefix, and Oracle 11 allows 30
+[<CLIMutable; Table("MutableIdentity")>]
 type MutableIdentityRecord =
     { [<PrimaryKey; Identity>]
       Id: int
@@ -318,6 +333,25 @@ let MergeFieldsThatDifferInCase (db : IDataContext) =
                 .InsertWhenNotMatched(fun (source: FieldsThatDifferInCase) -> { source with nAME = "new" })
                 .Merge() |> ignore)
         [ { ID = 1; FirstName = "first"; LastName = "c"; Title = "title" }; { ID = 2; FirstName = "a"; LastName = "b"; Title = "new" } ]
+
+let InsertOrUpdateFieldsThatDifferInCase (db : IDataContext) (exists : bool) =
+    let id = if exists then 1 else 2
+    let first : NameParts = { ID = 1; FirstName = "first"; LastName = "last"; Title = "title" }
+    withNamePartsRows db [ first ]
+        (fun () ->
+            db.GetTable<FieldsThatDifferInCase>()
+                .InsertOrUpdate(
+                    (fun () -> ({ ID = id; name = "a"; Name = "b"; nAME = "c" }: FieldsThatDifferInCase)),
+                    (fun (row: FieldsThatDifferInCase) -> { row with Name = "x" })) |> ignore)
+        (if exists then [ { first with LastName = "x" } ] else [ first; { ID = 2; FirstName = "a"; LastName = "b"; Title = "c" } ])
+
+let InsertFromQueryFieldsThatDifferInCase (db : IDataContext) =
+    let first : NameParts = { ID = 1; FirstName = "first"; LastName = "last"; Title = "title" }
+    withNamePartsRows db [ first ]
+        (fun () ->
+            let table = db.GetTable<FieldsThatDifferInCase>()
+            table.Insert(table, (fun (row: FieldsThatDifferInCase) -> { row with ID = row.ID + 1 })) |> ignore)
+        [ first; { first with ID = 2 } ]
 
 let private updateRecordInRecord (db : IDataContext) (assertSql : bool) (update : IQueryable<RecordInRecord> -> int) (title : string) =
     withNameParts db

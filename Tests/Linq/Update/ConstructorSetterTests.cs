@@ -22,7 +22,8 @@ namespace Tests.xUpdate
 			[property: Column(Length = 50)] string? Name,
 			[property: Column]              int     Price);
 
-		[Table]
+		// the generator name gets a prefix and has at most 30 characters on Oracle 11, 31 on Firebird before 4
+		[Table("CtorSetterIdentity")]
 		sealed record ConstructorSetterIdentity(
 			[property: PrimaryKey, Identity] int     Id,
 			[property: Column(Length = 50)]  string? Name,
@@ -53,6 +54,19 @@ namespace Tests.xUpdate
 		sealed record ConstructorSetterOnlyKeys(
 			[property: Column, Identity] int    Id,
 			[property: PrimaryKey]       string Name);
+
+		[Table("ConstructorSetterRow")]
+		sealed record ConstructorSetterKeyAndNote(
+			[property: PrimaryKey] int     Id,
+			[property: NotColumn]  string? Note);
+
+		[Table("ConstructorSetterRow")]
+		sealed record ConstructorSetterInitializer(
+			[property: PrimaryKey]          int     Id,
+			[property: Column(Length = 50)] string? Name)
+		{
+			[Column] public int Price { get; init; }
+		}
 
 		sealed class NestedName
 		{
@@ -131,9 +145,25 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, "one", 5), new (2, "two", 20));
 		}
 
-		// an identity column cannot be assigned on SQL Server; PostgreSQL, MySQL and the rest accept it unless it changes
 		[Test]
-		public void UpdateLeavesIdentityOut([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context, [Values] bool changes)
+		public void UpdateKeepsInitializedMember([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			db.GetTable<ConstructorSetterInitializer>()
+				.Where(r => r.Id == 1)
+				.Update(r => new ConstructorSetterInitializer(r.Id, r.Name) { Price = r.Price });
+
+			if (context.IsAnyOf(TestProvName.AllSQLite, TestProvName.AllSqlServer))
+				OnlyPriceIsSet(db);
+
+			RowsShouldBe(table, _rows);
+		}
+
+		// SQL Server, DB2, Informix, Sybase, SQL CE and Access refuse to assign an identity column even to itself, YDB a key; ClickHouse has no identity
+		[Test]
+		public void UpdateLeavesIdentityOut([DataSources(TestProvName.AllClickHouse)] string context, [Values] bool changes)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
@@ -146,6 +176,184 @@ namespace Tests.xUpdate
 				table.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, r.Price));
 
 			SetList(db)?.ShouldNotContain("[Id]");
+
+			var row = table.Single();
+
+			row.Name.ShouldBe("one");
+			row.Price.ShouldBe(changes ? 5 : 10);
+		}
+
+		// YDB, ClickHouse and Sybase cannot update the first rows of an ordered query
+		[Test]
+		public void UpdateOfFirstRowsLeavesIdentityOut([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			table
+				.OrderBy(r => r.Id)
+				.Take(1)
+				.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, 5));
+
+			SetList(db)?.ShouldNotContain("[Name]");
+
+			var row = table.Single();
+
+			row.Name.ShouldBe("one");
+			row.Price.ShouldBe(5);
+		}
+
+		// SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfCteLeavesIdentityOut([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool changes)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			var cte = table
+				.Where(r => r.Price == 10)
+				.AsCte();
+
+			if (changes)
+				cte.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, 5));
+			else
+				cte.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, r.Price));
+
+			if (changes)
+				SetList(db)?.ShouldNotContain("[Name]");
+
+			var row = table.Single();
+
+			row.Name.ShouldBe("one");
+			row.Price.ShouldBe(changes ? 5 : 10);
+		}
+
+		// SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfCteKeepsProjectedValue([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values("a", "b")] string name)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			table
+				.Where(r => r.Id == 1)
+				.AsCte()
+				.Select(r => new ConstructorSetterRow(r.Id, name, r.Price))
+				.Update(r => new ConstructorSetterRow(r.Id, r.Name, 5));
+
+			RowsShouldBe(table, new (1, name, 5), new (2, "two", 20));
+		}
+
+		// the unchanged columns are read through a derived table over the CTE; SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfFirstCteRowsLeavesIdentityOut([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool joined)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			var cte = table
+				.Where(r => r.Price == 10)
+				.AsCte();
+
+			if (joined)
+				cte
+					.InnerJoin(table, (r, other) => r.Id == other.Id, (r, other) => new { r, other })
+					.Take(1)
+					.Update(x => x.r, x => new ConstructorSetterIdentity(x.r.Id, "projected", 5));
+			else
+				cte
+					.Select(r => new ConstructorSetterIdentity(r.Id, "projected", r.Price))
+					.Take(1)
+					.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, 5));
+
+			var row = table.Single();
+
+			row.Name.ShouldBe("projected");
+			row.Price.ShouldBe(5);
+		}
+
+		// SQL Server refuses to assign a column the CTE computes, also to itself; no other database updates a table through a CTE
+		[Test]
+		public void UpdateOfCteLeavesComputedColumnOut([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool changes)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			var cte = table
+				.Where(r => r.Id == 1)
+				.Select(r => new ConstructorSetterRow(r.Id, r.Name + "!", r.Price))
+				.AsCte();
+
+			if (changes)
+				cte.Update(r => new ConstructorSetterRow(r.Id, r.Name, 5));
+			else
+				cte.Update(r => new ConstructorSetterRow(r.Id, r.Name, r.Price));
+
+			RowsShouldBe(table, new (1, "one", changes ? 5 : 10), new (2, "two", 20));
+		}
+
+		// SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfCteKeepsSwappedColumns([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool projected)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			var cte = table
+				.Where(r => r.Id == 1)
+				.AsCte();
+
+			if (projected)
+				cte
+					.Select(r => new ConstructorSetterRow(r.Price, r.Name, r.Id))
+					.Update(r => new ConstructorSetterRow(r.Id, r.Name, r.Price));
+			else
+				cte.Update(r => new ConstructorSetterRow(r.Price, r.Name, r.Id));
+
+			RowsShouldBe(table, new (2, "two", 20), new (10, "one", 1));
+		}
+
+		// SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfCteKeepsValueOfOtherRow([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			var cte = table.AsCte();
+
+			cte
+				.InnerJoin(cte, (r, other) => other.Id == r.Id + 1, (r, other) => new { r, other })
+				.Update(x => x.r, x => new ConstructorSetterRow(x.r.Id, x.other.Name, x.r.Price));
+
+			RowsShouldBe(table, new (1, "two", 10), new (2, "two", 20));
+		}
+
+		// SQL Server is the only database that updates a table through a CTE
+		[Test]
+		public void UpdateOfNestedCteSetsChangedColumn([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool changes)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			var cte = table
+				.Where(r => r.Price == 10)
+				.AsCte()
+				.Where(r => r.Name == "one")
+				.AsCte();
+
+			if (changes)
+				cte.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, 5));
+			else
+				cte.Update(r => new ConstructorSetterIdentity(r.Id, r.Name, r.Price));
 
 			var row = table.Single();
 
@@ -185,7 +393,7 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, _rows);
 		}
 
-		// SQL Server refuses to assign the identity column, which is the only one left here; Oracle, YDB and the rest get the same SET list
+		// only the SET list matters, which SQL Server, Oracle and the rest get from the same code; YDB cannot assign the column that is left, the key of the real table
 		[Test]
 		public void UpdateWithoutChangesPrefersIdentityToKey([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -197,6 +405,22 @@ namespace Tests.xUpdate
 				.Update(r => new ConstructorSetterOnlyKeys(r.Id, r.Name));
 
 			SetList(db)?.ShouldNotContain("Name");
+			RowsShouldBe(table, _rows);
+		}
+
+		// a table with nothing but its key: the SET list needs a column, and Note has none;
+		// only the SET list matters, which Oracle, PostgreSQL and the rest get from the same code
+		[Test]
+		public void UpdateWithoutChangesAssignsKeyOfKeyOnlyTable([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			db.GetTable<ConstructorSetterKeyAndNote>()
+				.Where(r => r.Id == 1)
+				.Update(r => new ConstructorSetterKeyAndNote(r.Id, r.Note));
+
+			SetList(db)?.ShouldContain("Id");
 			RowsShouldBe(table, _rows);
 		}
 
@@ -248,9 +472,9 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, "projected", 5), new (2, "two", 20));
 		}
 
-		// the value is built in a derived table, before it meets its column; ClickHouse, YDB and others cannot update from one
+		// the value is built in a derived table, before it meets its column; YDB, ClickHouse, SQL CE and Access cannot update from one
 		[Test]
-		public void UpdateConvertsProjectedValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context, [Values("a", "b")] string name)
+		public void UpdateConvertsProjectedValue([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe, TestProvName.AllAccess)] string context, [Values("a", "b")] string name)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -264,9 +488,9 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, $"<{name}>", 5), new (2, "two", 20));
 		}
 
-		// the target table is found before any provider-specific step; ClickHouse, YDB and others have no UPDATE over a join
+		// YDB and ClickHouse have no UPDATE over a join
 		[Test]
-		public void UpdateKeepsValueProjectedOverJoin([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateKeepsValueProjectedOverJoin([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -278,9 +502,10 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, "one", 10), new (2, "projected", 5));
 		}
 
-		// ClickHouse, YDB and others have no UPDATE over a join
+		// YDB and ClickHouse have no UPDATE over a join, SQL CE cannot read the joined table in SET;
+		// Sybase gets an UPDATE that leaves its target out of FROM when the other class maps to the same table, with a Set chain too
 		[Test]
-		public void UpdateKeepsValueOfJoinedTable([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateKeepsValueOfJoinedTable([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -307,6 +532,41 @@ namespace Tests.xUpdate
 				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Cannot find target table"));
 		}
 
+		// a row of the CTE and a row of the table it reads: the same two targets;
+		// refused while the query is built, the same way for SQL Server, Oracle and the rest
+		[Test]
+		public void UpdateRefusesProjectionOfJoinedCte([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool cteFirst)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			var cte   = table.AsCte();
+			var query = cteFirst
+				? cte.InnerJoin(table, (r, other) => r.Id == other.Id + 1, (r, other) => new ConstructorSetterRow(r.Id, other.Name, r.Price))
+				: table.InnerJoin(cte, (r, other) => r.Id == other.Id + 1, (r, other) => new ConstructorSetterRow(r.Id, other.Name, r.Price));
+
+			Assert.That(
+				() => query.Update(r => new ConstructorSetterRow(r.Id, r.Name, 5)),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Cannot find target table"));
+		}
+
+		// most databases cannot update a CTE, so it is no target for an update over a join;
+		// refused while the query is built, the same way for SQL Server, Oracle and the rest
+		[Test]
+		public void UpdateRefusesProjectionOfCteJoinedWithOtherClass([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(_rows);
+
+			var query = table
+				.AsCte()
+				.InnerJoin(db.GetTable<ConstructorSetterNotColumn>(), (r, other) => r.Id == other.Id + 1, (r, other) => new ConstructorSetterRow(r.Id, other.Name, r.Price));
+
+			Assert.That(
+				() => query.Update(r => new ConstructorSetterRow(r.Id, r.Name, 5)),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Cannot find target table"));
+		}
+
 		// refused while the query is built, the same way for SQL Server, Oracle and the rest
 		[Test]
 		public void UpdateRefusesGroupedRows([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
@@ -323,9 +583,10 @@ namespace Tests.xUpdate
 				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Cannot find target table"));
 		}
 
-		// a grouped query on the other side of the join is no obstacle; ClickHouse, YDB and others have no UPDATE over a join
+		// a grouped query on the other side of the join is no obstacle;
+		// YDB and ClickHouse have no UPDATE over a join, SQL CE and Access cannot read the joined group in SET
 		[Test]
-		public void UpdateKeepsValueOfJoinedGroup([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateKeepsValueOfJoinedGroup([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -382,10 +643,11 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, "one", 5), new (2, "two", 20));
 		}
 
-		// ClickHouse, YDB and others have no UPDATE over a join
+		// YDB and ClickHouse have no UPDATE over a join, SQL CE cannot read the joined table in SET;
+		// Sybase gets an UPDATE that leaves its target out of FROM when the other class maps to the same table, with a Set chain too
 		[Test]
 		[Obsolete("Remove byTable after API removed")]
-		public void UpdateOfJoinedRowLeavesOutMemberWithoutColumn([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context, [Values] bool byTable)
+		public void UpdateOfJoinedRowLeavesOutMemberWithoutColumn([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe, TestProvName.AllSybase)] string context, [Values] bool byTable)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -512,9 +774,9 @@ namespace Tests.xUpdate
 		}
 
 		// the projected name is the row's own column, but it is NULL when the correlated subquery finds nothing;
-		// ClickHouse, YDB and Access cannot run such a subquery in SET
+		// YDB, ClickHouse, SQL CE, Access, Sybase, SAP HANA, Informix and Oracle 11 cannot run such a subquery in SET
 		[Test]
-		public void UpdateKeepsOwnColumnReadThroughSubquery([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateKeepsOwnColumnReadThroughSubquery([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllInformix, TestProvName.AllOracle11)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -535,9 +797,9 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, null, 5), new (2, "two", 20));
 		}
 
-		// ClickHouse, YDB and others have no UPDATE over a join
+		// YDB and ClickHouse have no UPDATE over a join, SQL CE cannot read the joined table in SET
 		[Test]
-		public void UpdateKeepsValueOfOtherRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateKeepsValueOfOtherRow([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSqlCe)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -551,7 +813,8 @@ namespace Tests.xUpdate
 
 		// YDB and ClickHouse cannot change a key column
 		[Test]
-		public void UpdateKeepsSwappedColumns([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context)
+		[ActiveIssue(6972, Configuration = TestProvName.AllMySql, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "Id = 10, Name = one, Price = 10", Details = "MySQL assigns from left to right, both columns get 10; measured on MySQL 8 and MariaDB 11")]
+		public void UpdateKeepsSwappedColumns([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(_rows);
@@ -575,8 +838,13 @@ namespace Tests.xUpdate
 			else
 				table.InsertOrUpdate(() => new ConstructorSetterRow(1, "new", 1), r => new ConstructorSetterRow(r.Id, r.Name, r.Price));
 
-			if (changes && context.IsAnyOf(TestProvName.AllSQLite))
-				OnlyPriceIsSet(db);
+			if (context.IsAnyOf(TestProvName.AllSQLite))
+			{
+				if (changes)
+					OnlyPriceIsSet(db);
+				else
+					SetList(db)?.ShouldNotContain("Id");
+			}
 
 			RowsShouldBe(table, new (1, "one", changes ? 5 : 10), new (2, "two", 20));
 		}
@@ -600,6 +868,8 @@ namespace Tests.xUpdate
 
 			if (changes)
 				OnlyPriceIsSet(db);
+			else
+				SetList(db)?.ShouldNotContain("Id");
 
 			RowsShouldBe(table, new (1, "one", changes ? 5 : 10), new (2, "two", 20));
 		}
@@ -675,9 +945,9 @@ namespace Tests.xUpdate
 			RowsShouldBe(table, new (1, "one", 10), new (2, "two", 7));
 		}
 
-		// an identity column cannot be assigned on SQL Server; PostgreSQL, Firebird and the rest accept it unless it changes
+		// SQL Server, DB2, Informix and Sybase refuse to assign an identity column even to itself
 		[Test]
-		public void MergeLeavesIdentityOut([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool bySource)
+		public void MergeLeavesIdentityOut([MergeDataContextSource] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
@@ -685,20 +955,65 @@ namespace Tests.xUpdate
 			InsertIdentityRow(table);
 
 			var inserted = table.Single();
-			var merge    = table
+
+			table
 				.Merge()
-				.Using([new ConstructorSetterIdentity(bySource ? inserted.Id + 1 : inserted.Id, "source", 5)])
+				.Using([new ConstructorSetterIdentity(inserted.Id, "source", 5)])
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new ConstructorSetterIdentity(t.Id, t.Name, s.Price))
+				.Merge();
+
+			var updated = table.Single();
+
+			updated.ShouldBe(new ConstructorSetterIdentity(inserted.Id, "one", 5));
+		}
+
+		[Test]
+		public void MergeBySourceLeavesIdentityOut([MergeNotMatchedBySourceDataContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			var inserted = table.Single();
+
+			table
+				.Merge()
+				.Using([new ConstructorSetterIdentity(inserted.Id + 1, "source", 5)])
+				.OnTargetKey()
+				.UpdateWhenNotMatchedBySource(t => new ConstructorSetterIdentity(t.Id, t.Name, 5))
+				.Merge();
+
+			var updated = table.Single();
+
+			updated.ShouldBe(new ConstructorSetterIdentity(inserted.Id, "one", 5));
+		}
+
+		// SQL Server is the only database that merges into a CTE
+		[Test]
+		public void MergeIntoCteLeavesIdentityOut([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context, [Values] bool changes)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ConstructorSetterIdentity>();
+
+			InsertIdentityRow(table);
+
+			var inserted = table.Single();
+			var merge    = new ConstructorSetterIdentity[] { new (inserted.Id, "source", 5) }
+				.AsQueryable(db)
+				.MergeInto(table.Where(t => t.Price == 10).AsCte())
 				.OnTargetKey();
 
-			var update = bySource
-				? merge.UpdateWhenNotMatchedBySource(t => new ConstructorSetterIdentity(t.Id, t.Name, 5))
-				: merge.UpdateWhenMatched((t, s) => new ConstructorSetterIdentity(t.Id, t.Name, s.Price));
+			var update = changes
+				? merge.UpdateWhenMatched((t, s) => new ConstructorSetterIdentity(t.Id, t.Name, s.Price))
+				: merge.UpdateWhenMatched((t, s) => new ConstructorSetterIdentity(t.Id, t.Name, t.Price));
 
 			update.Merge();
 
 			var updated = table.Single();
 
-			updated.ShouldBe(new ConstructorSetterIdentity(inserted.Id, "one", 5));
+			updated.ShouldBe(new ConstructorSetterIdentity(inserted.Id, "one", changes ? 5 : 10));
 		}
 	}
 }
