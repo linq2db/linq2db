@@ -336,6 +336,162 @@ namespace Tests.Linq
 			AssertQuery(notDistinctFromNull);
 		}
 
+		// A == 3 is UNKNOWN for a NULL A, so as a nullable value it is NULL there.
+		[Test]
+		public void NullableComparisonComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 3) == null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([100, 101]);
+		}
+
+		[Test]
+		public void NullableComparisonComparedWithNotNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 3) != null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([110, 111, 112, 121]);
+		}
+
+		// UNKNOWN AND TRUE is UNKNOWN, UNKNOWN AND FALSE is FALSE.
+		[Test]
+		public void NullableAndComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 1 && r.B == 1) == null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([100, 101, 110]);
+		}
+
+		// UNKNOWN OR FALSE is UNKNOWN, UNKNOWN OR TRUE is TRUE.
+		[Test]
+		public void NullableOrComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 3 || r.B == 1) == null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([100, 110]);
+		}
+
+		[Test]
+		public void NullableOrComparedWithNotNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 3 || r.B == 1) != null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([101, 111, 112, 121]);
+		}
+
+		// r.Id == 100 is never UNKNOWN, so as a nullable value it is never NULL.
+		[Test]
+		public void NonNullableComparisonComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.Id == 100) == null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBeEmpty();
+		}
+
+		[Test]
+		public void NonNullableComparisonComparedWithNotNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => Sql.ToNullable(r.Id == 100) != null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([100, 101, 110, 111, 112, 121]);
+		}
+
+		[Test]
+		public void NullComparedWithNullableComparison(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(Data);
+
+			var ids = src
+				.Where(r => null == Sql.ToNullable(r.A == 3))
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([100, 101]);
+		}
+
 		[Table]
 		sealed class GuardedDocument
 		{
@@ -402,6 +558,7 @@ namespace Tests.Linq
 
 		public class Src
 		{
+			[PrimaryKey]
 			public int     Id     { get; set; }
 			public int?    A      { get; set; }
 			public int?    B      { get; set; }
