@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlQuery;
@@ -81,7 +82,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var whereMethod  = Methods.Queryable.Where .MakeGenericMethod(sourceType);
 			var concatMethod = Methods.Queryable.Concat.MakeGenericMethod(resultType);
 
-			var nullableValueType = GetNullableValueType(valueType);
+			var nullableValueType = valueType.MakeNullable();
 
 			Expression? accumulated = null;
 
@@ -128,7 +129,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var whereMethod  = Methods.Queryable.Where .MakeGenericMethod(info.SourceType);
 			var concatMethod = Methods.Queryable.Concat.MakeGenericMethod(info.ResultType);
 
-			var nullableValueType = GetNullableValueType(info.ValueType);
+			var nullableValueType = info.ValueType.MakeNullable();
 
 			Expression? accumulated = null;
 
@@ -164,14 +165,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// A non-nullable member still reads NULL from the outer side of a join, so the test is lifted rather
 		// than skipped.
-		static Type GetNullableValueType(Type valueType)
-			=> valueType.IsValueType && Nullable.GetUnderlyingType(valueType) == null
-				? typeof(Nullable<>).MakeGenericType(valueType)
-				: valueType;
-
 		static BinaryExpression IsNotNull(Expression value, Type nullableValueType)
 			=> Expression.NotEqual(
-				value.Type == nullableValueType ? value : Expression.Convert(value, nullableValueType),
+				value.EnsureType(nullableValueType),
 				Expression.Constant(null, nullableValueType));
 
 		#endregion

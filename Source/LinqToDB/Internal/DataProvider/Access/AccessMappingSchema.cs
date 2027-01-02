@@ -108,12 +108,8 @@ namespace LinqToDB.Internal.DataProvider.Access
 				// ODBC provider cannot handle this literal as:
 				// https://ftp.zx.net.nz/pub/archive/ftp.microsoft.com/MISC/KB/en-us/170/117.HTM
 				// Because ODBC defines the curly brace as an escape code for vendor specific escape clauses, you must turn off escape clause scanning when you use literal GUIDs in SQL statements with the Microsoft Access ODBC driver. Note that this functionality is not supported in the Microsoft Access ODBC driver that ships with MDAC 2.1 or later.
-#if NETFRAMEWORK
-				// NETFX format parser fails to digest format string (even v4.8)
+				// braces are appended separately: .NET Framework, which can load the netstandard2.0 build too, reads the format in "{{guid {0:B}}}" as "B}"
 				SetValueToSqlConverter(typeof(Guid), (sb, _, _, v) => sb.Append('{').Append(CultureInfo.InvariantCulture, $"guid {(Guid)v:B}").Append('}'));
-#else
-				SetValueToSqlConverter(typeof(Guid), (sb, _, _, v) => sb.Append(CultureInfo.InvariantCulture, $"{{guid {(Guid)v:B}}}"));
-#endif
 			}
 		}
 
@@ -132,11 +128,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 				// the OLE DB literal form: the base quoted '{...}' string turns a GUID column of a set operation
 				// into a binary one, as it does on ACE. Set here rather than by chaining OleDbInstance, which
 				// would also apply mappings configured for "Access.OleDb"
-#if NETFRAMEWORK
 				SetValueToSqlConverter(typeof(Guid), (sb, _, _, v) => sb.Append('{').Append(CultureInfo.InvariantCulture, $"guid {(Guid)v:B}").Append('}'));
-#else
-				SetValueToSqlConverter(typeof(Guid), (sb, _, _, v) => sb.Append(CultureInfo.InvariantCulture, $"{{guid {(Guid)v:B}}}"));
-#endif
 			}
 		}
 	}
