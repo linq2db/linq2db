@@ -18,6 +18,30 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		protected override bool ConcatRequiresExplicitStringCast => false;
 
 		/// <summary>
+		/// <c>DIV</c> for a <see cref="ulong"/>: a <c>numeric</c> division rounds a large quotient to a whole number before
+		/// the base's <c>FLOOR</c> sees it.
+		/// </summary>
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
+		{
+			// DIV takes no floating-point argument
+			if (type.SystemType.ToUnderlying() != typeof(ulong) || ReadsStorage(dividend, IsFloating) || ReadsStorage(divisor, IsFloating))
+				return base.IntegerDivide(type, dividend, divisor);
+
+			return Factory.Function(type, "DIV", ParametersNullabilityType.IfAnyParameterNullable, dividend, divisor);
+
+			static bool IsFloating(DbDataType storage) => storage.DataType is DataType.Double or DataType.Single;
+		}
+
+		/// <summary>
+		/// <c>SUM</c> of a <c>bigint</c> is <c>numeric</c>, as an aggregate and as a window function.
+		/// </summary>
+		protected override bool IsNonIntegerAggregate(ISqlExpression aggregate)
+		{
+			return aggregate is SqlExtendedFunction { FunctionName: "SUM" or "Sum" } or SqlFunction { IsAggregate: true, Name: "SUM" or "Sum" }
+				&& aggregate.SystemType?.ToUnderlying() == typeof(long);
+		}
+
+		/// <summary>
 		/// The elapsed time itself, as a native <c>interval</c>: PostgreSQL subtracts two date/time values into one
 		/// directly, and <c>TimeSpan</c> is already mapped to it, so the value needs no decomposition on either side.
 		/// </summary>
@@ -110,17 +134,12 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		}
 
 		/// <summary>
-		/// The elapsed interval, built to stand on its own wherever it is embedded.
+		/// The elapsed interval. As the right operand of <c>+</c> it keeps its brackets (<c>base + (end - start)</c>):
+		/// PostgreSQL has no operator adding one timestamp to another.
 		/// </summary>
-		/// <remarks>
-		/// Declared with no precedence, which the builder reads as "always parenthesise". A subtraction otherwise
-		/// binds tighter than an addition, so <c>base + end - start</c> would be emitted for
-		/// <c>base + (end - start)</c>: the same number, but a different grouping of types, and PostgreSQL has no
-		/// operator adding one timestamp to another.
-		/// </remarks>
 		ISqlExpression Elapsed(SqlIntervalDifferenceExpression element)
 		{
-			return new SqlBinaryExpression(IntervalType, AsTimestamp(element.End), "-", AsTimestamp(element.Start), Precedence.Unknown);
+			return new SqlBinaryExpression(IntervalType, AsTimestamp(element.End), "-", AsTimestamp(element.Start));
 		}
 
 		DbDataType IntervalType => Factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval);
@@ -294,10 +313,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 						if (fromType.SystemType.IsNullableType)
 							systemType = systemType.AsNullable();
 
-						// The operand's own precedence is carried over. Left unstated it defaults to Unknown, which the
-						// renderer reads as binding loosest: as a parent it wraps nothing, so a rebuilt remainder over a
-						// sum rendered as a % b + c - the sum losing the brackets it was written with.
-						var newExpr =  PseudoFunctions.MakeMandatoryCast(new SqlBinaryExpression(systemType, newExpr1, element.Operation, element.Expr2, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema));
+						var newExpr =  PseudoFunctions.MakeMandatoryCast(new SqlBinaryExpression(systemType, newExpr1, element.Operation, element.Expr2), QueryHelper.GetDbDataType(element, MappingSchema));
 						return Visit(Optimize(newExpr));
 					}
 

@@ -1059,7 +1059,6 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							Append(elem.Expr1);
 							Append(elem.Operation);
 							Append(elem.Expr2);
-							Append(elem.Precedence);
 
 							break;
 						}
@@ -1071,7 +1070,6 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							Append(elem.Type);
 							Append(elem.Expr);
 							Append((int)elem.Operation);
-							Append(elem.Precedence);
 
 							break;
 						}
@@ -2312,9 +2310,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							var expr1      = Read<ISqlExpression>()!;
 							var operation  = ReadString()!;
 							var expr2      = Read<ISqlExpression>()!;
-							var precedence = ReadInt();
 
-							obj = new SqlBinaryExpression(dbType, expr1, operation, expr2, precedence);
+							obj = new SqlBinaryExpression(dbType, expr1, operation, expr2);
 
 							break;
 						}
@@ -2324,9 +2321,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						var dbType     = ReadDbDataType();
 						var expr       = Read<ISqlExpression>()!;
 						var operation  = (SqlUnaryOperation)ReadInt()!;
-						var precedence = ReadInt();
 
-						obj = new SqlUnaryExpression(dbType, expr, operation, precedence);
+						obj = new SqlUnaryExpression(dbType, expr, operation);
 
 						break;
 					}

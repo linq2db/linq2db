@@ -22,15 +22,14 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 		protected override bool SupportsNullInColumn             => false;
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		protected override bool HasNativeUnsignedIntegers        => true;
 
 		/// <summary>
 		/// <c>intDiv</c>, because ClickHouse's <c>/</c> produces a float even between two integers.
 		/// </summary>
-		protected override ISqlExpression TruncateDivide(ISqlExpression value, long divisor)
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
 		{
-			var longType = Factory.GetDbDataType(typeof(long));
-
-			return Factory.Function(longType, "intDiv", value, Factory.Value(longType, divisor));
+			return Factory.Function(type, "intDiv", dividend, divisor);
 		}
 
 		/// <inheritdoc />
@@ -239,10 +238,18 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		{
 			return element.Operation switch
 			{
-				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", element.Expr),
+				SqlUnaryOperation.BitwiseNegation => new SqlFunction(element.Type, "bitNot", UnsignedOperand()),
 				SqlUnaryOperation.Negation        => new SqlFunction(element.Type, "negate", element.Expr),
 				_                                 => base.ConvertSqlUnaryExpression(element),
 			};
+
+			// toUInt64 / toUInt32 keep the bits of a negative value
+			ISqlExpression UnsignedOperand()
+			{
+				return ReadsSignedStorage(element.Expr)
+					? Factory.Cast(element.Expr, Factory.GetDbDataType(element.SystemType!.ToUnderlying()), true)
+					: element.Expr;
+			}
 		}
 
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)
@@ -270,11 +277,8 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 						rewrite = true;
 					}
 
-					// Precedence carried over from the operand being rebuilt. Left unstated it defaults to Unknown,
-					// which the renderer reads as binding loosest - bracketing this node wherever it sits, while
-					// wrapping nothing beneath it.
 					if (rewrite)
-						return PseudoFunctions.MakeCast(new SqlBinaryExpression(typeof(double), left, "%", right, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(new DbDataType(typeof(double), DataType.Double)));
+						return PseudoFunctions.MakeCast(new SqlBinaryExpression(typeof(double), left, "%", right), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(new DbDataType(typeof(double), DataType.Double)));
 
 					break;
 				}

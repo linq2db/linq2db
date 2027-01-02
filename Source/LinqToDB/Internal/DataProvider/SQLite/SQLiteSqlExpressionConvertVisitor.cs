@@ -16,6 +16,9 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 		}
 
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		// a ulong is stored as INTEGER, which divides as an integer
+		protected override bool DividesUnsignedNatively          => true;
+		protected override bool CoalesceMixesNumberAndText       => true;
 
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
@@ -103,6 +106,13 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 			return Factory.Function(Factory.GetDbDataType(typeof(double)), "JulianDay", date);
 		}
 
+		// a REAL division made by the "/" arm below is floating too, although it is typed as the decimal it computes
+		static bool IsFloating(ISqlExpression expression)
+		{
+			return expression.SystemType?.IsFloatingPointType == true
+				|| expression is SqlBinaryExpression { Operation: "/", Expr1: SqlCastExpression { IsMandatory: true } cast } && cast.SystemType.IsFloatingPointType;
+		}
+
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)
 		{
 			return element.Operation switch
@@ -113,6 +123,12 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 						Mul(new SqlBinaryExpression(element.SystemType, element.Expr1, "&", element.Expr2), 2),
 						element.SystemType
 					),
+
+				// SQLite divides two INTEGER storage values as integers, and NUMERIC affinity - a Decimal column or a
+				// CAST(x AS Decimal) - stores a whole number as INTEGER, so a decimal division would drop its fraction
+				// (#5611). A REAL dividend makes it a real division; a float operand already is one.
+				"/" when element.SystemType?.IsFloatType == true && !IsFloating(element.Expr1) && !IsFloating(element.Expr2) =>
+					new SqlBinaryExpression(element.Type, Factory.Cast(element.Expr1, Factory.GetDbDataType(typeof(double)), true), "/", element.Expr2),
 
 				_ => base.ConvertSqlBinaryExpression(element),
 			};
@@ -155,9 +171,7 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 									predicate.Expr1,
 									new SqlUnaryExpression(
 										typeof(int),
-										Factory.Length(predicate.Expr2), SqlUnaryOperation.Negation,
-										Precedence.Unary
-									)
+										Factory.Length(predicate.Expr2), SqlUnaryOperation.Negation)
 								),
 								SqlPredicate.Operator.Equal,
 								predicate.Expr2, null);

@@ -4,6 +4,7 @@ using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 
@@ -217,6 +218,9 @@ namespace LinqToDB.Internal.DataProvider.Sybase.Translation
 
 		protected class SybaseStingMemberTranslator : StringMemberTranslatorBase
 		{
+			// a VARCHAR is not converted to a number implicitly
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => itemType.IsNumberType;
+
 			public override ISqlExpression? TranslateTrimStart(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression? trimChars)
 			{
 				if (trimChars != null)

@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -123,7 +124,6 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 			{
 				var factory       = translationContext.ExpressionFactory;
 				var dateType      = factory.GetDbDataType(dateTimeExpression);
-				var incrementType = factory.GetDbDataType(increment);
 
 				var number = increment;
 
@@ -173,7 +173,7 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 					case Sql.DateParts.Millisecond:
 					{
 						function = "Add_Seconds";
-						number   = factory.Div(incrementType, number, 1000);
+						number   = factory.Div(factory.GetDbDataType(typeof(double)), number, 1000);
 						break;
 					}
 					default:
@@ -330,6 +330,9 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			// the '' beside a number is converted to a number
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => itemType.IsNumberType;
+
 			protected override Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString, bool isNullableResult, bool withoutSeparator)
 			{
 				var builder = new AggregateFunctionBuilder()

@@ -1,6 +1,10 @@
 ﻿namespace LinqToDB.SqlQuery
 {
-	// TODO: precedence requires total refactoring, as it db-specific
+	/// <summary>
+	/// Precedence classes of SQL templates and expressions; a higher value binds tighter. A class names a kind of
+	/// operator, not a place in one fixed order: each provider maps it to its own operator order. A value between two
+	/// constants means the nearest one, and the higher one when both are equally near.
+	/// </summary>
 	public sealed class Precedence
 	{
 		public const int Primary            = 100; // (x) x.y f(x) a[x] x++ x-- new typeof sizeof checked unchecked
@@ -14,11 +18,9 @@
 		public const int LogicalConjunction =  20; // AND
 		public const int LogicalDisjunction =  10; // OR
 		/// <summary>
-		/// Conservative low-binding precedence for SQL concat (<c>||</c> / <c>CONCAT(...)</c>).
-		/// Real per-provider <c>||</c> precedence varies (e.g. SQLite documents it between unary and
-		/// multiplicative; Oracle places it at additive level). Setting it below every other operator
-		/// forces parentheses around concat chains whenever they're nested in another operator —
-		/// defensive over that variance.
+		/// SQL string concatenation (<c>||</c>). Its place among the operators varies by provider (SQLite puts it above
+		/// multiplication, Oracle at the additive level). Where a provider's order is not known, a concatenation is
+		/// parenthesized inside any other operator.
 		/// </summary>
 		public const int Concatenate        =   5; // ||  / CONCAT(...)
 		public const int Unknown            =   0;

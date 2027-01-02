@@ -40,7 +40,7 @@ namespace Tests.Linq
 			public void Build(Sql.ISqlExtensionBuilder builder)
 			{
 				var type = Decimal10_2(builder.Mapping);
-				var sum  = new SqlBinaryExpression(type, builder.GetExpression(0)!, "+", builder.GetExpression(1)!, Precedence.Additive);
+				var sum  = new SqlBinaryExpression(type, builder.GetExpression(0)!, "+", builder.GetExpression(1)!);
 
 				builder.ResultExpression = new SqlCastExpression(sum, type, null);
 			}
@@ -51,7 +51,7 @@ namespace Tests.Linq
 		{
 			public void Build(Sql.ISqlExtensionBuilder builder)
 			{
-				var sum = new SqlBinaryExpression(Decimal10_2(builder.Mapping), builder.GetExpression(0)!, "+", builder.GetExpression(1)!, Precedence.Additive);
+				var sum = new SqlBinaryExpression(Decimal10_2(builder.Mapping), builder.GetExpression(0)!, "+", builder.GetExpression(1)!);
 
 				builder.ResultExpression = new SqlCastExpression(sum, builder.Mapping.GetDbDataType(typeof(decimal)), null);
 			}
@@ -125,10 +125,10 @@ namespace Tests.Linq
 			foreach (var type in types)
 			{
 				foreach (var operation in new[] { "+", "-", "*", "/", "%", "&", "|", "^", "||" })
-					expected.Add(new SqlBinaryExpression(type, new SqlValue(type, null), operation, new SqlValue(type, null), Precedence.Additive));
+					expected.Add(new SqlBinaryExpression(type, new SqlValue(type, null), operation, new SqlValue(type, null)));
 
 				foreach (var operation in Enum.GetValues<SqlUnaryOperation>())
-					expected.Add(new SqlUnaryExpression(type, new SqlValue(type, null), operation, Precedence.Unary));
+					expected.Add(new SqlUnaryExpression(type, new SqlValue(type, null), operation));
 			}
 
 			foreach (var e in expected)

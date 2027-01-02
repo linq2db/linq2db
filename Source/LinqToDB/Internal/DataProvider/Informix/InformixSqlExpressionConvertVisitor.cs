@@ -18,6 +18,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 		protected override bool SupportsNullInColumn              => false;
 		protected override bool SupportsDistinctAsExistsIntersect => true;
 		protected override bool ConcatRequiresExplicitStringCast  => false;
+		protected override bool CoalesceMixesNumberAndText        => true;
 		// IFX expression cannot be predicate
 		protected override bool ForceConvertSetValue              => true;
 
@@ -37,6 +38,28 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			}
 
 			return predicate;
+		}
+
+		/// <summary>
+		/// The division cast to its integer type: Informix's <c>/</c> returns a fraction even between two integers,
+		/// and a cast to an integer truncates toward zero.
+		/// </summary>
+		/// <remarks>
+		/// <see cref="ulong"/> goes to the base, which truncates with <c>FLOOR</c>: its cast target is a bare <c>DECIMAL</c>,
+		/// which keeps the fraction. The inner division is typed <see cref="double"/>, which is what Informix returns, so it
+		/// is not taken for an integer division again; the cast is mandatory, or the optimizer drops it as a cast to the
+		/// type the node claims.
+		/// </remarks>
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
+		{
+			var integerType = type.SystemType.ToUnderlying();
+
+			if (integerType == typeof(ulong))
+				return base.IntegerDivide(type, dividend, divisor);
+
+			var division = Factory.Div(Factory.GetDbDataType(typeof(double)), dividend, divisor);
+
+			return Factory.Cast(division, Factory.GetDbDataType(integerType).WithSystemType(type.SystemType), true);
 		}
 
 		public override ISqlExpression ConvertSqlUnaryExpression(SqlUnaryExpression element)

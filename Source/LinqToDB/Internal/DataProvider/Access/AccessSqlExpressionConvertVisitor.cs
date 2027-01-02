@@ -15,19 +15,27 @@ namespace LinqToDB.Internal.DataProvider.Access
 		}
 
 		/// <summary>
-		/// Access has no <c>FLOOR</c> or <c>CEILING</c>, but its <c>Fix</c> is exactly truncation toward zero -
-		/// the semantic the base composes those two functions to reach.
+		/// <c>Fix</c> of the division: Access divides as floating point even between two integers, and <c>Fix</c>
+		/// is exactly truncation toward zero.
 		/// </summary>
 		/// <remarks>
 		/// <c>Int</c> would be wrong here: it rounds down, so <c>Int(-2.5)</c> is -3 where CLR integer division
-		/// gives -2. Access division is floating, so no cast is needed before <c>Fix</c>.
+		/// gives -2. The inner division is typed <see cref="double"/>, which is what it is, so it is not taken for
+		/// an integer division again.
 		/// </remarks>
-		protected override ISqlExpression TruncateDivide(ISqlExpression value, long divisor)
+		protected override ISqlExpression? IntegerDivide(DbDataType type, ISqlExpression dividend, ISqlExpression divisor)
 		{
-			var longType = Factory.GetDbDataType(typeof(long));
-
-			return Factory.Function(longType, "Fix", Factory.Div(longType, value, Factory.Value(longType, divisor)));
+			return Factory.Function(type, "Fix", Factory.Div(Factory.GetDbDataType(typeof(double)), dividend, divisor));
 		}
+
+		/// <summary>
+		/// Access has no 64-bit integer and strips integer casts, so the unsigned rewrites cannot hold their values here;
+		/// its own <c>-1 - x</c> keeps <c>a BAND ~b</c> correct within 32 bits.
+		/// </summary>
+		protected override bool IsNativeUnsigned(Type unsignedType) => true;
+
+		// ConvertCoalesce converts the item itself, inside the branch that is not NULL
+		protected override bool CoalesceMixesNumberAndText => true;
 
 		/// <summary>
 		/// A second is as fine as Access counts - <c>DateDiff</c> has no millisecond part at all.
@@ -437,14 +445,17 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 			element = coalesce;
 
-			if (element.Expressions.Length == 2)
+			if (element.Expressions.Length >= 2)
 			{
-				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), element.Expressions[1], element.Expressions[0]);
-			}
+				var value = element.Expressions[0];
 
-			if (element.Expressions.Length > 2)
-			{
-				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), new SqlCoalesceExpression(GetSubArray(element.Expressions)), element.Expressions[0]);
+				// a + beside the IIF would add numbers
+				if (IsEmptyText(element.Expressions[^1]) && IsNonText(value))
+					value = new SqlFunction(Factory.GetDbDataType(typeof(string)), "CStr", parametersNullability: ParametersNullabilityType.NotNullable, canBeNull: false, value);
+
+				var rest = element.Expressions.Length == 2 ? element.Expressions[1] : new SqlCoalesceExpression(GetSubArray(element.Expressions));
+
+				return new SqlConditionExpression(new SqlPredicate.IsNull(element.Expressions[0], false), rest, value);
 			}
 
 			static ISqlExpression[] GetSubArray(ISqlExpression[] array)
@@ -490,7 +501,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 		public override ISqlExpression ConvertSqlUnaryExpression(SqlUnaryExpression element)
 		{
 			if (element.Operation is SqlUnaryOperation.BitwiseNegation)
-				return new SqlBinaryExpression(element.Type, new SqlValue(-1), "-", element.Expr, Precedence.Subtraction);
+				return new SqlBinaryExpression(element.Type, new SqlValue(-1), "-", element.Expr);
 
 			return base.ConvertSqlUnaryExpression(element);
 		}
@@ -534,12 +545,11 @@ namespace LinqToDB.Internal.DataProvider.Access
 		{
 			return element switch
 			{
-				SqlBinaryExpression(var type, var ex1, "%", var ex2) => new SqlBinaryExpression(type, ex1, "MOD", ex2, Precedence.Multiplicative),
-				SqlBinaryExpression(var type, var ex1, "&", var ex2) => new SqlBinaryExpression(type, ex1, "BAND", ex2, Precedence.Bitwise),
-				SqlBinaryExpression(var type, var ex1, "|", var ex2) => new SqlBinaryExpression(type, ex1, "BOR", ex2, Precedence.Bitwise - 1),
-				// C# XOR only: a power reaches here as ^ too, at Precedence.Unary + 1 (MathMemberTranslator.Power).
-				// BXOR binds looser than BOR in Access, so it sits below it.
-				SqlBinaryExpression(var type, var ex1, "^", var ex2) { Precedence: Precedence.Bitwise } => new SqlBinaryExpression(type, ex1, "BXOR", ex2, Precedence.Bitwise - 2),
+				SqlBinaryExpression(var type, var ex1, "%", var ex2) => new SqlBinaryExpression(type, ex1, "MOD", ex2),
+				SqlBinaryExpression(var type, var ex1, "&", var ex2) => new SqlBinaryExpression(type, ex1, "BAND", ex2),
+				SqlBinaryExpression(var type, var ex1, "|", var ex2) => new SqlBinaryExpression(type, ex1, "BOR", ex2),
+				// a power is a Power function here (MathMemberTranslator.Power), so ^ is always C# XOR
+				SqlBinaryExpression(var type, var ex1, "^", var ex2) => new SqlBinaryExpression(type, ex1, "BXOR", ex2),
 				_ => base.ConvertSqlBinaryExpression(element),
 			};
 		}

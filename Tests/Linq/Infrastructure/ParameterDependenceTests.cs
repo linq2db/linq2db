@@ -33,7 +33,7 @@ namespace Tests.Infrastructure
 				: table.FindFieldByMemberName(nameof(ChainRow.Id))!;
 
 			for (var i = 0; i < depth; i++)
-				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1));
 
 			var query = new SelectQuery();
 
