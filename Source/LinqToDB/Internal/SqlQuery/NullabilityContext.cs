@@ -237,7 +237,17 @@ namespace LinqToDB.Internal.SqlQuery
 
 			if (expression is SqlCteTableField cteTableField)
 			{
-				if (cteTableField.Table == null || (cteTableField.CteField?.CanBeNullable(this) ?? true))
+				if (cteTableField.Table == null || cteTableField.CteField?.Column is not { } bodyColumn)
+					return true;
+
+				// The body of the CTE is not among the sources of a query that reads it, so a join inside the body is seen only
+				// when the body is registered, as a branch of a set operator is above.
+				var bodyNullability = bodyColumn.Parent == null ? this : WithQuery(bodyColumn.Parent);
+
+				if (!ReferenceEquals(bodyNullability, this))
+					bodyNullability._visitedColumns = _visitedColumns;
+
+				if (bodyColumn.CanBeNullable(bodyNullability))
 					return true;
 
 				if (CanBeNullSource(cteTableField.Table) == true)
