@@ -42,7 +42,8 @@ namespace Tests.Common
 
 		private sealed class TestLogger : ILogger
 		{
-			public List<string> Messages = new ();
+			public List<string>   Messages = new ();
+			public List<LogLevel> Levels   = new ();
 
 			public void Log<TState>(LogLevel logLevel,
 				EventId eventId,
@@ -52,6 +53,7 @@ namespace Tests.Common
 			{
 				var message = formatter(state, exception);
 				Messages.Add(message);
+				Levels.Add(logLevel);
 			}
 
 			public bool IsEnabled(LogLevel logLevel)
@@ -111,6 +113,46 @@ namespace Tests.Common
 			Assert.That(factory.Loggers, Has.One.Items);
 			var testLogger = factory.Loggers.Single();
 			Assert.That(testLogger.Messages, Does.Contain(expectedMessage));
+		}
+
+		[Test]
+		public void CanSetQueryLogLevel([Values(LogLevel.Trace, LogLevel.Debug, LogLevel.Information)] LogLevel logLevel)
+		{
+			var builder = new DataOptions();
+			using var factory = new TestLoggerFactory();
+
+			builder = builder.UseLoggerFactory(factory, logLevel);
+
+			var extension = builder.Find<QueryTraceOptions>();
+			Assert.That(extension?.WriteTrace, Is.Not.Null);
+
+			extension!.WriteTrace!("query", "some category", TraceLevel.Info);
+			extension!.WriteTrace!("error", "some category", TraceLevel.Error);
+
+			var testLogger = factory.Loggers.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(testLogger.Messages, Is.EqualTo(new[] { "query", "error" }));
+				Assert.That(testLogger.Levels,   Is.EqualTo(new[] { logLevel, LogLevel.Error }));
+			}
+		}
+
+		[Test]
+		public void CanSetQueryLogLevelFromIoc()
+		{
+			var builder = new DataOptions();
+			using var factory = new TestLoggerFactory();
+			var services = new ServiceCollection();
+
+			services.AddSingleton<ILoggerFactory>(factory);
+
+			builder = builder.UseDefaultLogging(services.BuildServiceProvider(), LogLevel.Debug);
+
+			var extension = builder.Find<QueryTraceOptions>();
+			extension!.WriteTrace!("query", "some category", TraceLevel.Info);
+
+			Assert.That(factory.Loggers.Single().Levels, Is.EqualTo(new[] { LogLevel.Debug }));
 		}
 
 		[Test]
