@@ -712,6 +712,77 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6968")]
+		public void AsEnumerableAggregateInProjection([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent.LoadWith(p => p.Children)
+				select new
+				{
+					p.ParentID,
+					TableWhereCount = db.Child
+						.AsEnumerable()
+						.Where(c => c.ParentID == p.ParentID)
+						.Count(),
+					AssocWhereCount = p.Children
+						.AsEnumerable()
+						.Where(c => c.ChildID > 20)
+						.Count(),
+					ChainedCastCount = db.Child
+						.AsEnumerable()
+						.AsQueryable()
+						.Where(c => c.ParentID == p.ParentID)
+						.Count(),
+					FilteredCastCount = db.Child
+						.Where(c => c.ChildID > 20)
+						.AsEnumerable()
+						.Where(c => c.ParentID == p.ParentID)
+						.Count(),
+					TableSelectMax = db.Child
+						.AsEnumerable()
+						.Select(c => c.ChildID)
+						.Max(),
+					AssocSelectSum = p.Children
+						.AsEnumerable()
+						.Select(c => c.ChildID)
+						.Sum(),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6968")]
+		public void AsEnumerableAggregateInGroupBy([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					Key = g.Key,
+					WhereCount = g
+						.AsEnumerable()
+						.Where(x => x.ChildID > 20)
+						.Count(),
+					SelectMax = g
+						.AsEnumerable()
+						.Select(x => x.ChildID)
+						.Max(),
+					MixedWhereSum = g
+						.Where(x => x.ChildID > 10)
+						.AsEnumerable()
+						.Select(x => x.ChildID)
+						.Sum(),
+				};
+
+			AssertQuery(query);
+		}
+
 		static bool IsBigChildId(int? id) => id > 20;
 
 		[ActiveIssue(6169, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.",
