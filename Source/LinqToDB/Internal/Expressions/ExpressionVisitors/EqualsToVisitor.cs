@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq.Expressions;
 
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 
 namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 {
@@ -366,9 +367,11 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 			if (expr1.Value == null && expr2.Value == null)
 				return true;
 
-			var result = Equals(expr1.Value, expr2.Value);
+			if (Equals(expr1.Value, expr2.Value))
+				return true;
 
-			return result;
+			// An equal array created again finds the cached query.
+			return expr1.Value is Array && ExpressionCacheHelpers.EqualByContent(expr1.Value, expr2.Value);
 		}
 
 		static bool EqualsToX(MethodCallExpression expr1, MethodCallExpression expr2, ParameterBindings bindings)

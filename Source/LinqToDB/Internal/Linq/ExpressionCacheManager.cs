@@ -9,6 +9,7 @@ using System.Reflection;
 
 using LinqToDB;
 using LinqToDB.Common;
+using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Expressions.ExpressionVisitors;
@@ -35,6 +36,8 @@ namespace LinqToDB.Internal.Linq
 
 		List<(object? value, Expression accessor)>?                     _byValueCompare;
 		List<(SqlValue value, Expression accessor)>?                    _bySqlValueCompare;
+		readonly List<Expression>                                       _constantUses = [];
+		HashSet<Expression>?                                            _keptConstantUses;
 		Dictionary<int, (Expression main, Expression other)>?           _duplicateParametersCheck;
 		Dictionary<int, (Expression param, ParameterCacheEntry entry)>? _parameterEntries;
 
@@ -490,6 +493,10 @@ namespace LinqToDB.Internal.Linq
 						ctx.newParameterized![e] = replacement;
 						return new TransformInfo(replacement);
 					}
+
+					// The caller can change the array after the build; the key keeps the contents that the query was built from.
+					if (c.Value is Array array && ExpressionCacheHelpers.IsCopiedWhole(array))
+						return new TransformInfo(Expression.Constant(array.Clone(), e.Type));
 				}
 
 				return new TransformInfo(e);
@@ -629,24 +636,29 @@ namespace LinqToDB.Internal.Linq
 			{
 				foreach (var (value, accessor) in _byValueCompare)
 				{
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
+					var otherValueExpr = PrepareComparedAccessor(dc, accessor);
 
 					comparisionFunctions ??= [];
 					comparisionFunctions.Add(BuildValueComparison(ValueConstant(value, otherValueExpr.Type), otherValueExpr));
 				}
 			}
 
-			if (_bySqlValueCompare != null && sqlValues is { Count: > 0})
+			if (_bySqlValueCompare != null)
 			{
 				foreach (var (value, accessor) in _bySqlValueCompare)
 				{
-					if (!sqlValues.Contains(value))
+					// A value that the optimizer folded out of the SQL still shaped it, so it is compared too. Only a bare constant is
+					// not: the key compares it, or a parameter took its place. When a parameter took it out of the key and the query
+					// also uses its value elsewhere, nothing else compares that use.
+					if (sqlValues?.Contains(value) != true && accessor.Unwrap() is var unwrapped
+						&& IsKeyConstant(unwrapped, dc.MappingSchema)
+						&& !(nonComparable.Contains(unwrapped) && IsConstantUsed(unwrapped)))
 						continue;
 
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
+					var otherValueExpr = PrepareComparedAccessor(dc, accessor);
 
 					comparisionFunctions ??= [];
-					comparisionFunctions.Add(BuildValueComparison(ValueConstant(evaluator.Evaluate(accessor), otherValueExpr.Type), otherValueExpr));
+					comparisionFunctions.Add(BuildValueComparison(ValueConstant(GetComparedValueSnapshot(evaluator.Evaluate(accessor)), otherValueExpr.Type), otherValueExpr));
 				}
 			}
 
@@ -656,6 +668,19 @@ namespace LinqToDB.Internal.Linq
 			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions, dependentValueChecks);
 
 			return (compareInfo, parameterAccessors, parameterExpressions);
+		}
+
+		// Only a parameter takes a constant out of the key. A compare covers the one value it reads, not the other uses of the
+		// constant.
+		Expression PrepareComparedAccessor(IDataContext dc, Expression accessor)
+		{
+			return PrepareExpressionAccessors(dc, accessor, []);
+		}
+
+		static bool IsKeyConstant(Expression expression, MappingSchema mappingSchema)
+		{
+			return expression is DefaultExpression
+				|| expression is ConstantExpression constant && !ExpressionCacheHelpers.ShouldRemoveConstantFromCache(constant, mappingSchema);
 		}
 
 		static Expression ValueConstant(object? value, Type type)
@@ -689,7 +714,7 @@ namespace LinqToDB.Internal.Linq
 
 		// Types whose IEquatable<T>.Equals agrees with Equals(object), so the typed comparison gives the result
 		// CompareValues gives. A user struct may implement the two differently, and must keep the old comparison.
-		static bool HasPlainValueEquality(Type type)
+		internal static bool HasPlainValueEquality(Type type)
 		{
 			type = Nullable.GetUnderlyingType(type) ?? type;
 
@@ -719,8 +744,9 @@ namespace LinqToDB.Internal.Linq
 		/// <summary>
 		/// A <see cref="SqlQueryDependentAttribute"/> argument selects the query by its value. The cached tree does not
 		/// compare one that becomes a placeholder - a collection the mapping schema does not treat as scalar, an object, a
-		/// value a parameter reads - and compares a collection it keeps by reference first, which misses a change made in
-		/// place. Such an argument is checked against a copy of the value the query was built for instead.
+		/// value a parameter reads - and keeps the caller's own object when <see cref="ExpressionCacheHelpers.IsCopiedWhole"/>
+		/// doesn't allow a copy, which misses a change made in place. Such an argument is checked against a copy of the value
+		/// the query was built for instead.
 		/// </summary>
 		void AddDependentValueChecks(IDataContext dc, Expression expression, HashSet<Expression> nonComparable, ref List<DependentValueCheck>? checks)
 		{
@@ -796,6 +822,13 @@ namespace LinqToDB.Internal.Linq
 			return value;
 		}
 
+		static object? GetComparedValueSnapshot(object? value)
+		{
+			return value is DataParameter parameter && DataParameterSnapshot.CanCopy(parameter)
+				? new DataParameterSnapshot(parameter)
+				: GetValueSnapshot(value);
+		}
+
 		/// <summary>
 		/// Registers parameter which is used in non-query operation and not present in result SQL. Like handling Skip in Providers which do not support it.
 		/// </summary>
@@ -824,13 +857,13 @@ namespace LinqToDB.Internal.Linq
 		}
 
 		/// <summary>
-		/// Registers expression as value. It will be replaced with constant placeholder during cache comparison.
+		/// Registers expression as value. Cache lookup compares its current value with <paramref name="currentValue"/>.
 		/// </summary>
 		/// <param name="expression"></param>
 		public void MarkAsValue(Expression expression, object? currentValue)
 		{
 			_byValueCompare ??= new();
-			_byValueCompare.Add((GetValueSnapshot(currentValue), expression));
+			_byValueCompare.Add((GetComparedValueSnapshot(currentValue), expression));
 		}
 
 		public void RegisterSqlValue(Expression constantExpr, SqlValue value)
@@ -839,5 +872,41 @@ namespace LinqToDB.Internal.Linq
 			_bySqlValueCompare.Add((value, constantExpr));
 		}
 
+		/// <summary>
+		/// Records that the query is built from the value of <paramref name="constant"/>. A caller that translates an
+		/// expression only to look at the result remembers <see cref="ConstantUseCount"/> and then calls
+		/// <see cref="ForgetConstantUses"/>.
+		/// </summary>
+		public void RegisterConstantUse(ConstantExpression constant)
+		{
+			_constantUses.Add(constant);
+		}
+
+		public int ConstantUseCount => _constantUses.Count;
+
+		public void ForgetConstantUses(int count)
+		{
+			_constantUses.RemoveRange(count, _constantUses.Count - count);
+		}
+
+		/// <summary>
+		/// Protects the uses recorded since <see cref="ConstantUseCount"/> was <paramref name="count"/> from
+		/// <see cref="ForgetConstantUses"/>. For a translation that is stored and read again: its constants are not
+		/// recorded a second time.
+		/// </summary>
+		public void KeepConstantUses(int count)
+		{
+			if (_constantUses.Count == count)
+				return;
+
+			(_keptConstantUses ??= []).UnionWith(_constantUses.Skip(count));
+
+			ForgetConstantUses(count);
+		}
+
+		bool IsConstantUsed(Expression constant)
+		{
+			return _constantUses.Contains(constant) || _keptConstantUses?.Contains(constant) == true;
+		}
 	}
 }

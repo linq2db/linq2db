@@ -532,6 +532,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			var saveRoot = FoundRoot;
+			var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
 
 			Builder.PushTranslationModifier(context.TranslationModifier, true);
 
@@ -553,6 +554,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!_translationCache.ContainsKey(cacheKey))
 					_translationCache.Add(cacheKey, translated);
 			}
+
+			// Also in a recursive build, where the caller stores the result.
+			Builder.ParametersContext.CacheManager.KeepConstantUses(useCount);
 
 			return translated;
 		}
@@ -1427,6 +1431,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression           transformed;
 			HashSet<Expression>? translatedToSql = null;
+			var                  useCount        = Builder.ParametersContext.CacheManager.ConstantUseCount;
 
 			if (GetAlreadyTranslated(rootSelectQuery, expr, out var translated))
 			{
@@ -1491,6 +1496,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				placeholder = (SqlPlaceholderExpression)RegisterTranslatedSql(rootSelectQuery, placeholder, expr);
+				Builder.ParametersContext.CacheManager.KeepConstantUses(useCount);
 
 				return placeholder;
 			}
@@ -2029,6 +2035,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					IsAssociation     = true,
 				};
 
+				var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
+
 				using var snapshot = CreateSnapshot();
 				var       sequence = Builder.BuildSequence(buildInfo);
 
@@ -2039,6 +2047,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				snapshot.Accept();
+				Builder.ParametersContext.CacheManager.KeepConstantUses(useCount);
 				sequence.SetAlias(associationDescriptor.GenerateAlias());
 
 				/*
@@ -3415,6 +3424,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				return !IsSame(node, alreadyTranslated);
 			}
 
+			var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
+
 			_disableSubqueries.Push(traversed);
 			_disableSubqueries.Push(node);
 			IBuildContext? ctx;
@@ -3495,7 +3506,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			if (!isCollection)
+			{
 				_translationCache[cacheKey] = subqueryExpression;
+				Builder.ParametersContext.CacheManager.KeepConstantUses(useCount);
+			}
 
 			return true;
 		}
@@ -3605,10 +3619,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression converted;
 
+			var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
+
 			using (UsingColumnDescriptor(null))
 			{
 				converted = Visit(expr);
 			}
+
+			Builder.ParametersContext.CacheManager.ForgetConstantUses(useCount);
 
 			if (converted is not SqlPlaceholderExpression placeholderTest)
 				return default;
@@ -3849,6 +3867,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			translated = node;
 
+			var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
+
 			Expression left;
 			Expression right;
 			using (UsingAlias(null))
@@ -3873,6 +3893,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					return true;
 				}
 			}
+
+			// The operands are translated again below, with the column's type.
+			Builder.ParametersContext.CacheManager.ForgetConstantUses(useCount);
 
 			Expression compareExpr;
 			using (UsingAlias(null))
@@ -6472,6 +6495,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				translationContext.Value.Init(this, context, Alias, memberExpression);
 
+				var useCount = Builder.ParametersContext.CacheManager.ConstantUseCount;
+
 				translated = Builder._memberTranslator.Translate(translationContext.Value, memberExpression, GetTranslationFlags());
 
 				if (translated == null)
@@ -6480,7 +6505,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!IsSame(translated, memberExpression))
 				{
 					if (context?.SelectQuery != null)
+					{
 						RegisterTranslatedSql(context.SelectQuery, translated, memberExpression);
+						Builder.ParametersContext.CacheManager.KeepConstantUses(useCount);
+					}
+
 					return true;
 				}
 			}

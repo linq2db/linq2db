@@ -169,6 +169,9 @@ namespace LinqToDB.Data
 			set => _dbDataType = value;
 		}
 
+		// The type that DbDataType returns, without storing it: a stored type would stay after the value is changed.
+		internal DbDataType GetDbDataType() => _dbDataType ?? new DbDataType(Value?.GetType() ?? typeof(object));
+
 		internal DbDataType GetOrSetDbDataType(DbDataType? columnType) => _dbDataType ?? columnType ?? DbDataType;
 
 		internal DataParameter ClearValue(bool clearValue)

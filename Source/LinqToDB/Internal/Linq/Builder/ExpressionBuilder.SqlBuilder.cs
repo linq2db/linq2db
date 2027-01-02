@@ -423,6 +423,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		public SqlValue? BuildConstant(MappingSchema mappingSchema, Expression expr, ColumnDescriptor? columnDescriptor)
 		{
+			if (expr.Unwrap() is ConstantExpression constant)
+				ParametersContext.CacheManager.RegisterConstantUse(constant);
+
 			var key = (expr, columnDescriptor, ((IConfigurationID)mappingSchema).ConfigurationID);
 			if (_constants.TryGetValue(key, out var sqlValue))
 				return sqlValue;

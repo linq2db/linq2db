@@ -43,11 +43,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					// revert unwrap
 					arg  = methodCall.Arguments[1];
 
+					var useCount = builder.ParametersContext.CacheManager.ConstantUseCount;
+
 					if (!builder.TryConvertToSql(sequence, arg, out expr!))
 						return BuildSequenceResult.Error(arg);
 
 					if (!buildInfo.IsSubQuery && expr.ElementType == QueryElementType.SqlValue && builder.CanBeEvaluatedOnClient(methodCall.Arguments[1]))
 					{
+						builder.ParametersContext.CacheManager.ForgetConstantUses(useCount);
+
 						var param = builder.ParametersContext.BuildParameter(sequence, methodCall.Arguments[1], null)!;
 
 						param.Name             = string.Equals(methodCall.Method.Name, "Take", System.StringComparison.Ordinal) ? "take" : "skip";
