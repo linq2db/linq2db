@@ -812,8 +812,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public LambdaExpression? OutputExpression { get; set; }
 
-			public SelectQuery? OutputQuery { get; set; }
-
 			public void FinalizeSetters()
 			{
 				var update = UpdateStatement.Update;
@@ -907,9 +905,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						UpdateStatement.Output ??= new SqlOutputClause();
 
-						OutputQuery ??= new SelectQuery();
-						var outputSelectQuery = OutputQuery;
-
 						var insertedDeletedRoot = QuerySequence;
 						if (TablePath != null)
 						{
@@ -923,24 +918,10 @@ namespace LinqToDB.Internal.Linq.Builder
 							? BuildDefaultOutputExpression(TargetTable.ObjectType, insertedContext, deletedContext)
 							: SequenceHelper.PrepareBody(OutputExpression, QuerySequence, deletedContext, insertedContext);
 
-						var selectContext     = new SelectContext(Parent, outputBody, insertedContext, false);
-						var outputRef         = new ContextRefExpression(path.Type, selectContext);
-						var outputExpressions = new List<SetExpressionEnvelope>();
+						var selectContext = new SelectContext(Parent, outputBody, insertedContext, false);
+						var outputRef     = new ContextRefExpression(path.Type, selectContext);
 
-						var sqlExpr = Builder.BuildSqlExpression(selectContext, outputRef);
-						sqlExpr = SequenceHelper.CorrectSelectQuery(sqlExpr, outputSelectQuery);
-
-						if (sqlExpr is SqlPlaceholderExpression)
-							outputExpressions.Add(new SetExpressionEnvelope(sqlExpr, sqlExpr, false));
-						else
-							ParseSetter(Builder, outputRef, outputRef, sqlExpr, outputExpressions);
-
-						var setItems = new List<SqlSetExpression>();
-						InitializeSetExpressions(Builder, selectContext, selectContext, outputExpressions, setItems, false);
-
-						UpdateStatement.Output!.OutputColumns = setItems.Select(c => c.Column).ToList();
-
-						return sqlExpr;
+						return Builder.BuildOutputProjection(selectContext, outputRef, UpdateStatement.Output);
 					}
 
 					return Expression.Default(path.Type);

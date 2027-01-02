@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
@@ -75,22 +73,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					var selectContext = new SelectContext(Parent, OutputExpression, OutputContext, false);
 					var outputRef     = new ContextRefExpression(OutputExpression.Type, selectContext);
 
-					var outputExpressions = new List<UpdateBuilder.SetExpressionEnvelope>();
-
-					var sqlExpr = Builder.BuildSqlExpression(selectContext, outputRef, BuildPurpose.Sql, BuildFlags.None);
-					sqlExpr = SequenceHelper.CorrectSelectQuery(sqlExpr, OutputContext.SelectQuery);
-
-					if (sqlExpr is SqlPlaceholderExpression)
-						outputExpressions.Add(new UpdateBuilder.SetExpressionEnvelope(sqlExpr, sqlExpr, false));
-					else
-						UpdateBuilder.ParseSetter(Builder, outputRef, outputRef, sqlExpr, outputExpressions);
-
-					var setItems = new List<SqlSetExpression>();
-					UpdateBuilder.InitializeSetExpressions(Builder, selectContext, selectContext, outputExpressions, setItems, false);
-
-					Merge.Output!.OutputColumns = setItems.Select(c => c.Expression!).ToList();
-
-					return sqlExpr;
+					return Builder.BuildOutputProjection(selectContext, outputRef, Merge.Output!);
 				}
 
 				return path;

@@ -643,7 +643,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var expr = _buildVisitor.BuildExpression(sequence, new ContextRefExpression(typeof(T), sequence), buildPurpose: BuildPurpose.Expression, buildFlags: BuildFlags.ValueOfProjection);
 
-			var finalized = FinalizeProjection<T>(sequence, expr, queryParameter, ref harvesters, previousKeys);
+			// set when the projection above reads the rows an OUTPUT / RETURNING clause returns
+			var output = query.QueryInfo.Statement.OutputClause is { OutputColumns: not null } clause ? clause : null;
+
+			var finalized = FinalizeProjection<T>(sequence, expr, queryParameter, ref harvesters, previousKeys, output);
 
 			var error = SequenceHelper.FindError(finalized);
 			if (error != null)

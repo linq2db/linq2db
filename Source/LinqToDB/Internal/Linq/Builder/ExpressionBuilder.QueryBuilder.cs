@@ -211,12 +211,17 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression           expression,
 			ParameterExpression  queryParameter,
 			ref List<Harvester>? harvesters,
-			Expression[]         previousKeys)
+			Expression[]         previousKeys,
+			SqlOutputClause?     output = null)
 		{
 			if (expression.NodeType == ExpressionType.Default)
 				return expression;
 
 			var postProcessed  = FinalizeConstructors(context, expression);
+
+			// a collection needs a query of its own, an OUTPUT / RETURNING clause returns columns only
+			if (output != null && postProcessed.Find(static e => e is SqlEagerLoadExpression) is SqlEagerLoadExpression collection)
+				return SqlErrorExpression.EnsureError(collection.SequenceExpression, expression.Type);
 
 			if (DataContext.Options.LinqOptions.ImplicitCollectionLoading == ImplicitCollectionLoading.Throw && !_inEagerLoadProcessing && context.TranslationModifier.EagerLoadingStrategy == null)
 			{
@@ -241,7 +246,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!ExpressionEqualityComparer.Instance.Equals(correctedEager, postProcessed))
 					postProcessed = FinalizeConstructors(context, correctedEager);
 
-				return finalizer(postProcessed);
+				return output != null ? ToOutputColumns(output, postProcessed) : finalizer(postProcessed);
 			}
 			finally
 			{
@@ -395,6 +400,38 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						return expr;
 					});
+
+			return withColumns;
+		}
+
+		/// <summary>
+		/// Builds the projection of an OUTPUT / RETURNING clause. <see cref="ToOutputColumns"/> fills the clause once the projection is finalized.
+		/// </summary>
+		public Expression BuildOutputProjection(IBuildContext selectContext, ContextRefExpression projectionRef, SqlOutputClause output)
+		{
+			var projection = BuildSqlExpression(selectContext, projectionRef);
+
+			// only columns come back from the statement: a method without a translation can't be returned
+			if (SequenceHelper.HasContextRef(projection))
+				throw SqlErrorExpression.CreateException(projection, null);
+
+			output.OutputColumns = [];
+
+			return projection;
+		}
+
+		/// <summary>
+		/// Numbers the columns the finalized projection reads and makes the clause return them in that order.
+		/// </summary>
+		Expression ToOutputColumns(SqlOutputClause output, Expression projection)
+		{
+			var outputQuery = new SelectQuery();
+			var withColumns = ToColumns(outputQuery, SequenceHelper.CorrectSelectQuery(projection, outputQuery));
+
+			// a projection without columns still needs the rows
+			output.OutputColumns = outputQuery.Select.Columns.Count > 0
+				? outputQuery.Select.Columns.ConvertAll(static c => c.Expression)
+				: [new SqlValue(1)];
 
 			return withColumns;
 		}
