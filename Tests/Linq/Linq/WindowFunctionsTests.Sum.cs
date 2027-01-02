@@ -99,6 +99,32 @@ namespace Tests.Linq
 				_ = query.ToList();
 		}
 
+		// the windowed sum of a 64-bit integer is a decimal on some servers, whose quotient would keep the fraction
+		[Test]
+		public void LongSumDividesAsInteger([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select Sql.AsSql(Sql.Window.Sum(t.LongValue, w => w.PartitionBy(t.CategoryId)) / 300 * 300);
+
+			var expected =
+				from t in data
+				orderby t.Id
+				select data
+					.Where(o => o.CategoryId == t.CategoryId)
+					.Sum(o => o.LongValue) / 300 * 300;
+
+			query
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
 		// DISTINCT in a window aggregate is supported by Oracle, ClickHouse and DuckDB; on the providers below it is
 		// rejected and gated with a descriptive error.
 		[Test]

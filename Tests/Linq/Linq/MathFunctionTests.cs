@@ -665,6 +665,579 @@ namespace Tests.Linq
 			AssertQuery(moduloAsExponent);
 		}
 
+		// C# integer division truncates toward zero; a dialect whose / returns a decimal or a float must not hand back the
+		// fraction (rounded on read), and the quotient's text has no decimal places
+		[Test]
+		public void IntegerDivisionTruncates([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var positive = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID * 7 + 1) / 2));
+
+			AssertQuery(positive);
+
+			var negativeDividend = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID * -7 - 1) / 2));
+
+			AssertQuery(negativeDividend);
+
+			var negativeDivisor = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID * 7 + 1) / (p.ID - 100)));
+
+			AssertQuery(negativeDivisor);
+
+			var wide = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((long)p.ID * 9 + 2) / 4));
+
+			AssertQuery(wide);
+
+			var unsigned = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((uint)p.ID * 7 + 1) / 2));
+
+			AssertQuery(unsigned);
+
+			var unsignedWide = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((ulong)p.ID * 9 + 2) / 4));
+
+			AssertQuery(unsignedWide);
+
+			// exact only when ID * 9 + 2 is a multiple of 4: a fractional ulong quotient would make every row match
+			var unsignedWideInWhere = db.Types
+				.Where(p => ((ulong)p.ID * 9 + 2) / 4 * 4 == (ulong)p.ID * 9 + 2)
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID);
+
+			AssertQuery(unsignedWideInWhere);
+
+			// the scale of a decimal quotient depends on the dividend's precision, so a bare one has its own case
+			var unsignedWideBareInWhere = db.Types
+				.Where(p => (ulong)p.ID / 4 * 4 == (ulong)p.ID)
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID);
+
+			AssertQuery(unsignedWideBareInWhere);
+
+			var nullable = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((int?)p.ID * 7 + 1) / 2));
+
+			AssertQuery(nullable);
+
+			var divisor = 4;
+
+			var parameterDivisor = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID * 9 + 2) / divisor));
+
+			AssertQuery(parameterDivisor);
+
+			var minusOne = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID * 7 + 1) / -1));
+
+			AssertQuery(minusOne);
+
+			// exact only when the dividend is even: a fractional quotient would make every row match
+			var inWhere = db.Types
+				.Where(p => (p.ID * 7 + 1) / 2 * 2 == p.ID * 7 + 1)
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID);
+
+			AssertQuery(inWhere);
+
+			var text = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((p.ID * 7 + 1) / 2).ToString()));
+
+			AssertQuery(text);
+
+			// a division with a fractional operand stays fractional (within a relative delta: Sybase's decimal division
+			// is off in the last digits)
+			var fractionalDouble = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.ID / 2.0));
+
+			AssertQueryWithinDelta(fractionalDouble);
+
+			var fractionalDecimal = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((decimal)p.ID / 2));
+
+			AssertQueryWithinDelta(fractionalDecimal);
+		}
+
+		// a quotient with more digits than the division keeps must be truncated before it is rounded (Access divides as
+		// double; Informix computes a ulong in a DECIMAL of 16 digits)
+		[Test]
+		public void LargeUnsignedDivisionTruncates([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(((ulong)p.ID + 9223372036854775000UL) / 2));
+
+			AssertQuery(query);
+		}
+
+		// SUM of a 64-bit integer is a decimal on some servers; the sum is 15, and 15 / 2 is 7 only when it truncates (native
+		// Access and a Jet MDB have no 64-bit integer column)
+		[Test]
+		public void IntegerDivisionOfLongSumTruncates([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NullableIntegerData);
+
+			var query = tb
+				.GroupBy(t => t.G)
+				.Where(g => g.Sum(t => t.L) / 2 == 7)
+				.Select(g => g.Key);
+
+			AssertQuery(query);
+		}
+
+		sealed class NullableIntegerTable
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int  G  { get; set; }
+			[Column]     public long L  { get; set; }
+			[Column]     public int? N  { get; set; }
+		}
+
+		static readonly NullableIntegerTable[] NullableIntegerData =
+		[
+			new() { Id = 1, G = 1, L = 4, N = 7    },
+			new() { Id = 2, G = 1, L = 5, N = null },
+			new() { Id = 3, G = 1, L = 6, N = 9    },
+		];
+
+		// a NULL operand stays NULL through a rewritten ~, and a comparison sees it as nullable (Access has no 64-bit integer
+		// for an unsigned ~: #6469)
+		[Test]
+		public void UnsignedNegationKeepsNull([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NullableIntegerData);
+
+			var not = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(~(uint?)t.N));
+
+			AssertQuery(not);
+
+			var notIsNull = tb
+				.Where(t => (~(uint?)t.N) == null)
+				.Select(t => t.Id);
+
+			AssertQuery(notIsNull);
+		}
+
+		// a NULL dividend stays NULL through the truncating division, and a comparison sees it as nullable
+		[Test]
+		public void UnsignedDivisionKeepsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var unsignedQuotient = db.Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => Sql.AsSql((ulong?)p.Value1 / 2));
+
+			AssertQuery(unsignedQuotient);
+
+			var otherQuotient = db.Parent
+				.Where(p => (ulong?)p.Value1 / 2 != 1)
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID);
+
+			AssertQuery(otherQuotient);
+		}
+
+		// a division over an outer-joined column is nullable through its operand, so the negated comparison keeps the
+		// parent whose child is missing (AreEqual with an explicit expected: the in-memory side would dereference the
+		// missing child)
+		[Test]
+		public void IntegerDivisionOverOuterJoinIsNullable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where !(c.ChildID / 2 == 10)
+				select p.ParentID;
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c == null || c.ChildID / 2 != 10
+				select p.ParentID;
+
+			AreEqual(expected, query, allowEmpty: false);
+		}
+
+		sealed class DecimalStoredIntegerTable
+		{
+			[PrimaryKey]                                                     public int Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public int X  { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public int X2 { get; set; }
+		}
+
+		static readonly DecimalStoredIntegerTable[] DecimalStoredIntegerData =
+		[
+			new() { Id = 1, X = -7, X2 = 2 },
+			new() { Id = 2, X =  7, X2 = 2 },
+			new() { Id = 3, X =  9, X2 = 2 },
+			new() { Id = 4, X = -9, X2 = 2 },
+			new() { Id = 5, X =  3, X2 = 2 },
+		];
+
+		// an int member stored in a DECIMAL column divides as an integer: the server must not keep, round or floor the
+		// fraction, whatever the operand's shape (ClickHouse cannot create the table: #6470)
+		[Test]
+		public void DecimalStoredIntegerDivisionTruncates([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var bare = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.X / 2));
+
+			AssertQuery(bare);
+
+			var bareInWhere = tb
+				.Where(t => t.X / 2 == -3)
+				.OrderBy(t => t.Id)
+				.Select(t => t.Id);
+
+			AssertQuery(bareInWhere);
+
+			// a captured divisor is a parameter that takes the column's storage type too
+			var two = 2;
+
+			var byParameter = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.X / two));
+
+			AssertQuery(byParameter);
+
+			var sum = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql((t.X + 1) / 2));
+
+			AssertQuery(sum);
+
+			var negated = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(-t.X / 2));
+
+			AssertQuery(negated);
+
+			var abs = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Math.Abs(t.X) / 2));
+
+			AssertQuery(abs);
+
+			var divisor = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(60 / t.X));
+
+			AssertQuery(divisor);
+
+			var bothStored = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.X / t.X2));
+
+			AssertQuery(bothStored);
+
+			var conditional = tb
+				.Where(t => (t.Id > 1 ? t.X : t.X2) / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(conditional);
+
+			var coalesce = tb
+				.Where(t => ((t.Id > 1 ? (int?)t.X : null) ?? t.X2) / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(coalesce);
+
+			// the sum is 3: C# gives 1 where a fractional division gives 1.5
+			var total = tb
+				.GroupBy(t => 1)
+				.Select(g => Sql.AsSql(g.Sum(t => t.X) / 2))
+				.Single();
+
+			total.ShouldBe(1);
+		}
+
+		// the stored member is in the second branch of a set operation only (ClickHouse cannot create the table: #6470; YDB
+		// takes no Int32 and Decimal branches in one column)
+		[Test]
+		public void DecimalStoredIntegerDivisionOfSecondBranchTruncates([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var query = tb
+				.Select(t => new { Key = t.Id, Value = t.Id })
+				.Concat(tb.Select(t => new { Key = t.Id + 100, Value = t.X }))
+				.Where(t => t.Value / 2 == 3)
+				.Select(t => t.Key);
+
+			AssertQuery(query);
+		}
+
+		// the stored type is found behind the CTE's field (ClickHouse cannot create the table: #6470)
+		[Test]
+		public void DecimalStoredIntegerDivisionThroughCteTruncates([CteContextSource(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var query = tb
+				.Select(t => new { t.Id, t.X })
+				.AsCte()
+				.Where(t => t.X / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(query);
+		}
+
+		// the stored type is found behind a scalar sub-query (SQLite, which divides the stored whole number as an integer, is the
+		// control)
+		[Test]
+		public void DecimalStoredIntegerDivisionOfSubQueryTruncates([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var query = tb
+				.Where(t => tb.Where(i => i.Id == t.Id).Select(i => i.X).First() / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(query);
+		}
+
+		// the cast of the sub-query's column leaves the other uses of the same column alone, and a DISTINCT sub-query sorted by
+		// it stays valid
+		[Test]
+		public void DecimalStoredIntegerDivisionOfSubQueryKeepsOtherUses([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var filtered = tb
+				.Where(t => tb.Where(i => i.X == t.X && i.X != 100).Select(i => i.X).First() / 2 == 3)
+				.Select(t => new { t.Id, t.X });
+
+			AssertQuery(filtered);
+
+			var distinct = tb
+				.Where(t => tb.Where(i => i.X <= t.X).Select(i => i.X).Distinct().OrderByDescending(x => x).First() / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(distinct);
+		}
+
+		// every branch of the set operation is cast, not only the first (linq2db builds no correlated set operation for DB2)
+		[Test]
+		public void DecimalStoredIntegerDivisionOfUnionSubQueryTruncates([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var union = tb
+				.Where(t => tb.Where(i => i.Id == t.Id && i.X < 0).Select(i => i.X).Concat(tb.Where(i => i.Id == t.Id && i.X > 0).Select(i => i.X)).First() / 2 == 3)
+				.Select(t => t.Id);
+
+			AssertQuery(union);
+		}
+
+		[Table("DoubleStoredIntegerTable")]
+		sealed class DoubleStoredIntegerTable
+		{
+			[PrimaryKey]                         public int Id { get; set; }
+			[Column(DataType = DataType.Double)] public int D  { get; set; }
+		}
+
+		// seeds the table: several providers refuse to write an int value to a double parameter
+		[Table("DoubleStoredIntegerTable")]
+		sealed class DoubleStoredIntegerSource
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column]     public double D  { get; set; }
+		}
+
+		static readonly DoubleStoredIntegerSource[] DoubleStoredIntegerData =
+		[
+			new() { Id = 1, D = -7 },
+			new() { Id = 2, D =  7 },
+		];
+
+		[Test]
+		public void DoubleStoredIntegerDivisionTruncates([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(DoubleStoredIntegerData);
+
+			var tb = db.GetTable<DoubleStoredIntegerTable>();
+
+			var projected = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.D / 2));
+
+			AssertQuery(projected);
+
+			var filtered = tb
+				.Where(t => t.D / 2 == -3)
+				.OrderBy(t => t.Id)
+				.Select(t => t.Id);
+
+			AssertQuery(filtered);
+		}
+
+		[Table("DoubleStoredIntegerTable")]
+		sealed class DoubleStoredUnsignedTable
+		{
+			[PrimaryKey]                         public int   Id { get; set; }
+			[Column(DataType = DataType.Double)] public ulong D  { get; set; }
+		}
+
+		// PostgreSQL's DIV, which divides a ulong, takes no double precision argument
+		[Test]
+		public void DoubleStoredIntegerDivisionOfUnsignedLongTruncates([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<DoubleStoredIntegerSource>(
+			[
+				new() { Id = 1, D = 7 },
+				new() { Id = 2, D = 9 },
+			]);
+
+			var query = db.GetTable<DoubleStoredUnsignedTable>()
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.D / 2));
+
+			AssertQuery(query);
+		}
+
+		// the integer-storage cast reaches only a value that comes from an integer member stored as a non-integer type: an
+		// operand that reads such storage under an integer cast, in a condition's test or in a COUNT gains no cast (two
+		// providers whose division goes through the base path, where the cast count of the text is stable)
+		[Test]
+		public void IntegerDivisionLeavesOtherOperandsUncast([IncludeDataSources(TestProvName.AllSqlServer2022, TestProvName.PostgreSQL16)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalStoredIntegerData);
+
+			var casted = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql((long)t.X / 2));
+
+			var castedSql = casted
+				.ToSqlQuery()
+				.Sql;
+
+			AssertQuery(casted);
+
+			var castOnlySql = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql((long)t.X))
+				.ToSqlQuery()
+				.Sql;
+
+			CountCasts(castedSql)
+				.ShouldBe(CountCasts(castOnlySql), castedSql);
+
+			CountCasts(castOnlySql)
+				.ShouldBe(1, castOnlySql);
+
+			var condition = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql((t.X > 5 ? 1 : 2) / 2));
+
+			var conditionSql = condition
+				.ToSqlQuery()
+				.Sql;
+
+			AssertQuery(condition);
+			CountCasts(conditionSql)
+				.ShouldBe(0, conditionSql);
+
+			var counted = tb
+				.GroupBy(t => t.X2)
+				.OrderBy(g => g.Key)
+				.Select(g => Sql.AsSql(g.Count(t => t.X > 0) / 2));
+
+			var countedSql = counted
+				.ToSqlQuery()
+				.Sql;
+
+			AssertQuery(counted);
+			CountCasts(countedSql)
+				.ShouldBe(0, countedSql);
+
+			static int CountCasts(string sql)
+				=> sql.Split(["CAST("], StringSplitOptions.None).Length + sql.Split(["::"], StringSplitOptions.None).Length - 2;
+		}
+
+		// a decimal division nested in another: the inner one is already a REAL division on SQLite, so its result is not
+		// cast again
+		[Test]
+		public void NestedDecimalDivisionIsCastOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((decimal)p.ID / 10 / 2));
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			AssertQueryWithinDelta(query);
+
+			sql
+				.Split(["AS Float"], StringSplitOptions.None)
+				.Length
+				.ShouldBe(2, sql);
+		}
+
+		// TimeOfDay divides integer nanoseconds by 100 in a division typed as a float: no integer division, so the
+		// ClickHouse / stays / and gains no intDiv
+		[Test]
+		public void FractionalDivisionOfIntegerOperandsStaysDivision([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.DateTimeValue.TimeOfDay));
+
+			AssertQuery(query);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("/ 100", Case.Sensitive, sql);
+			sql.ShouldNotContain("intDiv", Case.Insensitive, sql);
+		}
+
 		// Access evaluates ^ before every other arithmetic operator, negation included, so a product, a sum, a difference or
 		// a negation as its operand needs its own parentheses.
 		[Test]

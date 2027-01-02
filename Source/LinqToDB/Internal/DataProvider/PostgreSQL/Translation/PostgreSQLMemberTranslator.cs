@@ -448,6 +448,8 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase
 		{
+			protected override bool CoalesceRefusesEmptyText(Type itemType) => true;
+
 			public override ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
 			{
 				return TranslateRightAsSubstring(translationContext, methodCall);

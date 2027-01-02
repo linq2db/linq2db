@@ -44,6 +44,9 @@ namespace LinqToDB.Internal.SqlProvider
 		// DeferPredicateReduce as it was before Visit reset it for the element being visited; read by VisitReplacement.
 		bool _enclosingDeferPredicateReduce;
 
+		// The column of a scalar sub-query that VisitSqlCastExpression casts, and the cast.
+		(SqlColumn column, SqlCastExpression cast)? _columnCast;
+
 		protected DataOptions       DataOptions       { get; private set; } = default!;
 		protected EvaluationContext EvaluationContext { get; private set; } = default!;
 		protected MappingSchema     MappingSchema     { get; private set; } = default!;
@@ -116,6 +119,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// instance is shared and pooled, so an exception unwinding out of that scope would latch `true` for every later
 			// query on it, silently suppressing the IS NULL constant fold. Cleanup is the "reset to initial state" contract.
 			_doNotOptimizeNulls = default;
+			_columnCast         = default;
 		}
 
 		[return: NotNullIfNotNull(nameof(element))]
@@ -1605,33 +1609,53 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 				}
 			}
 
-			if (element.Expression is not SelectQuery { Select.Columns: [{ Expression: var columnExpression }] } selectQuery)
+			// The cast stays around a set operation: in the column it would cast the first branch only. It also stays around a
+			// sorted DISTINCT: the sort key has to be the selected expression.
+			if (element.Expression is not SelectQuery { HasSetOperators: false, Select.Columns: [var column] } selectQuery
+				|| SelectsFromSortedDistinct(column))
+			{
 				return base.VisitSqlCastExpression(element);
+			}
 
-			var newExpression = (ISqlExpression)Visit(new SqlCastExpression(columnExpression, element.ToType, element.FromType, isMandatory: element.IsMandatory));
+			var columnCast = new SqlCastExpression(column.Expression, element.ToType, element.FromType, isMandatory: element.IsMandatory);
 
 			if (GetVisitMode(selectQuery) == VisitMode.Modify)
 			{
-				selectQuery.Select.Columns[0].Expression = newExpression;
+				column.Expression = (ISqlExpression)Visit(columnCast);
 
 				return selectQuery;
 			}
-			else
+
+			// already transformed for another reference to it: its column is not visited again
+			if (GetReplacement(selectQuery, out _))
+				return base.VisitSqlCastExpression(element);
+
+			// Cast by VisitSqlColumnExpression. Not registered as a replacement of the column's expression: that can be a field
+			// the rest of the statement reads too, and the cast contains it, so the map would make the cast its own operand.
+			var saveColumnCast = _columnCast;
+			_columnCast        = (column, columnCast);
+			var query          = VisitSqlQuery(selectQuery);
+			_columnCast        = saveColumnCast;
+
+			// sub-queries are not visited: the cast stays around it
+			return ReferenceEquals(query, selectQuery) ? base.VisitSqlCastExpression(element) : query;
+		}
+
+		// Looks below the wrappers of a row limit too (Oracle's ROWNUM): a remote server optimizes the query again with them.
+		static bool SelectsFromSortedDistinct(SqlColumn column)
+		{
+			for (var current = column; current != null; current = current.Expression as SqlColumn)
 			{
-				NotifyReplaced(newExpression, columnExpression);
-
-				// newExpression was built from columnExpression, so it CONTAINS it. The mapping above rewrites every
-				// columnExpression to newExpression — including the one nested inside newExpression, which would make
-				// newExpression its own descendant (an AST cycle). Under the old two-visitor design the optimizer and the
-				// convert held separate replacement maps, so this rewrite never reached the convert-produced innards of
-				// newExpression; the merged single-map visitor needs the guard made explicit. Mark newExpression terminal so
-				// the map is not re-applied inside it — it was already fully visited when built above.
-				NotifyReplaced(newExpression, newExpression);
-
-				var query = VisitSqlQuery(selectQuery);
-
-				return query;
+				if (current.Parent is { Select.IsDistinct: true, OrderBy.IsEmpty: false })
+					return true;
 			}
+
+			return false;
+		}
+
+		protected override ISqlExpression VisitSqlColumnExpression(SqlColumn column, ISqlExpression expression)
+		{
+			return base.VisitSqlColumnExpression(column, _columnCast is var (castColumn, cast) && ReferenceEquals(castColumn, column) ? cast : expression);
 		}
 
 		// A cast pair folds back to its operand only when the round trip keeps every value: (double)(int)x truncates. An unknown

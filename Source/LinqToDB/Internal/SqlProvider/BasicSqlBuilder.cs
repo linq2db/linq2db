@@ -4383,7 +4383,8 @@ namespace LinqToDB.Internal.SqlProvider
 		protected virtual void BuildTypedExpression(DbDataType dataType, ISqlExpression value)
 		{
 			StringBuilder.Append("CAST(");
-			BuildExpression(value);
+			// a sub-query needs brackets of its own here
+			BuildExpression(value, true, false);
 			StringBuilder.Append(" AS ");
 			BuildDataType(dataType, false, value.CanBeNullable(NullabilityContext));
 			StringBuilder.Append(')');
@@ -4555,7 +4556,22 @@ namespace LinqToDB.Internal.SqlProvider
 			};
 
 			StringBuilder.Append(opText);
-			BuildExpression(GetPrecedence(expr), expr.Expr);
+
+			if (op != SqlUnaryOperation.BitwiseNegation)
+			{
+				BuildExpression(GetPrecedence(expr), expr.Expr);
+				return;
+			}
+
+			var operandStart = StringBuilder.Length;
+
+			// the operand of ~ is grouped as a unary operand: its node keeps the low Bitwise precedence, which parenthesises
+			// ~x as an operand (PostgreSQL parses a prefix ~ below + and -)
+			BuildExpression(Precedence.Unary, expr.Expr);
+
+			// PostgreSQL and DuckDB read "~-" as one operator, whether the minus is an operator's or a literal's
+			if (operandStart < StringBuilder.Length && StringBuilder[operandStart] == '-')
+				StringBuilder.Insert(operandStart, '(').Append(')');
 		}
 
 		#endregion

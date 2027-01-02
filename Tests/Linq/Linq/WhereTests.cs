@@ -340,12 +340,583 @@ namespace Tests.Linq
 			AssertQuery(notRightOfOr);
 		}
 
-		[ActiveIssue(6340, Configurations = [TestProvName.AllSQLite, TestProvName.AllSqlCe, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "! -2 <> 2",
-			Details = "~(ID & 3) renders without parentheses as ~ID & 3; measured on SQLite, SqlCe, DuckDB, MySqlConnector 8.0, PostgreSQL 18, SQL Server 2022, Sybase.Managed.")]
-		[ActiveIssue(6340, Configuration = TestProvName.AllOracle, ErrorMessage = "! -3 <> -1",
-			Details = "The Oracle lowering of ~(ID + 1) to -1 - x drops the operand grouping and renders -1 - ID + 1; measured on Oracle 11 Managed.")]
-		[ActiveIssue(6662, Configuration = TestProvName.AllYdb, ErrorMessage = "Arithmetic operation resulted in an overflow",
-			Details = "~ is computed over a cast to the unsigned type and not cast back, so a negative result overflows on read; measured on YDB")]
+		// a signed C# bitwise result is signed: MySQL and YDB compute the operators unsigned, so a negative operand or
+		// result must not come back as a large positive number (or as NULL, for a negative YDB operand)
+		[Test]
+		public void SignedBitwiseResults([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var not = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~p.ID));
+
+			AssertQuery(not);
+
+			var notWide = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(long)p.ID));
+
+			AssertQuery(notWide);
+
+			var notShort = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~p.SmallIntValue));
+
+			AssertQuery(notShort);
+
+			var orNegative = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.ID | -5));
+
+			AssertQuery(orNegative);
+
+			var xorNegativeWide = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((long)p.ID ^ -6L));
+
+			AssertQuery(xorNegativeWide);
+
+			var andNegativeNullable = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((int?)p.ID & -3));
+
+			AssertQuery(andNegativeNullable);
+
+			var andThenSubtract = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID & 6) - 10));
+
+			AssertQuery(andThenSubtract);
+
+			var negatedAnd = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(-(p.ID & 6)));
+
+			AssertQuery(negatedAnd);
+
+			var notNegative = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID - 10)));
+
+			AssertQuery(notNegative);
+
+			var notNegativeWide = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~((long)p.ID - 10)));
+
+			AssertQuery(notNegativeWide);
+
+			var notThenSubtract = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~p.ID - 10));
+
+			AssertQuery(notThenSubtract);
+		}
+
+		// T-SQL puts & | ^ at the additive level, so the subtraction operand needs its own parentheses there
+		[ActiveIssue(5527, Configurations = [ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "! 1 <> -9",
+			Details = "T-SQL puts & | ^ at the additive level; the per-node precedence writes x & y - 10")]
+		[Test]
+		public void BitwiseOverSubtractionKeepsGrouping([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((long)p.ID & (p.ID - 10)));
+
+			AssertQuery(query);
+		}
+
+		enum UIntFlags : uint
+		{
+			None = 0,
+			High = 0x80000000,
+		}
+
+		// ~ on a 32-bit unsigned value: providers without unsigned types compute it in a wider signed type, so the result
+		// came back negative and overflowed the uint on read
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer")]
+		[Test]
+		public void UnsignedNegationResults([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var not = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(uint)p.ID));
+
+			AssertQuery(not);
+
+			var notEnum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(UIntFlags)p.ID));
+
+			AssertQuery(notEnum);
+		}
+
+		// the rewritten ~ is an operand of & and |, which T-SQL groups at the additive level
+		[Test]
+		public void UnsignedNegationUnderAnd([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var andNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID & ~(uint)(p.ID + 4)));
+
+			AssertQuery(andNot);
+		}
+
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer, which | keeps negative")]
+		[Test]
+		public void UnsignedNegationUnderOr([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var orNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID | ~(uint)(p.ID + 4)));
+
+			AssertQuery(orNot);
+		}
+
+		sealed class UnsignedColumnTable
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public uint U  { get; set; }
+		}
+
+		static readonly UnsignedColumnTable[] UnsignedColumnData =
+		[
+			new() { Id = 1, U = 5 },
+			new() { Id = 2, U = 2147483655 },
+		];
+
+		// a uint literal above int.MaxValue under & | ^: the literal took the Int32 type of the column the other operand
+		// converts, and T-SQL types a bare literal of that size as numeric
+		[ActiveIssue(6469, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "Data type mismatch in criteria expression",
+			Details = "Access has no 64-bit integer to hold a uint above int.MaxValue")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedMdb], ErrorMessage = "Cannot raise this database to version",
+			Details = "a Jet MDB has no 64-bit integer to hold a uint above int.MaxValue")]
+		[Test]
+		public void UnsignedLiteralBitwiseResults([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var and = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID & 4294967289u));
+
+			AssertQuery(and);
+
+			var or = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID | 2147483649u));
+
+			AssertQuery(or);
+
+			var xor = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID ^ 4294967295u));
+
+			AssertQuery(xor);
+
+			var andEnum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((UIntFlags)p.ID & UIntFlags.High));
+
+			AssertQuery(andEnum);
+
+			using var tb = db.CreateLocalTable(UnsignedColumnData);
+
+			var andColumn = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.U & 4294967289u));
+
+			AssertQuery(andColumn);
+		}
+
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite, TestProvName.AllInformix, ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "no type of the provider holds 2^64 - 1 exactly: SQLite REAL, Informix floating DECIMAL, a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "Access has no 64-bit integer: ~ is -1 - x in a 32-bit signed integer")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AllAccessOdbc], ErrorMessage = "! 18446744073709551614 <> 4294967294",
+			Details = "Access has no 64-bit integer; through ODBC the 32-bit result reads back as a wrong value")]
+		[Test]
+		public void UnsignedLongNegationResults([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(ulong)p.ID));
+
+			AssertQuery(query);
+		}
+
+		// ~ under & and |: only the bits have to be right, so a provider that cannot return a ulong ~ still can compute this
+		[ActiveIssue(6468, Configurations = [TestProvName.AllPostgreSQL], ErrorMessage = "operator does not exist: ~ numeric", Details = "ulong is stored as NUMERIC")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSqlServer],  ErrorMessage = "Operand data type decimal is invalid", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSybase],     ErrorMessage = "Invalid operator for datatype", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [ProviderName.SqlCe],         ErrorMessage = "The data type is not valid for the arithmetic operation", Details = "ulong is stored as NUMERIC")]
+		[Test]
+		public void UnsignedLongNegationUnderBitwiseOperators([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var andNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)(p.ID + 4) & ~(ulong)p.ID));
+
+			AssertQuery(andNot);
+
+			var orNot = db.Types
+				.OrderBy(p => p.ID)
+#pragma warning disable CS0675 // Bitwise-or operator used on a sign-extended operand
+				.Select(p => Sql.AsSql(((ulong)(p.ID + 4) | ~(ulong)p.ID) & 15));
+#pragma warning restore CS0675
+
+			AssertQuery(orNot);
+
+			var andNotInWhere = db.Types
+				.Where(p => ((ulong)(p.ID + 4) & ~(ulong)p.ID) == 4)
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID);
+
+			AssertQuery(andNotInWhere);
+		}
+
+		// the ~ is a column of the sub-query, so it is the unsigned value there and not only its bits (DuckDB, whose ulong is
+		// a native type, is the control)
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite], ErrorMessage = "! 4 <> 5", Details = "2^64 - 1 - x is a REAL, which & clamps to 2^63 - 1")]
+		[Test]
+		public void UnsignedLongNegationOfSubQueryColumnUnderBitwiseOperator([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.Select(p => new { p.ID, Not = ~(ulong)p.ID })
+				.OrderBy(p => p.ID)
+				.Take(20)
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)(p.ID + 4) & p.Not));
+
+			AssertQuery(query);
+		}
+
+		sealed class SignedStoredUnsignedTable
+		{
+			[PrimaryKey]                        public int   Id { get; set; }
+			[Column(DataType = DataType.Int64)] public ulong A  { get; set; }
+			[Column(DataType = DataType.Int64)] public ulong B  { get; set; }
+		}
+
+		static readonly SignedStoredUnsignedTable[] SignedStoredUnsignedData =
+		[
+			new() { Id = 1, A = 5, B = 1 },
+			new() { Id = 2, A = 6, B = 4 },
+			new() { Id = 3, A = 9, B = 0 },
+		];
+
+		// a ulong member stored as a signed 64-bit integer has bitwise operators where a decimal one has none (native Access and
+		// a Jet MDB cannot create the table)
+		[Test]
+		public void UnsignedLongNegationOverSignedStorage([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var andNot = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(andNot);
+
+			var andNotInWhere = tb
+				.Where(t => (t.A & ~t.B) == 2)
+				.OrderBy(t => t.Id)
+				.Select(t => t.Id);
+
+			AssertQuery(andNotInWhere);
+
+			var andNotOfSum = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~(t.B + 1)));
+
+			AssertQuery(andNotOfSum);
+
+			var andNotOfColumn = tb
+				.Select(t => new { t.Id, t.A, t.B })
+				.Take(10)
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(andNotOfColumn);
+
+			var andNotOfNullable = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~(ulong?)t.B));
+
+			AssertQuery(andNotOfNullable);
+		}
+
+		[Table("SignedStoredUnsignedTable")]
+		sealed class UndeclaredSignedStoredUnsignedTable
+		{
+			[PrimaryKey] public int   Id { get; set; }
+			[Column]     public ulong A  { get; set; }
+			[Column]     public ulong B  { get; set; }
+		}
+
+		// the column is a signed 64-bit integer, but the mapping doesn't say so (the providers whose bitwise operators reject
+		// the decimal a ulong is mapped to; SQLite is the control)
+		[Test]
+		public void UnsignedLongNegationOverUndeclaredSignedStorage([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSybase, ProviderName.SqlCe, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<SignedStoredUnsignedSource>(
+			[
+				new() { Id = 1, A = 5, B = 1 },
+				new() { Id = 2, A = 6, B = 4 },
+				new() { Id = 3, A = 9, B = 0 },
+			]);
+
+			var query = db.GetTable<UndeclaredSignedStoredUnsignedTable>()
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.A & ~t.B));
+
+			AssertQuery(query);
+		}
+
+		// a ~ that no bitwise operator takes is the unsigned value itself, also over a signed storage
+		[ActiveIssue(5973, Configurations = [TestProvName.AllSQLite, ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "no type of the provider holds 2^64 - 1 exactly: SQLite REAL, a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedAccdb], ErrorMessage = "Arithmetic operation resulted in an overflow",
+			Details = "~ is -1 - x in a signed integer")]
+		[Test]
+		// native Access and a Jet MDB have no 64-bit integer column
+		public void BareUnsignedLongNegationOverSignedStorage([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var not = tb
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(~t.B));
+
+			AssertQuery(not);
+		}
+
+		// computed as a signed value, every ~ is below 100 and all three rows come back
+		[ActiveIssue(5973, Configurations = [ProviderName.Firebird25, ProviderName.Firebird3], ErrorMessage = "Expected and result lists are different",
+			Details = "BIN_NOT is a signed 64-bit integer in Firebird before 4")]
+		[ActiveIssue(6469, Configurations = [TestProvName.AccessLibRedAccdb], ErrorMessage = "Expected and result lists are different",
+			Details = "~ is -1 - x in a signed integer")]
+		[Test]
+		// native Access and a Jet MDB have no 64-bit integer column
+		public void BareUnsignedLongNegationOverSignedStorageInPredicate([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(SignedStoredUnsignedData);
+
+			var query = tb
+				.Where(t => ~t.B < 100 || t.Id == 2)
+				.Select(t => t.Id);
+
+			AssertQuery(query);
+		}
+
+		[Table("SignedStoredUnsignedTable")]
+		sealed class SignedStoredUnsignedSource
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public long A  { get; set; }
+			[Column]     public long B  { get; set; }
+		}
+
+		// YDB converts a negative number to an unsigned type as NULL and DuckDB refuses to: a value above long.MaxValue, stored
+		// as a negative one, has to be reinterpreted (ClickHouse, the third one with unsigned types, keeps its bits)
+		[Test]
+		public void UnsignedLongNegationOverNegativeSignedStorage([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<SignedStoredUnsignedSource>([new() { Id = 1, A = -1, B = -5 }]);
+
+			var query = db.GetTable<SignedStoredUnsignedTable>()
+				.Select(t => new
+				{
+					Not    = Sql.AsSql(~t.B),
+					AndNot = Sql.AsSql(t.A & ~t.B),
+				});
+
+			var row = query.Single();
+
+			row.Not.ShouldBe(4UL);
+			row.AndNot.ShouldBe(4UL);
+		}
+
+		[Table("SignedStoredUnsignedInt")]
+		sealed class SignedStoredUnsignedInt
+		{
+			[PrimaryKey]                        public int  Id { get; set; }
+			[Column(DataType = DataType.Int32)] public uint A  { get; set; }
+		}
+
+		[Table("SignedStoredUnsignedInt")]
+		sealed class SignedStoredUnsignedIntSource
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column]     public int A  { get; set; }
+		}
+
+		// the same for a uint member stored as a signed 32-bit integer; the positive value is the one whose signed ~ is negative
+		[Test]
+		public void UnsignedNegationOverSignedStorage([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<SignedStoredUnsignedIntSource>([new() { Id = 1, A = -5 }, new() { Id = 2, A = 5 }]);
+
+			var rows = db.GetTable<SignedStoredUnsignedInt>()
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					Not      = Sql.AsSql(~t.A),
+					NotOfSum = Sql.AsSql(~(t.A + 1)),
+					AndOfSum = Sql.AsSql((t.A + 1) & 4294967280U),
+				})
+				.ToArray();
+
+			rows[0].Not.ShouldBe(4U);
+			rows[0].NotOfSum.ShouldBe(3U);
+			rows[0].AndOfSum.ShouldBe(4294967280U);
+			rows[1].Not.ShouldBe(4294967290U);
+			rows[1].NotOfSum.ShouldBe(4294967289U);
+			rows[1].AndOfSum.ShouldBe(0U);
+		}
+
+		[Table("DecimalStoredUnsignedInt")]
+		sealed class DecimalStoredUnsignedInt
+		{
+			[PrimaryKey]                                                     public int  Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public uint A  { get; set; }
+		}
+
+		// seeds the table: a provider can refuse to write a uint value to a decimal parameter
+		[Table("DecimalStoredUnsignedInt")]
+		sealed class DecimalStoredUnsignedIntSource
+		{
+			[PrimaryKey]                                                     public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public decimal A  { get; set; }
+		}
+
+		// a uint member stored as a DECIMAL has no ~ until it is cast to an integer (providers whose ~ rejects a DECIMAL;
+		// SQLite is the control)
+		[Test]
+		public void UnsignedNegationOverDecimalStorage([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllPostgreSQL, TestProvName.AllSybase, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<DecimalStoredUnsignedIntSource>(
+			[
+				new() { Id = 1, A = 5           },
+				new() { Id = 2, A = 4294967290m },
+			]);
+
+			var query = db.GetTable<DecimalStoredUnsignedInt>()
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(~t.A));
+
+			AssertQuery(query);
+		}
+
+		// T-SQL types a literal above int.MaxValue as numeric, and the sum with it, which ~ rejects (PostgreSQL and SQLite,
+		// whose literal is a 64-bit integer, are the control)
+		[Test]
+		public void UnsignedNegationOfLargeLiteralSum([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~((uint)p.ID + 3000000000u)));
+
+			AssertQuery(query);
+		}
+
+		// (uint)-9 is 4294967287: its ~ is 8, whatever wider type the server holds the -9 in (the uint cast of DuckDB and
+		// YDB rejects a negative value)
+		[Test]
+		public void UnsignedNegationOfNegativeValue([DataSources(TestProvName.AllDuckDB, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var not = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(uint)(p.ID - 20)));
+
+			AssertQuery(not);
+
+			var andNot = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((uint)p.ID & ~(uint)(p.ID - 20)));
+
+			AssertQuery(andNot);
+		}
+
+		// ulong & | ^ over a ulong-converted column: the literal must reach YDB typed Uint64
+		[ActiveIssue(6468, Configurations = [TestProvName.AllPostgreSQL], ErrorMessage = "operator does not exist: numeric & integer", Details = "ulong is stored as NUMERIC")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSqlServer],  ErrorMessage = "The data types decimal and int are incompatible", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [TestProvName.AllSybase],     ErrorMessage = "Invalid operator for datatype", Details = "ulong is stored as DECIMAL")]
+		[ActiveIssue(6468, Configurations = [ProviderName.SqlCe],         ErrorMessage = "Bit operators (&,|,^,~) are not supported", Details = "ulong is stored as NUMERIC")]
+		[Test]
+		public void UnsignedLongBitwiseWithLiteral([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var and = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)p.ID & 6UL));
+
+			AssertQuery(and);
+
+			var or = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)p.ID | 6UL));
+
+			AssertQuery(or);
+
+			var xor = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((ulong)p.ID ^ 6UL));
+
+			AssertQuery(xor);
+		}
+
+		// one CAST(... AS SIGNED) per operator: a cast that matched its own output again would nest without end
+		[Test]
+		public void SignedBitwiseIsCastOncePerOperator([IncludeDataSources(TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(p.ID | -5) & 7));
+
+			AssertQuery(query);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql
+				.Split(["CAST("], StringSplitOptions.None)
+				.Length
+				.ShouldBe(4, sql);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6340")]
 		public void BitwiseNotOverCompoundOperandKeepsGrouping([DataSources(true)] string context)
 		{
@@ -362,6 +933,13 @@ namespace Tests.Linq
 				.Select(p => Sql.AsSql(~(p.ID + 1)));
 
 			AssertQuery(notOfSum);
+
+			// PostgreSQL and DuckDB read "~-" as one operator
+			var notOfNegation = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(~(-p.ID)));
+
+			AssertQuery(notOfNegation);
 		}
 
 		[Test]

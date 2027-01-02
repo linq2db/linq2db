@@ -9,6 +9,7 @@ using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -368,6 +369,20 @@ namespace Tests.Linq
 			[Column    ] public float    S  { get; set; }
 			[Column    ] public double   F  { get; set; }
 			[Column    ] public DateTime D  { get; set; }
+		}
+
+		// the cast stays around the sub-query, because its sort key has to be the selected expression, so the sub-query needs
+		// brackets inside CAST( and ClickHouse's toInt16(
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[Test]
+		public void CastOfSortedDistinctSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => p.ParentID == (short)db.Child.Select(c => c.ParentID).Distinct().OrderByDescending(id => id).First());
+
+			AssertQuery(query);
 		}
 
 		// A pair of casts folds only when the round trip loses nothing. The assertions read CAST text, which SQLite renders for

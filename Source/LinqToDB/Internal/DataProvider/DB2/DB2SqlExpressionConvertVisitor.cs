@@ -15,6 +15,7 @@ namespace LinqToDB.Internal.DataProvider.DB2
 
 		protected override bool SupportsNullInColumn             => false;
 		protected override bool ConcatRequiresExplicitStringCast => false;
+		protected override bool HasDecimalBitwiseOperators       => true;
 
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;

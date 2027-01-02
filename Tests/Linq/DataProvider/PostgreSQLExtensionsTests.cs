@@ -289,6 +289,24 @@ namespace Tests.DataProvider
 			var result = query.ToArray();
 		}
 
+		// || and the containment operators have the same precedence in PostgreSQL, so || needs its brackets
+		[Test]
+		public void ConcatArraysInPredicate([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SampleClass.Seed());
+
+			var all = table.Count();
+
+			table
+				.Count(t => Sql.Ext.PostgreSQL().Contains(Sql.Ext.PostgreSQL().ConcatArrays(t.StrArray, t.StrArray), t.StrArray))
+				.ShouldBe(all);
+
+			table
+				.Count(t => Sql.Ext.PostgreSQL().ContainedBy(t.StrArray, Sql.Ext.PostgreSQL().ConcatArrays(t.StrArray, t.StrArray)))
+				.ShouldBe(all);
+		}
+
 		[ActiveIssue(4562, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.",
 			Details = "Sql.Ext.PostgreSQL().Overlaps is not translated, as #4562 reports.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4562")]

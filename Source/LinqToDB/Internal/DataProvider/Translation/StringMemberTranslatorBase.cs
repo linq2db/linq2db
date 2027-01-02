@@ -9,6 +9,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 
@@ -686,10 +687,14 @@ namespace LinqToDB.Internal.DataProvider.Translation
 								: info.Argument(0)!;
 							var dataType  = factory.GetDbDataType(info.Values[0]);
 
+							// the result is text whatever the first item is: string.Join(sep, object[]) can start with a number,
+							// whose type would have the reader parse the joined text
+							if (dataType.SystemType.ToUnderlying() != typeof(string))
+								dataType = factory.GetDbDataType(typeof(string));
+
 							if (info.Values is [var singleValue])
 							{
-								singleValue = isNullableResult && !nullValuesAsEmptyString ? singleValue : factory.Coalesce(singleValue, factory.Value(dataType, string.Empty));
-								composer.SetResult(singleValue);
+								composer.SetResult(BuildSingleItem(info, singleValue, dataType, nullAsEmptyString: !isNullableResult || nullValuesAsEmptyString));
 								return;
 							}
 
@@ -700,7 +705,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 							}
 
 							var items = !info.IsNullFiltered && nullValuesAsEmptyString
-								? values.Select(i => factory.Coalesce(i, factory.Value(factory.GetDbDataType(i), ""))).ToArray()
+								? values.Select(i => factory.Coalesce(i, factory.Value(GetTextType(factory, i), ""))).ToArray()
 								: values;
 
 							ISqlExpression result;
@@ -822,15 +827,22 @@ namespace LinqToDB.Internal.DataProvider.Translation
 								}
 							}
 
+							// as in ConfigureConcatWs: the result is text whatever the first item is; an item stored as text keeps
+							// its character set
+							if (dataType.SystemType.ToUnderlying() != typeof(string))
+							{
+								var textType = factory.GetDbDataType(typeof(string));
+
+								dataType = dataType.IsTextType() ? textType.WithDataType(dataType.DataType) : textType;
+							}
+
 							var separator = withoutSeparator
 								? factory.Value(dataType, string.Empty)
 								: info.Argument(0)!;
 
 							if (info.Values.Length == 1)
 							{
-								var singleValue = info.Values[0];
-								singleValue = isNullResult || !wrapByCoalesce ? singleValue : factory.Coalesce(singleValue, factory.Value(dataType, string.Empty));
-								composer.SetResult(singleValue);
+								composer.SetResult(BuildSingleItem(info, info.Values[0], dataType, nullAsEmptyString: !isNullResult && wrapByCoalesce));
 								return;
 							}
 
@@ -884,6 +896,80 @@ namespace LinqToDB.Internal.DataProvider.Translation
 							}
 						});
 				});
+		}
+
+		/// <summary>
+		/// The type of the <c>''</c> beside an item: the item's own when it is a string, otherwise text. The convert step
+		/// casts a non-text item to text when the <c>''</c> is typed as text.
+		/// </summary>
+		static DbDataType GetTextType(ISqlExpressionFactory factory, ISqlExpression item)
+		{
+			var type = factory.GetDbDataType(item);
+
+			return type.SystemType.ToUnderlying() == typeof(string) ? type : factory.GetDbDataType(typeof(string));
+		}
+
+		/// <summary>
+		/// Whether the server refuses <c>COALESCE(item, '')</c> for an item of this non-text type even when the item has a
+		/// value.
+		/// </summary>
+		protected virtual bool CoalesceRefusesEmptyText(Type itemType) => false;
+
+		/// <summary>
+		/// The only item of a join. It is read as its own type and formatted on the client, which is exact, while the server
+		/// formats a <see langword="double"/>, a <see langword="bool"/> or a <see cref="Guid"/> in its own way. But the
+		/// <c>''</c> of a <c>NULL</c> item can't be read as a number, so a nullable integer, whose text is the same
+		/// everywhere, is cast to text. So is every nullable value that <see cref="CoalesceRefusesEmptyText"/> names.
+		/// </summary>
+		ISqlExpression BuildSingleItem(AggregateFunctionBuilder.AggregateBuildInfo info, ISqlExpression item, DbDataType textType, bool nullAsEmptyString)
+		{
+			if (!nullAsEmptyString)
+				return item;
+
+			var factory  = info.Factory;
+			var itemType = factory.GetDbDataType(item);
+
+			if (itemType.SystemType.ToUnderlying() == typeof(string))
+				return factory.Coalesce(item, factory.Value(textType, string.Empty));
+
+			if (IsCastToText(item, itemType, NullabilityContext.GetContext(info.SelectQuery)))
+				return factory.Coalesce(factory.Cast(CastStoredFraction(factory, item, itemType), textType, true), factory.Value(textType, string.Empty));
+
+			return factory.Coalesce(item, factory.Value(itemType, string.Empty));
+		}
+
+		/// <summary>
+		/// An integer stored as <c>DECIMAL</c> or <c>FLOAT</c>, cast to its integer type: the server writes the stored type
+		/// with a fraction, <c>5.0</c> for 5.
+		/// </summary>
+		static ISqlExpression CastStoredFraction(ISqlExpressionFactory factory, ISqlExpression item, DbDataType itemType)
+		{
+			var type = itemType.SystemType.UnwrapNullableType();
+
+			if (type == typeof(ulong) || !type.IsIntegerType || !ReadsFractionalStorage(item))
+				return item;
+
+			// the server's type for sbyte can be unsigned
+			return factory.Cast(item, factory.GetDbDataType(type == typeof(sbyte) ? typeof(short) : type), true);
+		}
+
+		static bool ReadsFractionalStorage(ISqlExpression item)
+		{
+			return SqlExpressionConvertVisitor.ReadsStorage(item, static type => type.Scale != 0 && SqlExpressionConvertVisitor.IsNonIntegerStorage(type));
+		}
+
+		bool IsCastToText(ISqlExpression item, DbDataType itemType, NullabilityContext nullability)
+		{
+			var type = itemType.SystemType.UnwrapNullableType();
+
+			// several servers write the type of a ulong as a plain DECIMAL, which is too narrow for the cast in CastStoredFraction
+			return ((type.IsIntegerType && (type != typeof(ulong) || !ReadsFractionalStorage(item))) || CoalesceRefusesEmptyText(type))
+				&& type.IsValueType
+				&& !itemType.IsTextType()
+				// the stored value of these is not the text that C# gives
+				&& !type.IsEnum
+				&& QueryHelper.GetColumnDescriptor(item) is not ({ ValueConverter: not null } or { DurationUnit: not null })
+				&& item.CanBeNullable(nullability);
 		}
 
 		protected virtual Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString,
