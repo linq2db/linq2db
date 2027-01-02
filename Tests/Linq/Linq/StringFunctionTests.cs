@@ -1776,7 +1776,7 @@ namespace Tests.Linq
 
 			var query = db.Person
 				.OrderBy(p => p.ID)
-				.Select(p => Sql.AsSql(Sql.CharIndex("o", p.FirstName, 1) * 2));
+				.Select(p => Sql.AsSql(Sql.CharIndex("o", p.FirstName, 2) * 2));
 
 			AssertQuery(query);
 		}
@@ -1866,7 +1866,7 @@ namespace Tests.Linq
 
 			// a NULL string is not a missing match
 			var missingFiltered = db.Person
-				.Where(p => Sql.CharIndex("o", p.MiddleName) == 0)
+				.Where(p => Sql.CharIndex("x", p.MiddleName) == 0)
 				.OrderBy(p => p.ID)
 				.Select(p => p.ID);
 
@@ -1898,19 +1898,19 @@ namespace Tests.Linq
 
 			var nullStart = db.Person
 				.OrderBy(p => p.ID)
-				.Select(p => Sql.AsSql(Sql.CharIndex("o", p.FirstName, p.MiddleName == null ? null : 1)));
+				.Select(p => Sql.AsSql(Sql.CharIndex("o", p.FirstName, p.MiddleName == null ? null : 2)));
 
 			AssertQuery(nullStart);
 
 			// the result is declared nullable: a NULL start is a NULL result a filter can see
 			var nullStartFiltered = db.Person
-				.Where(p => Sql.CharIndex("o", p.FirstName, p.MiddleName == null ? null : 1) == null)
+				.Where(p => Sql.CharIndex("o", p.FirstName, p.MiddleName == null ? null : 2) == null)
 				.OrderBy(p => p.ID)
 				.Select(p => p.ID);
 
 			AssertQuery(nullStartFiltered);
 
-			int? start = 1;
+			int? start = 2;
 
 			var parameterStart = db.Person
 				.OrderBy(p => p.ID)
@@ -2058,14 +2058,33 @@ namespace Tests.Linq
 				.Select(p => Sql.AsSql(p.FirstName.LastIndexOf("x", 1)));
 
 			AssertQuery(query);
+
+			var charQuery = db.Person
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.FirstName.LastIndexOf('x', 1)));
+
+			AssertQuery(charQuery);
+
+			var withinCount = db.Person
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.FirstName.LastIndexOf("x", 1, 2)));
+
+			AssertQuery(withinCount);
+
+			var charWithinCount = db.Person
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(p.FirstName.LastIndexOf('x', 1, 2)));
+
+			AssertQuery(charWithinCount);
 		}
 
 		// a start below 1 searches from the first character
-		[ActiveIssue(6480, Configurations = [TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllOracle, TestProvName.AllYdb, TestProvName.AllSQLite, TestProvName.AllSybase],
+		[ActiveIssue(6480, Configurations = [TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllYdb, TestProvName.AllSQLite, TestProvName.AllSybase],
 			ErrorMessage = "! 1 <> 0", Details = "the start is passed to the server unclamped")]
-		[ActiveIssue(6480, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "Invalid procedure call",                    Details = "InStr refuses a start below 1")]
-		[ActiveIssue(6480, Configurations = [TestProvName.AllAccessLibRed], ErrorMessage = "Invalid procedure call",                    Details = "InStr refuses a start below 1")]
+		[ActiveIssue(6480, Configurations = [TestProvName.AllAccess],      ErrorMessage = "Invalid procedure call",                    Details = "InStr refuses a start below 1")]
 		[ActiveIssue(6480, Configurations = [TestProvName.AllFirebird],    ErrorMessage = "Argument #3 for POSITION must be positive", Details = "POSITION refuses a start below 1")]
+		[ActiveIssue(6480, Configurations = [TestProvName.AllSapHana],     ErrorMessage = "! 2 <> 5",                                  Details = "LOCATE searches from the end for a negative start")]
+		[ActiveIssue(6480, Configurations = [TestProvName.AllClickHouse],  ErrorMessage = "! 2 <> 0",                                  Details = "toUInt32 wraps a negative start")]
 		[ActiveIssue(6480, Configurations = [ProviderName.DB2],            ErrorMessage = "42815",                                     Details = "LOCATE refuses a start below 1")]
 		[Test]
 		public void CharIndexWithStartBelowOne([DataSources] string context)
@@ -2080,7 +2099,7 @@ namespace Tests.Linq
 
 			var negativeStart = db.Person
 				.OrderBy(p => p.ID)
-				.Select(p => Sql.AsSql(Sql.CharIndex("J", p.FirstName, -1)));
+				.Select(p => Sql.AsSql(Sql.CharIndex("e", p.FirstName, -1)));
 
 			AssertQuery(negativeStart);
 		}
