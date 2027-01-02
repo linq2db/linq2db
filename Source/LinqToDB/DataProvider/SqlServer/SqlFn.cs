@@ -3744,7 +3744,7 @@ namespace LinqToDB.DataProvider.SqlServer
 		/// </summary>
 		/// <returns>uniqueidentifier</returns>
 		/// <exception cref="ServerSideOnlyException" />
-		[Sql.Function(ProviderName.SqlServer, "NEWID", ServerSideOnly=true)]
+		[Sql.Function(ProviderName.SqlServer, "NEWID", ServerSideOnly=true, IsPure=false)]
 		public static Guid NewID()
 			=> throw new ServerSideOnlyException(nameof(NewID));
 

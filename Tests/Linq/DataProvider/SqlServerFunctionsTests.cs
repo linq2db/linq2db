@@ -2588,6 +2588,25 @@ namespace Tests.DataProvider
 			Assert.That(result, Is.Not.EqualTo(Guid.Empty));
 		}
 
+		// A constant key is dropped from ORDER BY; this function is not one.
+		[Test]
+		public void NewIDOrderByTest([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderBy(_ => SqlFn.NewID())
+				.Select(p => p.ParentID);
+
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("ORDER BY");
+
+			query
+				.ToArray()
+				.ShouldBe(Parent.Select(p => p.ParentID), ignoreOrder: true);
+		}
+
 		[Test]
 		public void RowCountTest([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{

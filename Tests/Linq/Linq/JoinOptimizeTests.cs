@@ -7,7 +7,9 @@ using System.Linq;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -1094,10 +1096,10 @@ namespace Tests.Linq
 
 		// No column marks a matched row: the source has no non-nullable one, and the comparisons of the OR condition do not
 		// each hold on a matched row. The FROM moves into a subquery with a constant marker; native Access does not NULL-extend
-		// a constant, so there the wrapper is skipped and the column is lifted unguarded, reading the sibling value.
+		// a constant, so there the wrapper is skipped and the column is lifted unguarded, reading the sibling value (#6694).
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6534, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		[ActiveIssue(6694, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
@@ -1117,12 +1119,1158 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// The source projects no non-nullable column, but its table has a key: the key marks a matched row on every database,
+		// where native Access and Oracle 11 read the constant marker of an unmatched row as present (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedSiblingProjectionMarkedByKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in db.Parent
+					.Where(n => n.ParentID * 10 + 1 == c.ChildID)
+					.Select(n => (int?)c.ParentID)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(query);
+
+			var missing =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in db.Parent
+					.Where(n => n.ParentID * 10 + 1 == c.ChildID)
+					.Select(n => new { n.Value1, P = c.ParentID })
+					.DefaultIfEmpty()
+				select new { c.ChildID, Missing = n == null };
+
+			AssertQuery(missing);
+
+			var five = 5;
+
+			var parameter =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in db.Parent
+					.Where(n => n.ParentID * 10 + 1 == c.ChildID)
+					.Select(n => (int?)five)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(parameter);
+		}
+
+		// GrandChild has no non-nullable column: the ON condition's GrandChild.ChildID marks a matched row in place of the
+		// constant marker (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedConstantProjectionReadsNullWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var constant =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => (int?)5)
+					.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(constant);
+
+			var enclosing =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => new { P = p.Value1, G = g.GrandChildID })
+					.DefaultIfEmpty()
+				select new { c.ChildID, v.P, IsNull = v == null };
+
+			AssertQuery(enclosing);
+
+			var withDefault =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => p.Value1)
+					.DefaultIfEmpty(-1)
+				select new { c.ChildID, V = v };
+
+			AssertQuery(withDefault);
+		}
+
+		// Native Access keeps an outer-joined source with an INNER JOIN in a derived table; there the constant marker reads NULL
+		// through the compared GrandChild.ChildID (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedConstantProjectionOverJoinedSource([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				from v in (
+					from g in db.GrandChild
+					join p in db.Parent on g.ParentID equals p.ParentID
+					where g.ChildID == c.ChildID
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantProjectionOverJoinedSource with an OR condition, which marks no matched row. Over Parent the
+		// key marks it; over GrandChild, which has no key, native Access takes the marker from a joined SELECT DISTINCT 1 (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverJoinedSourceWithoutMarker([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keyed =
+				from c in db.Child
+				from v in (
+					from p in db.Parent
+					join ch in db.Child on p.ParentID equals ch.ParentID
+					where p.ParentID * 10 + 1 == c.ChildID || p.ParentID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(keyed);
+
+			var query =
+				from c in db.Child
+				from v in (
+					from g in db.GrandChild
+					join p in db.Parent on g.ParentID equals p.ParentID
+					where g.ChildID == c.ChildID || g.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantProjectionOverJoinedSourceWithoutMarker, where Parent 1 matches a row whose only column read
+		// through the derived table is NULL (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionKeepsMatchedRowWithNullColumns([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var query =
+				from p in db.Parent
+				from v in (
+					from n in t
+					join ch in db.Child on n.A equals (int?)ch.ChildID
+					where n.B == p.ParentID || p.ParentID == 1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(query);
+		}
+
+		// Every row of the body comes with the right side of its RIGHT JOIN, which has no key here, and not always with the left
+		// one: the marker of native Access must not be joined to the left side (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedRightJoinBodyKeepsRowWithoutLeftSide([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var presence =
+				from p in db.Parent
+				from v in db.GrandChild
+					.RightJoin(t, (g, n) => g.ChildID == n.A && g.ParentID == 99, (g, n) => new { n.A, n.B })
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => new { n.A })
+					.DefaultIfEmpty()
+				select new { p.ParentID, Missing = v == null };
+
+			// AssertQuery cannot run RightJoin in memory
+			var expectedPresence =
+				from p in Parent
+				from v in rows
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => new { n.A })
+					.DefaultIfEmpty()
+				select new { p.ParentID, Missing = v == null };
+
+			AreEqual(expectedPresence, presence);
+
+			// the right side has a key, the left one has none
+			var constant =
+				from p in db.Parent
+				from v in db.GrandChild
+					.RightJoin(db.Child, (g, c) => g.ChildID == c.ChildID && g.ParentID == 99, (g, c) => new { c.ParentID })
+					.Where(c => c.ParentID == p.ParentID || p.ParentID == 1)
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			var expectedConstant =
+				from p in Parent
+				from v in Child
+					.Where(c => c.ParentID == p.ParentID || p.ParentID == 1)
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AreEqual(expectedConstant, constant);
+
+			// the column reads the right side
+			var coalesced =
+				from p in db.Parent
+				from v in db.GrandChild
+					.RightJoin(t, (g, n) => g.ChildID == n.A && g.ParentID == 99, (g, n) => new { n.A, n.B })
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => new { V = n.B ?? -1 })
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = (int?)v.V };
+
+			var expectedCoalesced =
+				from p in Parent
+				from v in rows
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => (int?)(n.B ?? -1))
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AreEqual(expectedCoalesced, coalesced);
+		}
+
+		// An OR condition keeps the grouped query a derived table, whose columns are all nullable: native Access reads the
+		// constant through the count of the group (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedGroupedBodyReadsMissingWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var groups =
+				from g in db.GrandChild
+				group g by g.ChildID into gr
+				select new { gr.Key, Max = gr.Max(x => x.GrandChildID) };
+
+			var body =
+				from c in db.Child
+				from g in groups
+					.Where(g => g.Key == c.ChildID || g.Key == -1)
+					.DefaultIfEmpty()
+				select new { c.ChildID, Missing = g == null };
+
+			AssertQuery(body);
+
+			// the grouped query is a source of the body
+			var source =
+				from c in db.Child
+				from v in (
+					from g in groups
+					from ch in db.Child
+						.Where(ch => ch.ChildID == g.Max)
+						.DefaultIfEmpty()
+					where g.Key == c.ChildID || g.Key == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(source);
+		}
+
+		// As OuterJoinedConstantProjectionKeepsMatchedRowWithNullColumns, where no source that every row comes with has a key:
+		// beside a LEFT JOIN, over a limited source and over two sources (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		public void OuterJoinedConstantProjectionOverSourcesWithoutKey([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var leftJoin =
+				from p in db.Parent
+				from v in (
+					from n in t
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == p.ParentID || p.ParentID == 1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(leftJoin);
+
+			var limited =
+				from p in db.Parent
+				from v in (
+					from n in t
+						.OrderBy(n => n.A)
+						.Take(10)
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == p.ParentID || p.ParentID == 1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(limited);
+
+			var twoSources =
+				from p in db.Parent
+				from v in (
+					from n in t
+					from g in db.GrandChild
+					where g.GrandChildID == n.A * 10 + 1 && (n.B == p.ParentID || p.ParentID == 1)
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(twoSources);
+		}
+
+		// The source of the body is a query native Access evaluates before the join: DISTINCT, or an aggregate over the whole
+		// table (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverDistinctOrAggregate([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var distinct =
+				from p in db.Parent
+				from v in (
+					from n in t
+						.Select(n => new { n.A, n.B })
+						.Distinct()
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == p.ParentID || p.ParentID == 1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(distinct);
+
+			var aggregate =
+				from p in db.Parent
+				from v in (
+					from g in t
+						.GroupBy(n => 1)
+						.Select(gr => new { Max = gr.Max(x => x.B) })
+					from ch in db.Child
+						.Where(ch => ch.ChildID == g.Max)
+						.DefaultIfEmpty()
+					where g.Max == p.ParentID || g.Max == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(aggregate);
+		}
+
+		// The source of the body is a set operation, which native Access evaluates before the join (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverSetOperation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var union = db.GrandChild
+				.Where(g => g.ChildID == 11)
+				.Select(g => new { g.ChildID, g.GrandChildID })
+				.Concat(db.GrandChild
+					.Where(g => g.ChildID == 21)
+					.Select(g => new { g.ChildID, g.GrandChildID }));
+
+			var query =
+				from c in db.Child
+				from v in (
+					from u in union
+					from ch in db.Child
+						.Where(ch => ch.ChildID == u.GrandChildID)
+						.DefaultIfEmpty()
+					where u.ChildID == c.ChildID || u.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantProjectionOverSetOperation, with more than two branches: side by side, and one set operation in a
+		// branch of another (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverManySetOperations([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.GrandChild
+				.Where(g => g.ChildID == 11)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var second = db.GrandChild
+				.Where(g => g.ChildID == 21)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var third = db.GrandChild
+				.Where(g => g.ChildID == 22)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var unions = first
+				.Union(second)
+				.Union(third);
+
+			var overUnions =
+				from c in db.Child
+				from v in (
+					from u in unions
+					from ch in db.Child
+						.Where(ch => ch.ChildID == u.GrandChildID)
+						.DefaultIfEmpty()
+					where u.ChildID == c.ChildID || u.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(overUnions);
+
+			var nested = first
+				.Concat(second.Union(third));
+
+			var overNested =
+				from c in db.Child
+				from v in (
+					from u in nested
+					from ch in db.Child
+						.Where(ch => ch.ChildID == u.GrandChildID)
+						.DefaultIfEmpty()
+					where u.ChildID == c.ChildID || u.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(overNested);
+		}
+
+		// SQL Server and native Access reject a subquery inside an aggregate, so the count has to stay a column of the joined
+		// subquery (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void OuterJoinedCountSubqueryIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counts =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Count(g => g.ChildID == c.ChildID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.N };
+
+			var grouped = counts
+				.GroupBy(x => x.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(x => x.N) });
+
+			AssertQuery(grouped);
+
+			var expectedCounts =
+				from p in Parent
+				from c in Child
+				where c.ParentID == p.ParentID
+				select GrandChild.Count(g => g.ChildID == c.ChildID);
+
+			counts
+				.Sum(x => x.N)
+				.ShouldBe(expectedCounts.Sum());
+		}
+
+		// As OuterJoinedCountSubqueryIsSummed, with the subquery inside a condition. ClickHouse rejects that one in an aggregate too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllSqlCe)]
+		public void OuterJoinedExistsSubqueryIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flags =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Any(g => g.ChildID == c.ChildID) ? 1 : 0 })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.N };
+
+			var query = flags
+				.GroupBy(x => x.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(x => x.N) });
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedCountSubqueryIsSummed, where the subquery can be NULL and only the constant beside it needs the row marker.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void OuterJoinedNullableSubqueryBesideConstantIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = (
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new
+					{
+						Mark = (int?)5,
+						N    = db.GrandChild
+							.Where(g => g.ChildID == c.ChildID)
+							.Max(g => g.GrandChildID),
+					})
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.Mark, v.N }
+			)
+			.GroupBy(x => x.ParentID)
+			.Select(g => new
+			{
+				g.Key,
+				Mark = g.Max(x => x.Mark),
+				Sum  = g.Sum(x => x.N) ?? 0,
+			});
+
+			AssertQuery(query);
+		}
+
+		// The value is read twice, so the function has to stay a column of the joined subquery. Of the databases that generate a
+		// GUID in SQL, Oracle, MySQL, Firebird and Sybase are left out: they merge that subquery themselves and call it per read.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedGuidIsGeneratedOnce([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSqlCe, TestProvName.AllPostgreSQL13Plus, TestProvName.AllMariaDB, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, Id = Sql.NewGuid() })
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					First  = (Guid?)v.Id,
+					Second = (Guid?)Sql.AsSql(v.Id),
+				};
+
+			var rows = query.ToList();
+
+			rows.ShouldAllBe(r => r.First == r.Second);
+
+			var childless = Parent
+				.Where(p => !Child.Any(c => c.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			rows
+				.Where(r => r.First == null)
+				.Select(r => r.ParentID)
+				.ShouldBe(childless, ignoreOrder: true);
+		}
+
+		// As OuterJoinedGuidIsGeneratedOnce, with the function mapped by an attribute.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedNewIDIsGeneratedOnce([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, Id = SqlFn.NewID() })
+					.DefaultIfEmpty()
+				select new
+				{
+					First  = (Guid?)v.Id,
+					Second = (Guid?)Sql.AsSql(v.Id),
+				};
+
+			var rows = query.ToList();
+
+			rows.ShouldContain(r => r.First != null);
+			rows.ShouldAllBe(r => r.First == r.Second);
+		}
+
+		// The filter has to stay in the joined subquery: native Access and ClickHouse reject EXISTS in a join condition.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		public void OuterJoinedConstantOverExistsFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID && db.GrandChild.Any(g => g.ChildID == c.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, v };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantOverExistsFilter, for a scalar subquery, which Oracle 11 rejects in an outer join condition.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedConstantOverMaxFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID < db.GrandChild.Max(g => g.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, v };
+
+			AssertQuery(query);
+		}
+
+		// Parent 1 has grandchildren, parent 5 has no children, and the children of parent 6 have none.
+		static readonly OuterJoinedConstantTarget[] OuterJoinedSubqueryTargets =
+		[
+			new() { Id = 1 },
+			new() { Id = 5 },
+			new() { Id = 6 },
+		];
+
+		// As OuterJoinedCountSubqueryIsSummed, in an UPDATE that native Access optimizes again after its marker is added.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void UpdateByOuterJoinedCountSubquerySum([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(OuterJoinedSubqueryTargets);
+
+			var sums =
+				from q in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == q.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Count(g => g.ChildID == c.ChildID) })
+					.DefaultIfEmpty()
+				group v by q.ParentID into g
+				select new { g.Key, Sum = g.Sum(x => x.N) };
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where sums.Any(s => s.Key == d.Id && s.Sum > 0)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([7, null, null]);
+		}
+
+		// The same second pass over the body of OuterJoinedConstantOverMaxFilter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateByMissingRowOfOuterJoinedMaxFilter([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(OuterJoinedSubqueryTargets);
+
+			var missing =
+				from q in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == q.ParentID && c.ChildID < db.GrandChild.Max(g => g.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				where v == null
+				select q.ParentID;
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where missing.Contains(d.Id)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([null, 7, 7]);
+		}
+
+		sealed class RawSqlRow
+		{
+			public int? X { get; set; }
+			public int? Y { get; set; }
+		}
+
+		// The class of the rows is no table, so the marker of native Access has to read the raw SQL itself (#6534).
+		// SQLite and Access: the raw text spells its names without quotes, which the other providers would need.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedRawSqlBodyReadsMissingWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccess)] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var minimum = 11;
+
+			var query =
+				from p in db.Parent
+				from v in db
+					.FromSql<RawSqlRow>($"SELECT A AS X, B AS Y FROM NullableOnlyRow WHERE A >= {minimum}")
+					.Where(n => n.Y == p.ParentID || p.ParentID == 1)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Missing = v == null };
+
+			// AssertQuery cannot run raw SQL in memory
+			var expected =
+				from p in Parent
+				from v in rows
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Missing = v == null };
+
+			AreEqual(expected, query);
+		}
+
+		[Table]
+		sealed class OuterJoinedConstantTarget
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? V  { get; set; }
+		}
+
+		static readonly OuterJoinedConstantTarget[] OuterJoinedConstantTargets =
+		[
+			new() { Id = 1, V = 0 },
+			new() { Id = 2, V = 0 },
+			new() { Id = 3, V = 0 },
+		];
+
+		// Target 3 matches no row. Native Access cannot update a join over SELECT DISTINCT, so the row is marked by the key of an
+		// inner-joined source, or by all the columns of a source without one (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v_1.v' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
+		public void UpdateFromOuterJoinedConstantWritesNullWithoutMatch([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = 1 },
+				new() { A = 21, B = 2 },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			using (var targets = db.CreateLocalTable(OuterJoinedConstantTargets))
+			{
+				var keyed =
+					from d in targets
+					from v in (
+						from n in t
+						join ch in db.Child on n.A equals (int?)ch.ChildID
+						where n.B == d.Id || n.B == -d.Id
+						select (int?)5
+					)
+					.DefaultIfEmpty()
+					select new { d, v };
+
+				keyed.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+				var updated = targets
+					.OrderBy(d => d.Id)
+					.Select(d => d.V)
+					.ToArray();
+
+				updated.ShouldBe([5, 5, null]);
+			}
+
+			using (var targets = db.CreateLocalTable(OuterJoinedConstantTargets))
+			{
+				var keyless =
+					from d in targets
+					from v in t
+						.Where(n => n.B == d.Id || n.B == -d.Id)
+						.Select(n => (int?)5)
+						.DefaultIfEmpty()
+					select new { d, v };
+
+				keyless.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+				var updated = targets
+					.OrderBy(d => d.Id)
+					.Select(d => d.V)
+					.ToArray();
+
+				updated.ShouldBe([5, 5, null]);
+			}
+		}
+
+		// As UpdateFromOuterJoinedConstantWritesNullWithoutMatch, where the source without a key is a query (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v.c1' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
+		public void UpdateFromOuterJoinedConstantOverLimitedSource([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = 1 },
+				new() { A = 21, B = 2 },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var query =
+				from d in targets
+				from v in (
+					from n in t
+						.OrderBy(n => n.A)
+						.Take(10)
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == d.Id || n.B == -d.Id
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { d, v };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([5, 5, null]);
+		}
+
+		// The row target 1 matches holds only NULLs. Native Access cannot tell it from a missing one: every value ACE evaluates
+		// before the join makes the query not updateable, and the columns of the row are all it has left (#6800).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6800")]
+		[ActiveIssue(6800, Configurations = [TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5, 5, null]{1}but was")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v_1.v' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
+		public void UpdateFromOuterJoinedConstantOverRowOfNulls([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = null, B = null },
+				new() { A = 21,   B = 2    },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var query =
+				from d in targets
+				from v in t
+					.Where(n => n.B == d.Id || (n.B == null && d.Id == 1))
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				select new { d, v };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([5, 5, null]);
+		}
+
+		// The target is not the first source, so native Access optimizes the UPDATE again after its marker is added: the RIGHT JOIN
+		// of the subquery still must not be joined to that marker (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateByMissingRowOfOuterJoinedRightJoinBody([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var missing =
+				from q in db.Parent
+				from v in db.GrandChild
+					.RightJoin(t, (g, n) => g.ChildID == n.A && g.ParentID == 99, (g, n) => new { n.A, n.B })
+					.Where(n => n.B == q.ParentID || q.ParentID == 1)
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				where v == null
+				select q.ParentID;
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where missing.Any(id => id == d.Id)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([0, 0, 7]);
+		}
+
+		// Parent 3 matches no row, as in UpdateFromOuterJoinedConstantWritesNullWithoutMatch (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "You cannot use a derived table in the FROM clause")]
+		public void InsertAndDeleteOverOuterJoinedConstant([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = 1 },
+				new() { A = 21, B = 2 },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable<OuterJoinedConstantTarget>();
+
+			var source =
+				from p in db.Parent
+				where p.ParentID <= 3
+				from v in t
+					.Where(n => n.B == p.ParentID || n.B == -p.ParentID)
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			source.Insert(targets, x => new OuterJoinedConstantTarget { Id = x.ParentID, V = x.V });
+
+			var inserted = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			inserted.ShouldBe([5, 5, null]);
+
+			var unmatched =
+				from d in targets
+				from v in t
+					.Where(n => n.B == d.Id || n.B == -d.Id)
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				where v == null
+				select d;
+
+			unmatched.Delete();
+
+			var left = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.Id)
+				.ToArray();
+
+			left.ShouldBe([1, 2]);
+		}
+
+		// The body selects from two sources: the ON condition's GrandChild.ChildID marks a matched row (#6534). On YDB the body stays
+		// a derived table: it rejects a lifted `p.ParentID = 1` in ON.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedTwoSourceBodyReadsMissingWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				from v in (
+					from g in db.GrandChild
+					from p in db.Parent
+					where g.ChildID == c.ChildID && p.ParentID == 1
+					select new { g.GrandChildID }
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, Missing = v == null };
+
+			AssertQuery(query);
+		}
+
+		// The body is a set operation without a non-nullable column (#6534). Characterization, green on master too: the
+		// constant over a Concat source sits in a wrapper that is lifted.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedConcatBodyReadsMissingWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var union = db.GrandChild
+				.Where(g => g.ChildID == 11)
+				.Select(g => new { g.ChildID, g.GrandChildID })
+				.Concat(db.GrandChild
+					.Where(g => g.ChildID == 21)
+					.Select(g => new { g.ChildID, g.GrandChildID }));
+
+			var query =
+				from c in db.Child
+				join v in union on c.ChildID equals v.ChildID into lj
+				from v in lj.DefaultIfEmpty()
+				select new { c.ChildID, Missing = v == null };
+
+			AssertQuery(query);
+		}
+
+		// The NULL-extended side of a RIGHT join has no non-nullable column (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void RightJoinedSourceWithoutNotNullColumnReadsMissing([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.GrandChild
+				.Where(g => g.ChildID == 11)
+				.RightJoin(db.Child, (g, c) => g.ChildID == c.ChildID, (g, c) => new { c.ChildID, Missing = g == null });
+
+			// AssertQuery cannot run RightJoin in memory
+			var expected =
+				from c in Child
+				from g in GrandChild
+					.Where(g => g.ChildID == 11 && g.ChildID == c.ChildID)
+					.Select(g => (GrandChild?)g)
+					.DefaultIfEmpty()
+				select new { c.ChildID, Missing = g == null };
+
+			AreEqual(expected, query);
+		}
+
+		// The grouped source projects no non-nullable value, so the constant marks a matched row; it is lifted behind the
+		// compared group key, as is a constant the grouped source projects itself (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedGroupedSourceReadsMissingWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var groups =
+				from g in db.GrandChild
+				group g by g.ChildID into gr
+				select new { gr.Key, Max = gr.Max(x => x.GrandChildID) };
+
+			var query =
+				from c in db.Child
+				join g in groups on c.ChildID equals g.Key into lj
+				from g in lj.DefaultIfEmpty()
+				select new { c.ChildID, Missing = g == null };
+
+			AssertQuery(query);
+
+			var constants =
+				from g in db.GrandChild
+				group g by g.ChildID into gr
+				select new { gr.Key, C = 5 };
+
+			var constant = db.Child
+				.LeftJoin(constants, (c, g) => c.ChildID == g.Key, (c, g) => new { c.ChildID, C = (int?)g.C });
+
+			// AssertQuery cannot run LeftJoin in memory
+			var expected =
+				from c in Child
+				select new { c.ChildID, C = GrandChild.Any(g => g.ChildID == c.ChildID) ? 5 : (int?)null };
+
+			AreEqual(expected, constant);
+		}
+
 		// As OuterJoinedSiblingProjectionWithoutAnyMarker over a DISTINCT source: a column added to it must not change its
 		// rows, so the marker is a constant column of the DISTINCT subquery itself and not the key, which differs between
 		// the two equal rows.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6534, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		[ActiveIssue(6694, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionOverDistinctWithoutAnyMarker([DataSources] string context)
 		{
 			KeyedNullableRow[] rows =
@@ -1435,12 +2583,10 @@ namespace Tests.Linq
 			AssertQuery(inWhere);
 		}
 
-		// The builder builds the guard from a provider flag, before any SQL is generated: SQLite covers the general arm, LibRed
-		// shows the flag reaching the builder, and .LinqService takes the guarded SQL through the remote path. Native Access
-		// and Oracle 11 still read the enclosing value on these shapes: Oracle 11 does not NULL-extend the constant marker the
-		// guard tests, and native Access keeps its old markers (see the Access test below).
+		// The optimizer lifts the joined query behind a marker of its own source on every provider. Native Access and Oracle 11 do
+		// not NULL-extend the constant marker the builder tests, so there the lift is what reads the missing row (#6534).
 		[Test]
-		public void OuterSourceProjectionReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1459,9 +2605,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void NonNullableOuterSourceProjectionReadsDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void NonNullableOuterSourceProjectionReadsDefaultWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1491,9 +2636,8 @@ namespace Tests.Linq
 			AssertQuery(notNullable);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void NonNullableOuterSourceProjectionReadsExplicitDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void NonNullableOuterSourceProjectionReadsExplicitDefaultWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1512,9 +2656,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterAndOwnMembersReadNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterAndOwnMembersReadNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1536,9 +2679,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionFiltersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionFiltersAsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1556,9 +2698,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionCountsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionCountsAsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1580,9 +2721,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionGroupsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionGroupsAsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1604,9 +2744,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterEntityProjectionIsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterEntityProjectionIsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1627,10 +2766,17 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Native Access and Oracle 11
-		// fail differently here: they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty().Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		public void OuterSourceProjectionAggregatesOverEmptySequence([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
+		public void OuterSourceProjectionAggregatesOverEmptySequence([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1665,9 +2811,17 @@ namespace Tests.Linq
 			AssertQuery(grouped);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty(value).Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		public void OuterSourceProjectionAggregatesOverExplicitDefault([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
+		public void OuterSourceProjectionAggregatesOverExplicitDefault([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1706,9 +2860,8 @@ namespace Tests.Linq
 			AssertQuery(notNullable);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughAssociationReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionThroughAssociationReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1734,9 +2887,8 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughGroupJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionThroughGroupJoinReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1751,9 +2903,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughLeftJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionThroughLeftJoinReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1769,9 +2920,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionAfterTakeReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void OuterSourceProjectionAfterTakeReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1789,9 +2940,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1812,9 +2962,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionOrdersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionOrdersAsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1846,9 +2995,9 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionInsertsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void OuterSourceProjectionInsertsNullWithoutMatch([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<Parent>("OuterValueTarget");
@@ -1885,10 +3034,17 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Native Access and Oracle 11
-		// fail differently here: they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty().Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		public void OuterSourceProjectionAggregatesThroughAssociation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
+		public void OuterSourceProjectionAggregatesThroughAssociation([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1923,7 +3079,7 @@ namespace Tests.Linq
 		}
 
 		// Without a guard on the enclosing value nothing reads the join, so it is removed with its filter and parents 1 and 5
-		// read their own ParentID (#6534). LibRed only: it took the unguarded native Access path, and SQLite has no APPLY.
+		// read their own ParentID (#6534). LibRed only: native Access and SQLite have no APPLY.
 		[Test]
 		public void OuterSourceProjectionOverScalarSubqueryReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllAccessLibRed)] string context)
 		{
@@ -1943,9 +3099,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Native Access does not NULL-extend the constant marker, so a sequence without a non-nullable value of its own keeps
-		// the markers it always had. Only matched parents are read, because the unmatched ones still get the enclosing value
-		// there; LibRed reads the same matched rows through the guard.
+		// The sequence has no non-nullable value of its own: the key of Person, not the nullable MiddleName, marks a matched
+		// row, so a matched person with a NULL MiddleName keeps the enclosing value and reads as present.
 		[Test]
 		public void OuterSourceProjectionKeepsMatchedRowsOnAccess([IncludeDataSources(true, TestProvName.AllAccess)] string context)
 		{
