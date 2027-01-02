@@ -1008,11 +1008,11 @@ namespace Tests.Analyzers
 				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
 				""");
 
-		[TestCase("DateTime", "Max")]
-		[TestCase("string",   "Min")]
-		public Task DoesNotOfferFixWithoutMatchingOverloadWhenOptionEnabled(string type, string function)
+		[TestCase("DateTime")]
+		[TestCase("string")]
+		public Task DoesNotOfferFixWithoutMatchingOverloadWhenOptionEnabled(string type)
 		{
-			// Sql.Window.Min / Max are numeric only. The option accepts a different return type, not a call that does
+			// Sql.Window.Sum is numeric only. The option accepts a different return type, not a call that does
 			// not bind at all, so the fix stays withheld.
 			var source = $$"""
 				using System;
@@ -1020,7 +1020,7 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.{{function}}(v).Over().PartitionBy(x).ToValue()|};
+					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.Sum(v).Over().PartitionBy(x).ToValue()|};
 				}
 				""";
 
@@ -1032,11 +1032,15 @@ namespace Tests.Analyzers
 				""");
 		}
 
-		[TestCase("int?",    "Max", "")]
-		[TestCase("decimal", "Min", "")]
-		// No char overload: the call binds to Max(int) by implicit conversion, so the fix is offered and the user resolves
+		[TestCase("int?",     "Max", "")]
+		[TestCase("decimal",  "Min", "")]
+		// Min / Max take any type, so the result keeps the argument's type.
+		[TestCase("DateTime", "Max", "")]
+		[TestCase("string",   "Min", "")]
+		[TestCase("char",     "Max", "")]
+		// No char overload: the call binds to Sum(int) by implicit conversion, so the fix is offered and the user resolves
 		// the int result in the char slot, as the option promises.
-		[TestCase("char",    "Max", "CS0266")]
+		[TestCase("char",     "Sum", "CS0266")]
 		public Task AppliesFixWithMatchingOverloadWhenOptionEnabled(string type, string function, string expectedError)
 		{
 			var rewritten = $"Sql.Window.{function}(v, f => f.PartitionBy(x))";
@@ -1045,6 +1049,7 @@ namespace Tests.Analyzers
 
 			return Verify.VerifyAsync(
 				$$"""
+				using System;
 				using LinqToDB;
 
 				class C
@@ -1053,6 +1058,7 @@ namespace Tests.Analyzers
 				}
 				""",
 				$$"""
+				using System;
 				using LinqToDB;
 
 				class C
