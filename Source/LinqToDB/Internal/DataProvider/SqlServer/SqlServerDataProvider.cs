@@ -97,6 +97,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			// for bulk/SkipInsert/InsertWhen/non-PK-match Upsert isn't an option.
 			SqlProviderFlags.IsInsertOrUpdateWithPredicateSupported = Version > SqlServerVersion.v2005;
 			SqlProviderFlags.IsUpsertWithMergeLoweringSupported     = Version > SqlServerVersion.v2005;
+			SqlProviderFlags.IsInsertOrUpdateWithUpdateFrom         = Version == SqlServerVersion.v2005;
 
 			SetCharField("char", (r, i) => r.GetString(i).TrimEnd(' '));
 			SetCharField("nchar", (r, i) => r.GetString(i).TrimEnd(' '));

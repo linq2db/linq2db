@@ -584,7 +584,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		static void ParseSet(
 			ExpressionBuilder           builder,
-			IBuildContext               buildContext,
+			IBuildContext               fieldContext,
+			IBuildContext               valueContext,
 			Expression                  fieldExpression,
 			Expression                  valueExpression,
 			List<SetExpressionEnvelope> envelopes,
@@ -596,11 +597,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				valueExpression = Expression.Convert(valueExpression, fieldExpression.Type);
 			}
 
-			var correctedField = builder.BuildSqlExpression(buildContext, fieldExpression);
+			var correctedField = builder.BuildSqlExpression(fieldContext, fieldExpression);
 
 			if (correctedField is SqlGenericConstructorExpression fieldGeneric)
 			{
-				var correctedValue = builder.BuildSqlExpression(buildContext, valueExpression);
+				var correctedValue = builder.BuildSqlExpression(valueContext, valueExpression);
 
 				if (correctedValue is not SqlGenericConstructorExpression valueGeneric)
 					throw SqlErrorExpression.CreateException(valueExpression, null);
@@ -612,7 +613,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				foreach (var (f, v) in pairs)
 				{
-					ParseSet(builder, buildContext, f.Expression, v.Expression, envelopes, false);
+					ParseSet(builder, fieldContext, valueContext, f.Expression, v.Expression, envelopes, false);
 				}
 			}
 			else
@@ -623,12 +624,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		internal static void ParseSet(
 			ContextRefExpression        targetRef,
+			IBuildContext               valueContext,
 			Expression                  fieldExpression,
 			Expression                  valueExpression,
 			List<SetExpressionEnvelope> envelopes,
 			bool                        forceParameters)
 		{
-			ParseSet(targetRef.BuildContext.Builder, targetRef.BuildContext, fieldExpression, valueExpression, envelopes, forceParameters);
+			ParseSet(targetRef.BuildContext.Builder, targetRef.BuildContext, valueContext, fieldExpression, valueExpression, envelopes, forceParameters);
 		}
 
 		/// <summary>
@@ -674,7 +676,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						var memberAccess = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, assignment.MemberInfo), assignment.MemberInfo);
 
-						ParseSet(builder, sourceRef.BuildContext, memberAccess, assignment.Expression, envelopes, false);
+						ParseSet(builder, sourceRef.BuildContext, sourceRef.BuildContext, memberAccess, assignment.Expression, envelopes, false);
 					}
 
 					foreach (var parameter in generic.Parameters)
@@ -683,7 +685,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							var memberAccess = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, parameter.MemberInfo), parameter.MemberInfo);
 
-							ParseSet(builder, sourceRef.BuildContext, memberAccess, parameter.Expression, envelopes, false);
+							ParseSet(builder, sourceRef.BuildContext, sourceRef.BuildContext, memberAccess, parameter.Expression, envelopes, false);
 						}
 					}
 
@@ -956,7 +958,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						updateExpr      = SequenceHelper.PrepareBody(lambda, sequence);
 					}
 
-					ParseSet(builder, sequence, extractExpr, updateExpr, updateContext.SetExpressions, forceParameters);
+					ParseSet(builder, sequence, sequence, extractExpr, updateExpr, updateContext.SetExpressions, forceParameters);
 				}
 
 				return BuildSequenceResult.FromContext(updateContext);

@@ -117,6 +117,31 @@ namespace LinqToDB.Internal.SqlQuery
 			return ctx.DependencyFound;
 		}
 
+		/// <summary>
+		/// Tests whether a setter value reads <paramref name="source"/>, directly or through a column of <paramref name="query"/>.
+		/// </summary>
+		public static bool IsUsedBySetters(SelectQuery query, IReadOnlyList<SqlSetExpression> setters, SqlTableSource source)
+		{
+			foreach (var setter in setters)
+			{
+				if (setter.Expression == null)
+					continue;
+
+				if (IsDependsOnSource(setter.Expression, source))
+					return true;
+
+				if (setter.Expression.Find((query, source), static (context, e) =>
+					e is SqlColumn column
+					&& ReferenceEquals(column.Parent, context.query)
+					&& IsDependsOnSource(column.Expression, context.source)) != null)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		public static bool IsDependsOnOuterSources(
 			IQueryElement                         testedRoot,
 			IReadOnlyCollection<IQueryElement>?   elementsToIgnore = null,

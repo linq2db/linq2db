@@ -384,7 +384,7 @@ namespace LinqToDB.Data
 			}
 
 			// Adds an output parameter to the current command for a step that produces its value via an OUT parameter
-			// (Oracle/Firebird identity). The step's context result becomes the parameter's value after execution.
+			// (Oracle identity). The step's context result becomes the parameter's value after execution.
 			static DbParameter AddOutputParameter(DataConnection dataConnection, ExecutionStep step)
 			{
 				var p = dataConnection.CurrentCommand!.CreateParameter();
@@ -719,7 +719,7 @@ namespace LinqToDB.Data
 #if SUPPORTS_DBBATCH
 			// The static part of batch-eligibility (independent of the connection / hints): a group can run as a DbBatch (isolated
 			// per-statement scopes) only when no step needs cross-statement binding the batch can't do - a step producing its
-			// value through an OUT parameter (Oracle/Firebird identity) must stay in the single concatenated command.
+			// value through an OUT parameter (Oracle identity) must stay in the single concatenated command.
 			static bool IsGroupStructurallyBatchEligible(IReadOnlyList<SqlCommandStep> steps, SqlCommandGroup group)
 			{
 				foreach (var i in group.StepIndexes)
@@ -1225,7 +1225,7 @@ namespace LinqToDB.Data
 				if (prepared.Commands.Length != 1 || prepared.Commands[0].StepIndexes.Count != 1)
 					return false;
 
-				// A lone OUT-parameter step (Firebird/Oracle identity built as a scenario) must run through the interpreter
+				// A lone OUT-parameter step (Oracle identity built as a scenario) must run through the interpreter
 				// so AddOutputParameter creates the output parameter; the fast path would execute the command directly with
 				// no output parameter. Every other single-command scenario takes the fast path.
 				if (prepared.Steps is [{ OutParameterName: not null }])

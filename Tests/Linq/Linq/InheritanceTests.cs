@@ -1413,12 +1413,12 @@ namespace Tests.Linq
 			}
 		}
 
-		// 104 of the cases share one assertion; four providers never reach it because their server rejects the
-		// NULL first, each in its own words, so that half declares nothing.
-		[ActiveIssue(ErrorMessage = "Assert.That(result, Has.Length.EqualTo(3))",
-			Details = "no-issue: the rows inserted through the base table are not read back through the derived one.")]
-		[ActiveIssue(Configurations = [TestProvName.AllMariaDB, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllYdb],
-			Details = "no-declaration: these four reject the NULL discriminator at the server before the assertion is reached, and each words it differently.")]
+		// Fails like InsertWithoutDiscriminatorThroughBaseTable, and for the same reason.
+		[ActiveIssue(
+			Details = "no-declaration: the Code discriminator column is never written, so every server rejects the NULL, each in its own words. ClickHouse is the exception and has its own attribute.")]
+		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
+			ErrorMessage = "Inheritance mapping is not defined for discriminator value '0'",
+			Details = "no-issue: ClickHouse stores 0 for the missing discriminator, and linq2db refuses to read such a row.")]
 		[Test]
 		public void InsertWithoutDiscriminatorThroughDerivedTable([DataSources] string context)
 		{
@@ -1438,6 +1438,32 @@ namespace Tests.Linq
 				Assert.That(result[1].Id, Is.EqualTo(2));
 				Assert.That(result[2].Id, Is.EqualTo(3));
 			}
+		}
+
+		// the discriminator filter of the target must not decide how many rows are inserted
+		[Test]
+		public void InsertValueThroughDerivedTable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			for (var i = 1; i <= 3; i++)
+			{
+				var id = i;
+
+				db.GetTable<Child1>()
+					.Value(r => r.Id, id)
+					.Value(r => r.Code, 1)
+					.Value(r => r.Child1Field, 10 + id)
+					.Insert();
+			}
+
+			db.GetTable<Child1>()
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, r.Child1Field })
+				.ToArray()
+				.Select(r => (r.Id, r.Child1Field))
+				.ShouldBe([(1, 11), (2, 12), (3, 13)]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5729")]

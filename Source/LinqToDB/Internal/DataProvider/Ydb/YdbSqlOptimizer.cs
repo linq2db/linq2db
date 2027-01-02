@@ -61,7 +61,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		{
 			for (var i = 0; i < insert.Items.Count; i++)
 			{
-				selectQuery.Select.Columns[i].Alias = ((SqlField)insert.Items[i].Column).Name;
+				selectQuery.Select.Columns[i].Alias = ((SqlField)insert.Items[i].Column).PhysicalName;
 			}
 
 			selectQuery.DoNotSetAliases = true;

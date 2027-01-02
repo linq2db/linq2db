@@ -2,10 +2,12 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.MySql;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -361,6 +363,21 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
 		{
+			// MySQL would read the joined column, written without its table, as a column of the target
+			foreach (var table in insertOrUpdate.SelectQuery.From.Tables)
+			{
+				foreach (var join in table.Joins)
+				{
+					if (QueryHelper.IsUsedBySetters(insertOrUpdate.SelectQuery, insertOrUpdate.Insert.Items, join.Table)
+						|| QueryHelper.IsUsedBySetters(insertOrUpdate.SelectQuery, insertOrUpdate.Update.Items, join.Table))
+					{
+						throw new LinqToDBException(ErrorHelper.MySql.Error_JoinInUpsertSetter);
+					}
+				}
+			}
+
+			var updateSetters = GetOrderedUpdateSetters(insertOrUpdate);
+
 			var nullability = new NullabilityContext(insertOrUpdate.SelectQuery);
 
 			var position = StringBuilder.Length;
@@ -375,7 +392,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 				var first = true;
 
-				foreach (var expr in insertOrUpdate.Update.Items)
+				foreach (var expr in updateSetters)
 				{
 					if (!first)
 						StringBuilder.AppendLine(Comma);
@@ -402,6 +419,62 @@ namespace LinqToDB.Internal.DataProvider.MySql
 					.Append("INSERT IGNORE")
 					.Append(sql.AsSpan(insertIndex + "INSERT".Length));
 			}
+		}
+
+		// MySQL assigns from left to right, so a sub-query that reads the updated row would see the columns set before it with their new
+		// values. When there is one, every setter is written before the setters of the columns it reads, except for a filling pair.
+		static List<SqlSetExpression> GetOrderedUpdateSetters(SqlInsertOrUpdateStatement insertOrUpdate)
+		{
+			var setters = insertOrUpdate.Update.Items;
+
+			if (!setters.Exists(s => s.Expression.Find(QueryElementType.SqlQuery) != null))
+				return setters;
+
+			List<ISqlTableSource> targets = [.. insertOrUpdate.SelectQuery.From.Tables.Select(t => t.Source), insertOrUpdate.Insert.Into!];
+
+			if (!setters.Where((setter, i) => setters.Take(i).Any(previous => IsReadInSubQuery(setter.Expression, previous.Column))).Any())
+				return setters;
+
+			var remaining = setters.ToList();
+			var ordered   = new List<SqlSetExpression>(setters.Count);
+
+			while (remaining.Count > 0)
+			{
+				var next = remaining.Find(s => !remaining.Exists(other => !ReferenceEquals(other, s) && IsRead(other.Expression, s.Column) && !IsFillingPair(s, other)))
+					?? throw new LinqToDBException(ErrorHelper.MySql.Error_UpsertSetterOrder);
+
+				ordered.Add(next);
+				remaining.Remove(next);
+			}
+
+			return ordered;
+
+			bool IsColumn(IQueryElement element, ISqlExpression column) =>
+				column is SqlField changed
+				&& element is SqlField field
+				&& string.Equals(field.PhysicalName, changed.PhysicalName, StringComparison.Ordinal)
+				&& targets.Exists(t => ReferenceEquals(t, field.Table));
+
+			bool IsRead(IQueryElement? value, ISqlExpression column) =>
+				value.Find(e => IsColumn(e, column)) != null;
+
+			bool IsReadInSubQuery(IQueryElement? value, ISqlExpression column) =>
+				value.Find(e => e is SelectQuery && IsRead(e, column)) != null;
+
+			// x = COALESCE(x, y), y = COALESCE(y, <reads x>): the second value is used only when y is NULL, and then the first setter
+			// leaves x as it is. With different types COALESCE could still convert x.
+			bool IsFillingPair(SqlSetExpression first, SqlSetExpression second) =>
+				GetCoalesced(first) is [SqlField x, SqlField y]
+				&& GetCoalesced(second) is [SqlField filled, ..]
+				&& IsColumn(x, first.Column)
+				&& IsColumn(y, second.Column)
+				&& IsColumn(filled, second.Column)
+				&& x.Type.WithLength(null) == y.Type.WithLength(null);
+
+			static ISqlExpression[] GetCoalesced(SqlSetExpression setter) =>
+				setter.Expression is { } value && QueryHelper.UnwrapNullablity(value) is SqlFunction { Name: "Coalesce" } coalesce
+					? Array.ConvertAll(coalesce.Parameters, QueryHelper.UnwrapNullablity)
+					: [];
 		}
 
 		protected override void BuildEmptyInsert(SqlInsertClause insertClause)

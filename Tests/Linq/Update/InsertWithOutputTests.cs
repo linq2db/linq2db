@@ -436,6 +436,38 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void InsertValueWithOutputRepeatingSubquery([IncludeDataSources(true, FeatureInsertOutputSingle)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", GetSourceData());
+			using var target = db.CreateLocalTable<TableWithData>();
+
+			var found = source
+				.Where(s => s.Id == 3)
+				.Select(s => s.ValueStr);
+
+			// the first insert meets an empty target
+			for (var i = 1; i <= 2; i++)
+			{
+				var id = i;
+
+				var output = target
+					.Value(a => a.Id,       id)
+					.Value(a => a.Value,    () => found.SingleOrDefault() == "Str3" ? id * 100 : 0)
+					.Value(a => a.ValueStr, () => found.SingleOrDefault())
+					.InsertWithOutput();
+
+				output.Id.ShouldBe(id);
+				output.Value.ShouldBe(id * 100);
+				output.ValueStr.ShouldBe("Str3");
+
+				target
+					.Count()
+					.ShouldBe(id);
+			}
+		}
+
+		[Test]
 		public async Task InsertIValueInsertableWithOutputObjAsyncTest([IncludeDataSources(true, FeatureInsertOutputSingle)] string context, [Values(1, 2)] int value)
 		{
 			using var db = GetDataContext(context);

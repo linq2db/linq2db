@@ -1294,6 +1294,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			Visit(selectQuery);
 
+			// these stand outside the query, but read its sources
+			if (_rootElement is SqlInsertOrUpdateStatement statement && ReferenceEquals(statement.SelectQuery, selectQuery))
+			{
+				statement.UpdateWhere = (SqlSearchCondition?)Visit(statement.UpdateWhere);
+
+				foreach (var key in statement.Update.Keys)
+					key.Expression = (ISqlExpression?)Visit(key.Expression);
+			}
+
 			_correcting       = null;
 			_skipInCorrection = null;
 
@@ -4064,6 +4073,17 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					var join = table.Joins[index];
 
+					// before the APPLY is turned into another join
+					if (MoveUpsertJoinToSubQuery(selectQuery, join))
+					{
+						table.Joins.RemoveAt(index);
+
+						isModified = true;
+
+						--index;
+						continue;
+					}
+
 					if (join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
 						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: true, ref doNotRemoveQueries))
@@ -4652,6 +4672,138 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return subQuery;
 		}
 
+		// The INSERT half of an upsert has no FROM that could hold a join, and the update half has one only when it is an UPDATE
+		// of its own: a sub-query that would need a join where there is none is written at each use instead.
+		bool MoveUpsertJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join)
+		{
+			if (_rootElement is not SqlInsertOrUpdateStatement statement || !ReferenceEquals(statement.SelectQuery, parentQuery))
+				return false;
+
+			if (join is not
+				{
+					JoinType: JoinType.OuterApply,
+					Condition.IsTrue: true,
+					Table: { HasJoins: false, Source: SelectQuery { HasNoColumns: false } joinQuery },
+				})
+			{
+				return false;
+			}
+
+			// left to MoveSingleOuterJoinToSubQuery: a query without a FROM and a column used once, unless it reads the target row,
+			// which can stay a join there
+			if (joinQuery is { HasNoTables: true, DoNotRemove: false }
+				|| joinQuery.IsSingleColumn && CountUsage(parentQuery, joinQuery.Select.Columns[0]) <= 1 && !QueryHelper.IsDependsOnOuterSources(joinQuery))
+			{
+				return false;
+			}
+
+			if ((_providerFlags.IsInsertOrUpdateWithUpdateFrom || Linq.Builder.UpsertBuilder.WillEmulateInsertOrUpdate(statement, _providerFlags))
+				&& !QueryHelper.IsUsedBySetters(parentQuery, statement.Insert.Items, join.Table))
+			{
+				return false;
+			}
+
+			if (!joinQuery.IsSingleColumn && !IsSameRowPerColumn(joinQuery))
+				return false;
+
+			if (!join.Cardinality.HasFlag(SourceCardinality.One) && !IsLimitedToOneRecord(parentQuery, joinQuery, _evaluationContext))
+				return false;
+
+			if (_updateTable != null && joinQuery.HasElement(_updateTable))
+				return false;
+
+			if (!_providerFlags.IsCountSubQuerySupported && joinQuery.Select.Columns.Exists(c => QueryHelper.IsAggregationFunction(c.Expression)))
+				return false;
+
+			if (!joinQuery.HasNoTables && !SqlProviderHelper.IsValidQuery(joinQuery, parentQuery: parentQuery, fakeJoin: null, columnSubqueryLevel: 0, _providerFlags, out _))
+				return false;
+
+			ReplaceColumnsWithSubQueries(joinQuery);
+
+			return true;
+
+			// Each copy keeps one column. DISTINCT and a set operation then return other rows, a grouped query can lose its
+			// order, and a limit that several rows can satisfy may pick another one. That holds for nested queries too: the
+			// unused columns are removed there as well.
+			static bool IsSameRowPerColumn(SelectQuery query)
+			{
+				var isGrouped = false;
+				var isOrdered = false;
+
+				foreach (var source in QueryHelper.EnumerateAccessibleSources(query))
+				{
+					if (source is not SelectQuery selectQuery)
+						continue;
+
+					if (selectQuery.HasSetOperators || selectQuery.Select.IsDistinct)
+						return false;
+
+					if ((selectQuery.Select.TakeValue != null || selectQuery.Select.SkipValue != null) && !IsLimitedByUniqueKey(selectQuery))
+						return false;
+
+					isGrouped |= selectQuery.HasGroupBy;
+					isOrdered |= selectQuery.HasOrderBy;
+				}
+
+				return !isGrouped || !isOrdered;
+			}
+
+			// The rows a limit keeps are fixed when a unique key is filtered by value or is part of the order.
+			static bool IsLimitedByUniqueKey(SelectQuery query)
+			{
+				if (query.HasNoTables || !query.HasGroupBy && QueryHelper.IsAggregationQuery(query) && !QueryHelper.ContainsWindowFunction(query.Select))
+					return true;
+
+				ISqlTableSource source = query;
+
+				while (source is SelectQuery { From.Tables: [{ HasJoins: false } single] })
+					source = single.Source;
+
+				// the key of a CTE, a function or raw SQL is only declared, nothing enforces it
+				if (source is SqlRawSqlTable || source is not SqlTable { SqlTableType: SqlTableType.Table } table)
+					return false;
+
+				var keys = new List<IList<ISqlExpression>>();
+				QueryHelper.CollectUniqueKeys(table, false, keys);
+
+				if (ContainsUniqueKey(query.OrderBy.Items.Select(i => GetField(i.Expression)), keys))
+					return true;
+
+				if (query.Where.SearchCondition is not { IsOr: false } condition)
+					return false;
+
+				var sources  = QueryHelper.EnumerateAccessibleSources(query).ToList();
+				var filtered = new List<ISqlExpression>();
+
+				foreach (var predicate in condition.Predicates)
+				{
+					if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equality)
+						continue;
+
+					if (!QueryHelper.IsDependsOnSources(equality.Expr2, sources))
+						filtered.Add(GetField(equality.Expr1));
+					else if (!QueryHelper.IsDependsOnSources(equality.Expr1, sources))
+						filtered.Add(GetField(equality.Expr2));
+				}
+
+				return ContainsUniqueKey(filtered, keys);
+
+				static ISqlExpression GetField(ISqlExpression expression)
+				{
+					while (true)
+					{
+						var unwrapped = QueryHelper.UnwrapNullablity(expression);
+						var next      = QueryHelper.GetUnderlyingExpression(unwrapped);
+
+						if (next == null || ReferenceEquals(next, unwrapped))
+							return unwrapped;
+
+						expression = next;
+					}
+				}
+			}
+		}
+
 		bool MoveSingleOuterJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join, ref List<SelectQuery>? doNotRemoveQueries, bool processMultiColumn, bool deduplicate, out bool isModified)
 		{
 			isModified = false;
@@ -4871,8 +5023,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			joinQuery.Where.ConcatSearchCondition(join.Condition);
 
-			// replacing column with subquery
+			ReplaceColumnsWithSubQueries(joinQuery);
 
+			isModified = true;
+
+			return true;
+		}
+
+		void ReplaceColumnsWithSubQueries(SelectQuery joinQuery)
+		{
 			for (var index = joinQuery.Select.Columns.Count - 1; index >= 0; index--)
 			{
 				var queryToReplace = joinQuery;
@@ -4891,12 +5050,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					queryToReplace.Select.Columns.Add(sourceColumn);
 				}
 
-				isModified = true;
-
 				NotifyReplaced(queryToReplace, testedColumn);
 			}
-
-			return true;
 		}
 
 		void OptimizeInnerQueries(SelectQuery selectQuery, List<SelectQuery>? doNotRemoveQueries)
