@@ -564,7 +564,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				{
 					fullName.Value
 						.Append('/')
-						.Append(name.Database.Trim('/')) // YdbConnection.Database starts with a slash
+						.Append(name.Database)
 						.Append('/');
 				}
 

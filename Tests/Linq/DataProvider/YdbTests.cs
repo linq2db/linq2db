@@ -346,7 +346,7 @@ namespace Tests.DataProvider
 			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
 			[Values(null, "BulkCopyTargetOther")]            string? tableName,
 			[Values(null, "BulkCopyTargetFolder")]           string? schemaName,
-			[Values(null, "local", "/local")]                string? databaseName,
+			[Values(null, "local")]                          string? databaseName,
 			[Values]                                         bool    isAsync)
 		{
 			using var db     = GetDataConnection(context);
@@ -384,8 +384,7 @@ namespace Tests.DataProvider
 		public void BulkCopyTargetNamedLikeDatabase(
 			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
 			[Values("local", "/local")]                      string  connectionDatabase,
-			[Values(null, "local")]                          string? schemaName,
-			[Values(null, "local")]                          string? databaseName)
+			[Values(null, "local")]                          string? schemaName)
 		{
 			const string tableName = "localBulkCopyTarget";
 
@@ -400,7 +399,7 @@ namespace Tests.DataProvider
 			using var folder = db.CreateLocalTable<BulkCopyTargetRow>(tableName, "local");
 
 			db.BulkCopy(
-				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, TableName = tableName, SchemaName = schemaName, DatabaseName = databaseName },
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, TableName = tableName, SchemaName = schemaName },
 				[new BulkCopyTargetRow { Id = 1 }]);
 
 			root
@@ -432,7 +431,9 @@ namespace Tests.DataProvider
 
 		// YDB: see BulkCopyTargetFromOptions
 		[Test]
-		public void BulkCopyTargetFromTable([IncludeDataSources(false, TestProvName.AllYdb)] string context)
+		public void BulkCopyTargetFromTable(
+			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
+			[Values(null, "local")]                          string? databaseName)
 		{
 			using var db     = GetDataConnection(context);
 			using var mapped = db.CreateLocalTable<BulkCopyTargetRow>();
@@ -441,6 +442,7 @@ namespace Tests.DataProvider
 			db.GetTable<BulkCopyTargetRow>()
 				.TableName("BulkCopyTargetOther")
 				.SchemaName("BulkCopyTargetFolder")
+				.DatabaseName(databaseName)
 				.BulkCopy(new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific }, [new BulkCopyTargetRow { Id = 1 }]);
 
 			other

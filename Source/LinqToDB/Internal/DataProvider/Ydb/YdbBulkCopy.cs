@@ -139,19 +139,15 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 			// table name shouldn't be escaped
 			var tableName   = GetTableName(sqlBuilder, options.BulkCopyOptions, table, escaped: false);
-			var database    = $"/{dbConnection.Database.Trim('/')}/";
 			var fields      = columns.Select(column => column.ColumnName).ToArray();
 
 			var batchSize   = options.BulkCopyOptions.MaxBatchSize ?? 10_000;
 
-			if (tableName.StartsWith(database, StringComparison.Ordinal))
-				tableName = tableName.Substring(database.Length);
-
-			// The driver adds the database unless the path starts with the same text.
-			// With "Database=local" that is also true for the folder "local" and the table "localities".
-			var path = tableName.StartsWith('/')
-				? tableName
-				: $"{dbConnection.Database.TrimEnd('/')}/{tableName}";
+			// Ydb.Sdk adds the connection's database only to a path that doesn't start with the same text,
+			// so with "Database=local" it would take the folder "local" for the database
+			var path        = (options.BulkCopyOptions.DatabaseName ?? table.DatabaseName) == null
+				? $"{dbConnection.Database}/{tableName}"
+				: tableName;
 
 			var rd = createDataReader(columns);
 			await using var _ = rd.ConfigureAwait(false);
