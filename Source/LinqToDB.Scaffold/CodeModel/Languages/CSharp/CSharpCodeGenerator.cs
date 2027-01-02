@@ -1300,6 +1300,7 @@ namespace LinqToDB.CodeModel
 						// use proper scope for current context
 						var scopedNames = typeOnlyContext ? _scopedTypes : _scopedNames;
 
+						var fromRoot      = false;
 						var scope         = _currentScope.ToList();
 						var remainingName = new List<CodeIdentifier>();
 						var currentName   = typeName;
@@ -1327,7 +1328,8 @@ namespace LinqToDB.CodeModel
 								// no conflict, check parent scope
 								if (scope.Count == 0)
 								{
-									// no conflicts found
+									// A partial namespace need not be in scope, even when its types are imported.
+									fromRoot = remainingName.Count > 0;
 									break;
 								}
 
@@ -1344,13 +1346,20 @@ namespace LinqToDB.CodeModel
 									(renderedParts ??= new()).Insert(0, currentName);
 								}
 								else
+								{
+									// The outermost name itself conflicts.
+									fromRoot = true;
 									break;
+								}
 							}
 						}
 
 						if (renderedParts != null)
 						{
-							foreach (var part in renderedParts)
+							if (fromRoot)
+								Write("global::");
+
+							foreach (var part in fromRoot ? remainingName.Concat(renderedParts) : renderedParts)
 							{
 								WriteIdentifier(part.Name);
 								Write('.');
