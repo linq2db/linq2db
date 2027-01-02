@@ -1026,7 +1026,7 @@ namespace Tests.Linq
 			ids.ShouldBe([2, 3, 7]);
 
 			var sql = query.ToSqlQuery().Sql;
-			var branches = sql.Split("THEN").Length - 1;
+			var branches = sql.Split(["THEN"], StringSplitOptions.None).Length - 1;
 			branches.ShouldBe(1);
 		}
 
