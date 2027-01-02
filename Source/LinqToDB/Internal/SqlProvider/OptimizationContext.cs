@@ -66,6 +66,15 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		public bool ShareParametersByAccessor { get; set; }
 
+		/// <summary>
+		/// Set when a render whose parameter values are withheld needed the value of a parameter that takes it from the
+		/// query's arguments, for example to size a cast. Such a render is not valid for the values of any run. When the
+		/// statement, or another statement of the same concatenated command, is cached only because of a constant TAKE or
+		/// SKIP (<see cref="BasicSqlOptimizer.IsCachedForConstantTakeSkip"/>), the caller renders it with the values instead
+		/// and does not reuse the command; otherwise the command is kept, as it always was.
+		/// </summary>
+		internal bool NeededWithheldValue { get; set; }
+
 		private Dictionary<int, SqlParameter>? _sharedByAccessor;
 		private Dictionary<(string?, DbDataType, object?), SqlParameter>? _sharedByValue;
 
@@ -214,8 +223,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// A Transform pass must leave what it is handed untouched. That element is the query's CACHED statement: it is
 			// re-rendered on every execution and by the remote path, so one write reaching it corrupts every later render —
 			// and the render that breaks is the NEXT one, which makes the failure look unrelated to the rule that caused it.
-			// Only the Phase-S prepare runs a Modify pass, and it owns its statement (Monitor.Enter), so it is exempt.
-			var before = ConvertVisitor.VisitMode == VisitMode.Transform ? element.ToDebugString() : null;
+			var before = ConvertVisitor.VisitMode == VisitMode.Transform ? RenderForMutationCheck(element) : null;
 #endif
 
 			var result = (T)ConvertVisitor.Convert(this, nullabilityContext, element);
@@ -223,12 +231,16 @@ namespace LinqToDB.Internal.SqlProvider
 #if BUGCHECK
 			if (before != null)
 			{
-				var after = element.ToDebugString();
+				string after;
 
-				// ToDebugString swallows any render failure and returns a "FAIL ToDebugString(...)" marker; both
-				// sides would then be equal and this check would pass without having compared anything.
-				if (before.StartsWith("FAIL ToDebugString(", StringComparison.Ordinal) || after.StartsWith("FAIL ToDebugString(", StringComparison.Ordinal))
-					throw new InvalidOperationException($"Transform-mode mutation check could not render the element.{Environment.NewLine}BEFORE:{Environment.NewLine}{before}{Environment.NewLine}AFTER:{Environment.NewLine}{after}");
+				try
+				{
+					after = RenderForMutationCheck(element);
+				}
+				catch (Exception ex)
+				{
+					throw new InvalidOperationException($"Transform-mode convert left the element it was given unrenderable.{Environment.NewLine}BEFORE:{Environment.NewLine}{before}", ex);
+				}
 
 				if (after != before)
 					throw new InvalidOperationException($"Transform-mode convert mutated the element it was given.{Environment.NewLine}BEFORE:{Environment.NewLine}{before}{Environment.NewLine}AFTER:{Environment.NewLine}{after}");
@@ -237,6 +249,20 @@ namespace LinqToDB.Internal.SqlProvider
 
 			return result;
 		}
+
+#if BUGCHECK
+		// Renders the element for the Transform-mode mutation check. Unlike ToDebugString it does not swallow a failure:
+		// two equal failure markers would pass the check without comparing anything, so an element that cannot be
+		// rendered fails here with the error its render reports.
+		static string RenderForMutationCheck(IQueryElement element)
+		{
+			var writer = new QueryElementTextWriter(NullabilityContext.GetContext(null));
+
+			writer.AppendElement(element);
+
+			return writer.ToString();
+		}
+#endif
 
 		[return: NotNullIfNotNull(nameof(element))]
 		public T? Optimize<T>(T? element, NullabilityContext nullabilityContext)

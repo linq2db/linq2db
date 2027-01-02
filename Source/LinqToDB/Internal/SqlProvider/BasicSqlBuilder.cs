@@ -3036,7 +3036,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// Handle x.In(IEnumerable variable)
 			if (values is [SqlParameter pr])
 			{
-				var prValue = pr.GetParameterValue(RenderContext.EvaluationContext.ParameterValues).ProviderValue;
+				var prValue = GetRenderValue(pr).ProviderValue;
 				switch (prValue)
 				{
 					case null:
@@ -3579,7 +3579,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 					if (inlining)
 					{
-						var paramValue = parm.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+						var paramValue = GetRenderValue(parm);
 						if (!TryConvertParameterToSql(paramValue))
 							inlining = false;
 					}
@@ -3795,7 +3795,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		protected DbDataType? GetValueBasedParameterCastType(SqlParameter parameter)
 		{
-			var paramValue = parameter.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+			var paramValue = GetRenderValue(parameter);
 			var dbDataType = paramValue.DbDataType;
 
 			if (ParameterCastResolvesUndefinedType && dbDataType.DataType == DataType.Undefined)
@@ -4663,6 +4663,43 @@ namespace LinqToDB.Internal.SqlProvider
 				else
 					StringBuilder.Append(CultureInfo.InvariantCulture, $"({type.Precision})");
 			}
+		}
+
+		/// <summary>
+		/// The value bound to <paramref name="parameter"/> for this render. A render whose values are withheld builds a
+		/// command that later runs reuse, so it has no value for a parameter that takes it from the query's arguments: reading
+		/// one marks the render (<see cref="OptimizationContext.NeededWithheldValue"/>), and the caller renders the statement
+		/// with the values instead when the statement, or another statement of the same concatenated command, is cached only
+		/// because of a constant TAKE or SKIP. A builder whose text
+		/// depends on a parameter's value reads it through this method, not through <see cref="QueryHelper.GetParameterValue"/>.
+		/// </summary>
+		protected SqlParameterValue GetRenderValue(SqlParameter parameter)
+		{
+			var parameterValues = RenderContext.EvaluationContext.ParameterValues;
+
+			if (parameterValues == null && parameter.AccessorId != null && RenderContext is OptimizationContext optimizationContext)
+				optimizationContext.NeededWithheldValue = true;
+
+			return parameter.GetParameterValue(parameterValues);
+		}
+
+		/// <summary>
+		/// The provider value of <paramref name="parameter"/> for a cast to <paramref name="dataType"/> that takes its precision
+		/// and scale from a decimal value. A render with the values reads it for any target, as does a parameter that holds a
+		/// fixed value; a render without the values reads a parameter that takes its value from the query's arguments only for a
+		/// decimal target, by its CLR type or its data type, so that a cast to another type does not need the value.
+		/// </summary>
+		private protected object? GetDecimalCastValue(DbDataType dataType, SqlParameter parameter)
+		{
+			if (RenderContext.EvaluationContext.ParameterValues == null
+				&& parameter.AccessorId != null
+				&& dataType.SystemType.UnwrapNullableType() != typeof(decimal)
+				&& dataType.DataType != DataType.Decimal)
+			{
+				return null;
+			}
+
+			return GetRenderValue(parameter).ProviderValue;
 		}
 
 		protected static DbDataType CorrectDecimalFacets(DbDataType dataType, decimal decValue, bool updateNullsOnly = false)

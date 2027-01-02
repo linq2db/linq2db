@@ -173,12 +173,25 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			var volatility  = ComputeVolatility();
 			var anyVolatile = false;
+			var nullInRun   = false;
 
 			foreach (var v in volatility)
 			{
 				if (v)
 				{
 					anyVolatile = true;
+					break;
+				}
+			}
+
+			// A run that sends NULL for a parameter of a type that is not nullable renders every statement with that
+			// parameter with its values, so none of its commands can serve another run. It is a fact about this run, not
+			// about the statement: the next run without such a NULL renders the commands and caches them.
+			foreach (var step in steps)
+			{
+				if (QueryHelper.HasNullForNonNullableType(step.Statement, values))
+				{
+					nullInRun = true;
 					break;
 				}
 			}
@@ -205,7 +218,8 @@ namespace LinqToDB.Internal.SqlProvider
 				// DbBatchCommand + parameter scope); no SQL-length split, so it covers every step of the chunk in order.
 				if (useBatch)
 				{
-					var rendered = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, values);
+					var renderedWithValues = new bool[count];
+					var rendered           = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, values, renderedWithValues);
 
 					// Run this execution off the freshly-rendered statements (bind all, no re-render).
 					commands.Add(BindTemplate(new PreparedCommand(groupSlots, null, rendered), useBatch, values));
@@ -213,8 +227,10 @@ namespace LinqToDB.Internal.SqlProvider
 					// Cache with the parameter-dependent slots nulled so a later run re-renders only those.
 					var cacheSlots = new CommandWithParameters?[rendered.Length];
 
+					// The render decides again whether a statement needs the values: a conversion can write a value into the
+					// SQL text, of this statement or of one that shares its parameters. A render with values is not cached.
 					for (var k = 0; k < rendered.Length; k++)
-						cacheSlots[k] = volatility[start + k] ? null : rendered[k];
+						cacheSlots[k] = volatility[start + k] || renderedWithValues[k] ? null : rendered[k];
 
 					templates.Add(new PreparedCommand(groupSlots, null, cacheSlots));
 
@@ -243,10 +259,23 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 			}
 
+			// The render marks a statement that writes a value into its SQL text as parameter dependent.
+			if (!anyVolatile)
+			{
+				foreach (var step in steps)
+				{
+					if (step.Statement.IsParameterDependent)
+					{
+						anyVolatile = true;
+						break;
+					}
+				}
+			}
+
 			// Batch caches per-statement (null slots for parameter-dependent steps, re-rendered per run); concat is
 			// all-or-nothing, so it is not cacheable at all when any step is volatile — its length-split slices share one
-			// stateful parameter normalizer. That fallback re-renders on every execution.
-			templatesToCache = useBatch || !anyVolatile ? templates.ToArray() : null;
+			// stateful parameter normalizer. That fallback re-renders on every execution. A run with NULL caches nothing.
+			templatesToCache = !nullInRun && (useBatch || !anyVolatile) ? templates.ToArray() : null;
 
 			return commands;
 		}

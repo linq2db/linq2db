@@ -3180,7 +3180,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					    !ReferenceEquals(expr2, element.Expr2))
 					{
 						return NotifyReplaced(new SqlBinaryExpression(
-								element.SystemType,
+								element.Type,
 								expr1,
 								element.Operation,
 								expr2,
@@ -3219,7 +3219,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						!ReferenceEquals(expr, element.Expr))
 					{
 						return NotifyReplaced(new SqlUnaryExpression(
-								element.SystemType,
+								element.Type,
 								expr,
 								element.Operation,
 								element.Precedence),

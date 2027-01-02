@@ -296,7 +296,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 				return;
 			}
 
-			var paramValue = parameter.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+			var paramValue = GetRenderValue(parameter);
 
 			// 1. Single parameter loose precision when used with CVar
 			// 2. Only CVar accepts NULL

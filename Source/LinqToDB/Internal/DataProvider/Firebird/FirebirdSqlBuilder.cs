@@ -624,7 +624,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 					case SqlParameter param:
 					{
 						typeRequired = true;
-						var paramValue = param.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+						var paramValue = GetRenderValue(param);
 						providerValue = paramValue.ProviderValue;
 						isClientValue = true;
 						break;
@@ -670,13 +670,8 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			{
 				if (value is SqlValue { Value: decimal val })
 					dataType = CorrectDecimalFacets(dataType, val);
-				else if (value is SqlParameter param)
-				{
-					var paramValue = param.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
-
-					if (paramValue.ProviderValue is decimal decValue)
-						dataType = CorrectDecimalFacets(dataType, decValue);
-				}
+				else if (value is SqlParameter param && GetDecimalCastValue(dataType, param) is decimal decValue)
+					dataType = CorrectDecimalFacets(dataType, decValue);
 
 				base.BuildTypedExpression(dataType, value);
 			}

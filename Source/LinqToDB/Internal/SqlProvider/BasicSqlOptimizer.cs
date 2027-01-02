@@ -2298,10 +2298,12 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (!supportsParameter)
 				{
-					if (takeValue.ElementType != QueryElementType.SqlValue && takeValue.CanBeEvaluated(true))
+					if (takeValue.ElementType != QueryElementType.SqlValue && !IsConstantSkipPlusTake(takeValue) && takeValue.CanBeEvaluated(true))
 						return true;
 				}
-				else if (takeValue.ElementType != QueryElementType.SqlParameter)
+				// ResolveSkipTakeValues renders a parameter or a constant as is, and a sum of two constants as the constant it
+				// adds up to; anything else is evaluated per execution
+				else if (takeValue.ElementType is not QueryElementType.SqlParameter and not QueryElementType.SqlValue && !IsConstantSkipPlusTake(takeValue))
 					return true;
 
 			}
@@ -2318,11 +2320,43 @@ namespace LinqToDB.Internal.SqlProvider
 					if (skipValue.ElementType != QueryElementType.SqlValue && skipValue.CanBeEvaluated(true))
 						return true;
 				}
-				else if (skipValue.ElementType != QueryElementType.SqlParameter)
+				else if (skipValue.ElementType is not QueryElementType.SqlParameter and not QueryElementType.SqlValue)
 					return true;
 			}
 
 			return false;
+		}
+
+		/// <summary>
+		/// The TAKE that the query runner gives a provider that cannot skip rows, for a constant SKIP and a constant TAKE: it
+		/// takes SKIP + TAKE rows and skips SKIP of them on the client.
+		/// </summary>
+		static bool IsConstantSkipPlusTake(ISqlExpression value)
+		{
+			return value is SqlBinaryExpression { Operation: "+", Expr1: SqlValue, Expr2: SqlValue };
+		}
+
+		/// <summary>
+		/// Whether <paramref name="statement"/> is cached only because of a constant TAKE or SKIP:
+		/// <see cref="IsParameterDependedQuery"/> lets it be cached, as its text cannot change, where it was rendered with the
+		/// values of each run before. That is a constant TAKE or SKIP that the provider takes as a parameter, and the sum of a
+		/// constant SKIP and TAKE on a provider that cannot skip rows. A render of such a statement that reads a value it does
+		/// not have renders with the values again. The statements of one concatenated command share that decision: when one of
+		/// them is cached only because of a constant TAKE or SKIP, a value read by any of them renders the whole command with
+		/// the values, and the command is not reused. A statement cached for another reason keeps the command rendered without
+		/// them.
+		/// </summary>
+		internal static bool IsCachedForConstantTakeSkip(SqlStatement statement, SqlProviderFlags flags)
+		{
+			return null != statement.Find(flags, static (flags, e) =>
+				e is SelectQuery query
+				&& (
+					query.Select.TakeValue is { } take
+						&& (IsConstantSkipPlusTake(take) || take.ElementType == QueryElementType.SqlValue && flags.GetAcceptsTakeAsParameterFlag(query))
+					|| query.Select.SkipValue is { ElementType: QueryElementType.SqlValue }
+						&& flags.GetIsSkipSupportedFlag(query.Select.TakeValue)
+						&& flags.AcceptsTakeAsParameter
+				));
 		}
 
 		public virtual bool IsParameterDependedElement(NullabilityContext nullability, IQueryElement element, DataOptions dataOptions, MappingSchema mappingSchema)

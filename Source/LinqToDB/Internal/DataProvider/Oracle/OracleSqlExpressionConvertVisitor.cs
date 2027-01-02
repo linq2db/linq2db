@@ -316,17 +316,21 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				"&" => new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2),
 
 				// (a + b) - BITAND(a, b)
-				"|" => Sub(
+				"|" => new SqlBinaryExpression(
+						element.Type,
 						Add(element.Expr1, element.Expr2, element.SystemType),
+						"-",
 						new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2),
-					element.SystemType
+					Precedence.Subtraction
 				),
 
 				// (a + b) - BITAND(a, b) * 2
-				"^" => Sub(
+				"^" => new SqlBinaryExpression(
+						element.Type,
 						Add(element.Expr1, element.Expr2, element.SystemType),
+						"-",
 						Mul(new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2), 2),
-					element.SystemType
+					Precedence.Subtraction
 				),
 
 				_ => base.ConvertSqlBinaryExpression(element),

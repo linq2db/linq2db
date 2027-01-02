@@ -273,6 +273,25 @@ namespace LinqToDB.Internal.SqlProvider
 			return new QueryStructure(scenario, plan, statement, aliases);
 		}
 
+		/// <summary>
+		/// Whether a statement of <paramref name="structure"/> writes a value of the query's arguments into the SQL text (see
+		/// <see cref="QueryHelper.HasInlinedQueryArgument"/>). A structure prepared without values that does cannot be
+		/// rendered without them.
+		/// </summary>
+		internal static bool HasInlinedQueryArgument(QueryStructure structure)
+		{
+			if (QueryHelper.HasInlinedQueryArgument(structure.MainStatement))
+				return true;
+
+			foreach (var step in structure.Scenario.Steps)
+			{
+				if (step.Statement is { } statement && !ReferenceEquals(statement, structure.MainStatement) && QueryHelper.HasInlinedQueryArgument(statement))
+					return true;
+			}
+
+			return false;
+		}
+
 		public static AliasesContext PrepareStepAliases(IServiceProvider serviceProvider, SqlStatement statement)
 		{
 			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
@@ -301,17 +320,55 @@ namespace LinqToDB.Internal.SqlProvider
 				dataConnection.Options,
 				dataConnection.DataProvider.SqlProviderFlags,
 				dataConnection.MappingSchema,
-				// ALWAYS Transform (non-mutating) mode, even when converting all upfront. Unlike GetCommand — which runs its
-				// upfront convert once under Monitor.Enter(query) and caches the result, so it can safely use in-place Modify
-				// mode — the eager render cache is populated by several concurrent first-run threads over the SAME shared
-				// scenario statement. A Modify-mode convert would mutate that shared statement in place on multiple threads at
-				// once ("Collection was modified; enumeration operation may not execute"). Transform produces a fresh converted
-				// statement per render, leaving the shared one untouched; aliasing then runs over that fresh copy.
+				// ALWAYS Transform (non-mutating) mode, even when converting all upfront: the eager render cache is populated
+				// by several concurrent first-run threads over the SAME shared scenario statement. A Modify-mode convert would
+				// mutate that shared statement in place on multiple threads at once ("Collection was modified; enumeration
+				// operation may not execute"). Transform produces a fresh converted statement per render, leaving the shared
+				// one untouched; aliasing then runs over that fresh copy.
 				sqlOptimizer.CreateOptimizerVisitor(false),
 				sqlOptimizer.CreateConvertVisitor(false),
 				factory,
 				dataConnection.DataProvider.SqlProviderFlags.IsParameterOrderDependent,
 				parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
+
+		/// <summary>
+		/// Whether this run's values break the assumption of commands rendered without values that a query parameter of a
+		/// type that is not nullable is never <see langword="null"/> (see <see cref="QueryHelper.IsNullForNonNullableType"/>).
+		/// Such a run is rendered with its values instead of reusing the cached commands.
+		/// </summary>
+		internal static bool HasNullForNonNullableType(PreparedCommand[] commands, IReadOnlyParameterValues? parameterValues)
+		{
+			if (parameterValues == null)
+				return false;
+
+			foreach (var command in commands)
+			{
+				if (command.Concat != null && HasNullForNonNullableType(command.Concat.SqlParameters, parameterValues))
+					return true;
+
+				if (command.Batch != null)
+				{
+					foreach (var slot in command.Batch)
+					{
+						if (slot != null && HasNullForNonNullableType(slot.SqlParameters, parameterValues))
+							return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		static bool HasNullForNonNullableType(IReadOnlyList<SqlParameter> sqlParameters, IReadOnlyParameterValues parameterValues)
+		{
+			for (var p = 0; p < sqlParameters.Count; p++)
+			{
+				if (QueryHelper.IsNullForNonNullableType(sqlParameters[p], parameterValues))
+					return true;
+			}
+
+			return false;
+		}
 
 		/// <summary>
 		/// Binds a rendered scope's <paramref name="sqlParameters"/> into <see cref="DbParameter"/>s (<see langword="null"/>
@@ -408,8 +465,12 @@ namespace LinqToDB.Internal.SqlProvider
 		/// names are independent). For a non-parameter-dependent scenario the result is stable and can be cached across
 		/// executions; only DbParameter binding (<see cref="MaterializeDbParameters"/>) then repeats per execution.
 		/// </summary>
+		/// <param name="renderedWithValues">
+		/// When given, receives for each statement whether it was rendered with this run's values; such a render must not
+		/// be reused by another run.
+		/// </param>
 		internal static CommandWithParameters[] RenderStatementTemplates(
-			DataConnection dataConnection, IReadOnlyList<SqlStatement> statements, IReadOnlyParameterValues? parameterValues)
+			DataConnection dataConnection, IReadOnlyList<SqlStatement> statements, IReadOnlyParameterValues? parameterValues, bool[]? renderedWithValues = null)
 		{
 			var options      = dataConnection.Options;
 			var sqlOptimizer = dataConnection.DataProvider.GetSqlOptimizer (options);
@@ -433,25 +494,56 @@ namespace LinqToDB.Internal.SqlProvider
 				// table, whose rows are enumerated at render) would otherwise look non-dependent and lose its values.
 				// Each DbBatch statement is its own command/scope, so the decision is per statement.
 				var valueIndependent = !statement.IsParameterDependent
-					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options);
+					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options)
+					&& !QueryHelper.HasNullForNonNullableType(statement, parameterValues);
 
-				// Fresh normalizer per statement => each statement's parameters are named independently.
-				var optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : valueIndependent);
+				while (true)
+				{
+					// Fresh normalizer per statement => each statement's parameters are named independently.
+					var optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : valueIndependent);
 
-				sb.Value.Length = 0;
+					sb.Value.Length = 0;
 
-				// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
-				statement = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+					// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
+					var converted = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
 
-				var aliases = PrepareStepAliases(serviceProvider, statement);
+					// The conversion wrote a value of the query's arguments into the SQL text, which needs the values: render
+					// with them, and mark the statement so that the caller does not reuse this render.
+					if (valueIndependent && QueryHelper.HasInlinedQueryArgument(converted))
+					{
+						statement.IsParameterDependent = true;
+						valueIndependent               = false;
+
+						continue;
+					}
+
+					var aliases = PrepareStepAliases(serviceProvider, converted);
 
 #if BUGCHECK
-				RenderDiagnostics.BuildSqlCount++;
+					RenderDiagnostics.BuildSqlCount++;
 #endif
-				using (ActivityService.Start(ActivityID.BuildSql))
-					sqlBuilder.BuildSql(statement, sb.Value, optimizationContext, aliases, null, 0);
+					using (ActivityService.Start(ActivityID.BuildSql))
+						sqlBuilder.BuildSql(converted, sb.Value, optimizationContext, aliases, null, 0);
 
-				result[i] = new CommandWithParameters(sb.Value.ToString(), optimizationContext.GetParameters());
+					// The builder needed a value it did not have, for example to size a cast from the value: the same, when
+					// the statement is cached because of its constant TAKE or SKIP.
+					if (valueIndependent
+						&& optimizationContext.NeededWithheldValue
+						&& BasicSqlOptimizer.IsCachedForConstantTakeSkip(statement, dataConnection.DataProvider.SqlProviderFlags))
+					{
+						statement.IsParameterDependent = true;
+						valueIndependent               = false;
+
+						continue;
+					}
+
+					result[i] = new CommandWithParameters(sb.Value.ToString(), optimizationContext.GetParameters());
+
+					break;
+				}
+
+				if (renderedWithValues != null)
+					renderedWithValues[i] = !valueIndependent;
 			}
 
 			return result;

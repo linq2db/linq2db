@@ -317,7 +317,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					or DataType.VarBinary
 					or DataType.Blob:
 				{
-					return new SqlBinaryExpression(element.SystemType, element.Expr1, "||", element.Expr2, element.Precedence);
+					return new SqlBinaryExpression(element.Type, element.Expr1, "||", element.Expr2, element.Precedence);
 				}
 
 				case "&" or "|" or "^":
@@ -328,7 +328,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					var expr2     = expr2Type.IsUnsignedType() ? element.Expr2 : new SqlCastExpression(element.Expr2, expr2Type.ToUnsigned(), null, false);
 
 					if (expr1 != element.Expr1 || expr2 != element.Expr2)
-						return new SqlBinaryExpression(element.SystemType, expr1, element.Operation, expr2, element.Precedence);
+						return new SqlBinaryExpression(element.Type, expr1, element.Operation, expr2, element.Precedence);
 
 					break;
 				}
@@ -339,6 +339,8 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 		// Cast a Decimal operand to Double when the other operand is floating-point, so YQL accepts the
 		// mixed-type arithmetic. (Floating/floating pairs, and Decimal/Decimal pairs with a decimal result, are left untouched.)
+		// The aligned node keeps only the CLR type: its arithmetic now runs in Double, so the declared Decimal type no longer
+		// describes it, and keeping that type would let a cast to it be folded.
 		SqlBinaryExpression AlignFloatingDecimal(SqlBinaryExpression element)
 		{
 			var t1 = QueryHelper.GetDbDataType(element.Expr1, MappingSchema);

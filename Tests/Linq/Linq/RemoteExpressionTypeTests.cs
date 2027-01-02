@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.SqlQuery;
@@ -15,8 +16,8 @@ using Shouldly;
 namespace Tests.Linq
 {
 	/// <summary>
-	/// A typed <see cref="SqlBinaryExpression"/> must keep its <see cref="DbDataType"/> on the remote path, so the server
-	/// folds the same non-mandatory casts as the direct path.
+	/// A typed <see cref="SqlBinaryExpression"/> must keep its <see cref="DbDataType"/> on the remote path and when a visitor
+	/// rebuilds it, so the same non-mandatory casts are folded whichever path renders the query.
 	/// </summary>
 	[TestFixture]
 	public class RemoteExpressionTypeTests : TestBase
@@ -27,6 +28,21 @@ namespace Tests.Linq
 			[Column, PrimaryKey               ] public int     Id { get; set; }
 			[Column(Precision = 10, Scale = 2)] public decimal A  { get; set; }
 			[Column(Precision = 10, Scale = 2)] public decimal B  { get; set; }
+		}
+
+		[Table]
+		sealed class NullableDecimalTable
+		{
+			[Column, PrimaryKey               ] public int      Id { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal  A  { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal? C  { get; set; }
+		}
+
+		[Table]
+		sealed class IntTable
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+			[Column            ] public int A  { get; set; }
 		}
 
 		// derived from the provider's decimal mapping: ClickHouse has no generic DataType.Decimal type name
@@ -57,6 +73,67 @@ namespace Tests.Linq
 			}
 		}
 
+		// (a + 1) + 2 typed SmallInt over an int, cast to the default int type: the optimizer folds the literals into a + 3
+		sealed class FoldedSumCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var inner = new SqlBinaryExpression(small, builder.GetExpression(0)!, "+", new SqlValue(small, 1), Precedence.Additive);
+				var outer = new SqlBinaryExpression(small, inner, "+", new SqlValue(small, 2), Precedence.Additive);
+
+				builder.ResultExpression = new SqlCastExpression(outer, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		// the same without a fold: a + b typed SmallInt, cast to the default int type
+		sealed class PlainSumCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var sum   = new SqlBinaryExpression(small, builder.GetExpression(0)!, "+", builder.GetExpression(1)!, Precedence.Additive);
+
+				builder.ResultExpression = new SqlCastExpression(sum, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		// a ^ b typed SmallInt, cast to the default int type: providers that rewrite `^` build a new node
+		sealed class XorCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var xor   = new SqlBinaryExpression(small, builder.GetExpression(0)!, "^", builder.GetExpression(1)!, Precedence.Bitwise);
+
+				builder.ResultExpression = new SqlCastExpression(xor, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		// a / b typed SmallInt, cast to the default int type: DuckDB writes an integer `/` as `//`
+		sealed class DivideCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small    = new DbDataType(typeof(int), DataType.Int16);
+				var quotient = new SqlBinaryExpression(small, builder.GetExpression(0)!, "/", builder.GetExpression(1)!, Precedence.Multiplicative);
+
+				builder.ResultExpression = new SqlCastExpression(quotient, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(XorCastBuilder), ServerSideOnly = true)]
+		static int XorCast(int a, int b) => a ^ b;
+
+		[Sql.Extension("", BuilderType = typeof(DivideCastBuilder), ServerSideOnly = true)]
+		static int DivideCast(int a, int b) => a / b;
+
+		[Sql.Extension("", BuilderType = typeof(FoldedSumCastBuilder), ServerSideOnly = true)]
+		static int FoldedSumCast(int a) => a + 3;
+
+		[Sql.Extension("", BuilderType = typeof(PlainSumCastBuilder), ServerSideOnly = true)]
+		static int PlainSumCast(int a, int b) => a + b;
+
 		[Sql.Extension("", BuilderType = typeof(SameTypeCastBuilder), ServerSideOnly = true)]
 		static decimal SameTypeCast(decimal a, decimal b) => a + b;
 
@@ -67,6 +144,9 @@ namespace Tests.Linq
 
 		// CAST(...), PostgreSQL `::`, DB2 DECIMAL(x, p, s), ClickHouse toDecimalNN(x, s)
 		const string CastPattern = @"(?i)\bCAST\b|::|\bDecimal\(|\btoDecimal\d+\(";
+
+		// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x); ClickHouse types the literal 3 as toInt16(3), so the width is named
+		const string IntCastPattern = @"(?i)\bCAST\b|::|\btoInt32\(";
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6055")]
 		public void RedundantCastIsFolded([DataSources] string context)
@@ -98,6 +178,112 @@ namespace Tests.Linq
 
 			GetCurrentBaselines()
 				.ShouldMatch(CastPattern);
+		}
+
+		// The convert visitor lowers the COALESCE operand, so the sum is rebuilt around it: the rebuilt sum must keep the
+		// Decimal(10,2) it was built with, or the cast to the default decimal type looks redundant and is folded.
+		// Access drops a cast to a decimal type on both paths, as in NarrowingCastIsKept, so there is no cast to lose.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverRebuiltExpressionIsKept([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new NullableDecimalTable { Id = 1, A = 1.25m, C = 2.5m }]);
+
+			// rounded: AseClient#240, as above
+			Math.Round(table.Select(r => DefaultTypeCast(r.A, r.C ?? 0)).Single(), 10)
+				.ShouldBe(3.75m);
+
+			GetCurrentBaselines()
+				.ShouldMatch(CastPattern);
+		}
+
+		// The folded sum must keep the SmallInt it was built with, as the sum without a fold does: a provider that writes
+		// the cast for the sum without a fold writes it for the folded one too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverFoldedExpressionIsKept([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new IntTable { Id = 1, A = 5 }]);
+
+			table
+				.Select(r => PlainSumCast(r.A, r.Id))
+				.Single()
+				.ShouldBe(6);
+
+			var plain = GetCurrentBaselines();
+
+			table
+				.Select(r => FoldedSumCast(r.A))
+				.Single()
+				.ShouldBe(8);
+
+			var folded = GetCurrentBaselines()[plain.Length..];
+
+			if (Regex.IsMatch(plain, IntCastPattern))
+				folded.ShouldMatch(IntCastPattern);
+		}
+
+		// A provider that writes `^` or an integer `/` as another operator or as an expression builds a new node: it must keep
+		// the SmallInt the operator was built with, as the sum does, or the cast to the default int type looks redundant.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverRewrittenOperatorIsKept([DataSources] string context, [Values] bool xor)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new IntTable { Id = 1, A = 5 }]);
+
+			table
+				.Select(r => PlainSumCast(r.A, r.Id))
+				.Single()
+				.ShouldBe(6);
+
+			var plain = GetCurrentBaselines();
+
+			if (xor)
+			{
+				table
+					.Select(r => XorCast(r.A, r.Id))
+					.Single()
+					.ShouldBe(4);
+			}
+			else
+			{
+				table
+					.Select(r => DivideCast(r.A, r.Id))
+					.Single()
+					.ShouldBe(5);
+			}
+
+			var rewritten = GetCurrentBaselines()[plain.Length..];
+
+			if (Regex.IsMatch(plain, IntCastPattern))
+				rewritten.ShouldMatch(IntCastPattern);
+		}
+
+		// a clone rebuilds every node the way a Transform visit rebuilds a changed one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void BinaryAndUnaryKeepDbDataTypeWhenRebuilt()
+		{
+			DbDataType[] types =
+			[
+				new(typeof(decimal), DataType.Decimal,  null,             null, 10,   2),
+				new(typeof(decimal), DataType.Decimal,  "numeric(38, 6)", null, 38,   6),
+				new(typeof(string),  DataType.NVarChar, "nvarchar(50)",   50,   null, null),
+				new(typeof(long),    DataType.Int64),
+			];
+
+			foreach (var type in types)
+			{
+				var binary = new SqlBinaryExpression(type, new SqlValue(type, null), "+", new SqlValue(type, null), Precedence.Additive);
+				var unary  = new SqlUnaryExpression(type, new SqlValue(type, null), SqlUnaryOperation.Negation, Precedence.Unary);
+
+				var clonedBinary = binary.Clone(static _ => true);
+				var clonedUnary  = unary.Clone(static _ => true);
+
+				clonedBinary.ShouldNotBeSameAs(binary);
+				clonedBinary.Type.ShouldBe(type);
+				clonedUnary.ShouldNotBeSameAs(unary);
+				clonedUnary.Type.ShouldBe(type);
+			}
 		}
 
 		// type inference does not read a unary node's own type, so only a serializer round trip guards that half

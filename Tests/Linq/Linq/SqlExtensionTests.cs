@@ -592,10 +592,8 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
-		[ActiveIssue(6413, SkipForLinqService = true, ErrorTypeName = "System.FormatException",
+		[ActiveIssue(6413, ErrorTypeName = "System.FormatException",
 			Details = "The greedy placeholder pattern merges two delimited placeholders on one line and leaves an unbalanced format; the FormatException message differs per runtime ('Unexpected closing brace...' on .NET Core, 'Input string was not in a correct format.' on .NET Framework), so only the type is pinned; measured on every local provider and on CI (NETFX: SQL Server 2005-2016, Access OleDb/ODBC, SqlCe).")]
-		[ActiveIssue(6413, SkipForNonLinqService = true, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Transform-mode mutation check could not render the element",
-			Details = "Remote: the same unbalanced format leaves the statement unrenderable, reported by the BUGCHECK mutation check; measured on every local provider.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6413")]
 		public void DelimitedPlaceholderRepeatedOnOneLineRendersFullList([DataSources] string context)
 		{
@@ -618,6 +616,136 @@ namespace Tests.Linq
 			query
 				.ToArray()
 				.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class FixedParameterRow
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int? Value { get; set; }
+
+			public static readonly FixedParameterRow[] Data =
+			[
+				new() { Id = 1, Value = 5    },
+				new() { Id = 2, Value = null },
+				new() { Id = 3, Value = 7    },
+			];
+		}
+
+		// A parameter that an extension builder creates through the SqlParameter constructor has no accessor: it holds a
+		// fixed value and sends it on every execution. A comparison with it follows that value, as one with a constant does:
+		// an int parameter that holds NULL compares with IS NULL, directly and through a remote context alike. Each query
+		// runs twice, so the second run uses the cached command.
+		[Test]
+		public void FixedParameterComparison([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FixedParameterRow.Data);
+
+			for (var run = 0; run < 2; run++)
+			{
+				table
+					.Where(r => r.Value == NullIntParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 2 });
+
+				LastQuery!.ShouldContain("IS NULL");
+
+				table
+					.Where(r => r.Value != NullIntParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 1, 3 });
+
+				LastQuery!.ShouldContain("IS NOT NULL");
+
+				table
+					.Where(r => r.Value == FiveParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				table
+					.Where(r => r.Value != FiveParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 2, 3 });
+			}
+		}
+
+#if BUGCHECK
+		// The value of a parameter without an accessor cannot change between runs, so a query that compares with one
+		// renders its command once, also when the parameter holds NULL and the comparison becomes IS NULL. ClickHouse writes
+		// every value into the SQL text instead of sending a parameter, so it renders such a query on every execution.
+		[Test, QueryCacheTest]
+		public void FixedParameterComparisonReusesCommand([DataSources(false, TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FixedParameterRow.Data);
+
+			var equal = table
+				.Where(r => r.Value == NullIntParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			var notEqual = table
+				.Where(r => r.Value != NullIntParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			var five = table
+				.Where(r => r.Value == FiveParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			for (var run = 0; run < 2; run++)
+			{
+				var renders = LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount;
+
+				equal
+					.ToArray()
+					.ShouldBe(new[] { 2 });
+
+				equal
+					.First()
+					.ShouldBe(2);
+
+				notEqual
+					.ToArray()
+					.ShouldBe(new[] { 1, 3 });
+
+				five
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				if (run > 0)
+					LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount.ShouldBe(renders, "the second run rendered a command again");
+			}
+		}
+#endif
+
+		[Sql.Extension("", BuilderType = typeof(FixedParameterBuilder), ServerSideOnly = true, CanBeNull = true)]
+		static int? NullIntParameter()
+			=> throw new ServerSideOnlyException(nameof(NullIntParameter));
+
+		[Sql.Extension("", BuilderType = typeof(FixedParameterBuilder), ServerSideOnly = true)]
+		static int FiveParameter()
+			=> throw new ServerSideOnlyException(nameof(FiveParameter));
+
+		// an int (not int?) parameter that holds NULL for NullIntParameter and 5 for FiveParameter
+		sealed class FixedParameterBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var value = builder.Member.Name == nameof(FiveParameter) ? 5 : (int?)null;
+
+				builder.ResultExpression = new SqlParameter(builder.Mapping.GetDbDataType(typeof(int)), "fixed", value);
+			}
 		}
 
 		[Sql.Extension("{first} NOT IN ({names, ', '})\nAND {second} NOT IN ({names, ', '})", IsPredicate = true, BuilderType = typeof(InlineNamesBuilder), ServerSideOnly = true)]

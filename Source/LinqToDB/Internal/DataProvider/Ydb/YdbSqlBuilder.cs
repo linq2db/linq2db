@@ -410,13 +410,11 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 		protected override void BuildInListPredicate(SqlPredicate.InList predicate)
 		{
-			static List<object?>? TryMaterializeItems(
-				ISqlBuilderRenderContext      renderContext,
-				IReadOnlyList<ISqlExpression> values)
+			List<object?>? TryMaterializeItems(IReadOnlyList<ISqlExpression> values)
 			{
 				if (values is [SqlParameter pr])
 				{
-					var pv = pr.GetParameterValue(renderContext.EvaluationContext.ParameterValues).ProviderValue;
+					var pv = GetRenderValue(pr).ProviderValue;
 					switch (pv)
 					{
 						case string:
@@ -437,7 +435,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 							tmp.Add(sv.Value);
 							break;
 						case SqlParameter sp:
-							tmp.Add(sp.GetParameterValue(renderContext.EvaluationContext.ParameterValues).ProviderValue);
+							tmp.Add(GetRenderValue(sp).ProviderValue);
 							break;
 						default:
 							return null;
@@ -447,7 +445,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				return tmp;
 			}
 
-			var items = TryMaterializeItems(RenderContext, predicate.Values);
+			var items = TryMaterializeItems(predicate.Values);
 			if (items == null)
 			{
 				base.BuildInListPredicate(predicate);

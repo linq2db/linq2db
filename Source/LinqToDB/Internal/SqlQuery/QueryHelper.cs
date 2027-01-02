@@ -2068,6 +2068,44 @@ namespace LinqToDB.Internal.SqlQuery
 			return type.IsNullableOrReferenceType || type is INullable;
 		}
 
+		/// <summary>
+		/// A statement rendered without parameter values takes a query parameter whose type is not nullable as never
+		/// <see langword="null"/>. A conversion can still send <see langword="null"/> for such a value (an enum member
+		/// mapped to <see langword="null"/>, a value converter or mapping-schema conversion that returns
+		/// <see langword="null"/>), and then the render must use this run's values, or a comparison keeps <c>= @p</c>
+		/// where <c>IS NULL</c> is needed. Only the values this run passes count: a parameter without an accessor holds a
+		/// fixed value, which a render without values reads too, so its <see langword="null"/> is in the cached command.
+		/// </summary>
+		internal static bool IsNullForNonNullableType(SqlParameter parameter, IReadOnlyParameterValues parameterValues)
+		{
+			if (!parameter.IsQueryParameter || TypeCanBeNull(parameter.Type.SystemType))
+				return false;
+
+			return parameterValues.TryGetValue(parameter, out var parameterValue)
+				&& parameterValue.ProviderValue is null or DBNull;
+		}
+
+		/// <inheritdoc cref="IsNullForNonNullableType(SqlParameter, IReadOnlyParameterValues)"/>
+		internal static bool HasNullForNonNullableType(SqlStatement statement, IReadOnlyParameterValues? parameterValues)
+		{
+			if (parameterValues == null)
+				return false;
+
+			return statement.Find(parameterValues, static (values, e) => e is SqlParameter parameter && IsNullForNonNullableType(parameter, values)) != null;
+		}
+
+		/// <summary>
+		/// Whether <paramref name="element"/> writes a value of the query's arguments into the SQL text: a parameter that takes
+		/// its value from the arguments but is no longer a query parameter. A provider conversion does this where the
+		/// database does not accept a parameter (Informix: every parameter below <c>Nvl</c>, a date/time result of a
+		/// conditional). Converted without parameter values, such a literal has no value to write, so the conversion must be
+		/// redone with the values of the run, and its command depends on them.
+		/// </summary>
+		internal static bool HasInlinedQueryArgument(IQueryElement element)
+		{
+			return element.Find(static e => e is SqlParameter { IsQueryParameter: false, AccessorId: not null }) != null;
+		}
+
 		public static bool CalcCanBeNull(Type? type, bool? canBeNull, ParametersNullabilityType isNullable, IEnumerable<bool> nullInfo)
 		{
 			if (canBeNull != null)
