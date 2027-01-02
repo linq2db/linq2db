@@ -19,6 +19,32 @@ namespace Tests.Linq
 	[TestFixture]
 	public class SubQueryTests : TestBase
 	{
+		// The filter counts rows of the table the aggregate reads. A table in a variable is the same node in both places.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void AggregateFilteredBySubQueryOverTheSameTable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.GetTable<Child>();
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Sum   = children
+						.Where(c => c.ParentID == p.ParentID && c.ChildID % 10 > children.Count(x => x.ParentID == c.ParentID) - 2)
+						.Sum(c => c.ChildID),
+					Count = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Where(c => c.ChildID % 10 > children.Count(x => x.ParentID == 2))
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void Test1([DataSources] string context)

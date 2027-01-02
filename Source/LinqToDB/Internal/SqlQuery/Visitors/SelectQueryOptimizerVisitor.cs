@@ -1127,6 +1127,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
+		static bool IsReadBySubQuery(IQueryElement clause, SqlColumn column)
+		{
+			return clause.AnyElement(e => e is SelectQuery subQuery && subQuery.HasElement(column));
+		}
+
 		static bool IsGroupingQueryCanBeOptimized(SelectQuery selectQuery)
 		{
 			if (selectQuery.HasHaving)
@@ -2457,6 +2462,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				return true;
 			}
 
+			// A window function never moves into ORDER BY, on any provider: it stays a column of the subquery.
+			if (!forMovingToColumn
+				&& parentQuery.OrderBy.AnyElement(e => e is SqlColumn column && column.Parent == subQuery && QueryHelper.ContainsWindowFunction(column.Expression)))
+			{
+				return false;
+			}
+
 			if (!_providerFlags.IsOrderBySubQuerySupported)
 			{
 				if (parentQuery.OrderBy.AnyElement(oi =>
@@ -2718,6 +2730,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					if (parentQuery.Having.HasElement(column) || parentQuery.Select.GroupBy.HasElement(column))
 					{
 						// aggregate moving not allowed
+						return false;
+					}
+
+					if (IsReadBySubQuery(parentQuery.OrderBy, column))
+					{
+						// A subquery of ORDER BY would hold the aggregate, and nothing else would keep the GROUP BY.
 						return false;
 					}
 

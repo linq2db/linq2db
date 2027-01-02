@@ -2173,6 +2173,34 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		// The projections of a set operation are built for its first reader. Here that is the filter, while Math.Abs is
+		// translated, and the detail still needs the parent's group as a query.
+		// The merge for the first reader is builder behaviour; SQLite, which loads such a detail, is enough to show it.
+		[Test]
+		public void DetailOverParentGroupAfterConcatFilteredByFunction([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Later = db.Child
+						.Where(d => g.Count(c => c.ChildID < d.ChildID) > 0)
+						.OrderBy(d => d.ChildID)
+						.Select(d => d.ChildID)
+						.ToList(),
+				};
+
+			var query = grouped
+				.Concat(grouped)
+				.Where(r => Math.Abs(r.Key) < 3);
+
+			AssertQuery(query);
+		}
+
 		[Table]
 		sealed class Item
 		{

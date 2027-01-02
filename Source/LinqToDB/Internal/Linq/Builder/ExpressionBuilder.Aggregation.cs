@@ -32,6 +32,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			public bool                                     IsEmptyGroupBy    { get; init; }
 			public ContextRefExpression?                    SqlContext        { get; init; }
 			public SelectQuery?                             SelectQuery       => SqlContext?.BuildContext.SelectQuery;
+			public SelectQuery?                             GroupingQuery     { get; init; }
+			public IReadOnlyList<SelectQuery>               ConsumerQueries   { get; init; } = [];
+			public bool                                     ReadsOutsideGroup { get; private set; }
+			public List<SqlJoinedTable>                     OutsideJoins      { get; } = [];
 
 			public bool TranslateExpression(Expression expression, [NotNullWhen(true)] out ISqlExpression? sql, [NotNullWhen(false)] out SqlErrorExpression? error)
 			{
@@ -58,6 +62,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					contextToUse = rootGroup.Element;
 				}
 
+				var groupJoins = IsGroupBy && SelectQuery != null ? GetJoins(SelectQuery) : null;
+
 				var translated = builder.BuildSqlExpression(contextToUse, expressionToTranslate);
 
 				if (translated is not SqlPlaceholderExpression placeholder)
@@ -76,6 +82,57 @@ namespace LinqToDB.Internal.Linq.Builder
 					var nullability       = NullabilityContext.GetContext(SqlContext?.BuildContext.SelectQuery);
 					var optimized         = optimizer.Optimize(evaluationContext, nullability, builder.DataOptions, contextToUse.MappingSchema, sql, true, true);
 					sql = (ISqlExpression)optimized;
+				}
+
+				if (groupJoins != null)
+				{
+					// A subquery of the input is joined to the query of the grouping, and the input holds its column only.
+					var inputJoins = GetJoins(SelectQuery!)
+						.Except(groupJoins, QueryElement.ReferenceComparer)
+						.Cast<SqlJoinedTable>()
+						.ToList();
+
+					OutsideJoins.AddRange(inputJoins.Where(join => !IsComputedInGroup(join, inputJoins)));
+
+					if (OutsideJoins.Count > 0 || !IsComputedInGroup(sql, inputJoins) || QueryHelper.IsDependsOnSources(sql, builder._groupRowsSubQueries))
+						ReadsOutsideGroup = true;
+				}
+
+				return true;
+			}
+
+			static List<SqlJoinedTable> GetJoins(SelectQuery query)
+			{
+				return QueryHelper.EnumerateAccessibleTableSources(query)
+					.SelectMany(source => source.Joins)
+					.ToList();
+			}
+
+			// Whether the grouping's query can compute an input of its aggregate, or a subquery of that input, row by row. It cannot
+			// when that reads a column of the query, such as another of its aggregates, or of `GroupingQuery` over it (the key of
+			// a joined grouping), or a source joined beside it that the grouping does not read already, before or after `GroupBy`
+			// (`GroupingQuery` holds a `Where` over the groups; null when the provider has no lateral join to correlate the
+			// grouping by). A query it is nested in is read as a correlation.
+			bool IsComputedInGroup(IQueryElement input, List<SqlJoinedTable> inputJoins)
+			{
+				var groupQuery = SelectQuery!;
+
+				if (QueryHelper.IsDependsOnSource(input, groupQuery))
+					return false;
+
+				HashSet<ISqlTableSource>? inside = null;
+
+				foreach (var source in ConsumerQueries.SelectMany(QueryHelper.EnumerateAccessibleSources))
+				{
+					if (!QueryHelper.IsDependsOnSource(input, source))
+						continue;
+
+					inside ??= new HashSet<ISqlTableSource>(groupQuery.Select.From.Tables.SelectMany(QueryHelper.EnumerateAccessibleSources), QueryElement.ReferenceComparer);
+
+					// The columns of the grouping's query and the joins of the input say nothing here: they come from the aggregates
+					// being decided.
+					if (!inside.Contains(source) && (GroupingQuery == null || ReferenceEquals(source, GroupingQuery) || !QueryHelper.IsDependsOnSource(GroupingQuery, source, [groupQuery.Select, .. inputJoins])))
+						return false;
 				}
 
 				return true;
@@ -438,7 +495,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var sourceParamTyped = BuildExpressionUtils.EnsureEnumerableType(sourceParam, dataSequence.Type);
 
-			var body = allowedBody == null ? sourceParamTyped : allowedBody.Replace(dataSequence, sourceParamTyped);
+			// Only the start of the sequence: a lambda of the call can query the same source, the same node when it is a variable.
+			var body = allowedBody == null
+				? sourceParamTyped
+				: ReplaceSequenceRoot(allowedBody, dataSequence, sourceParamTyped) ?? allowedBody;
 
 			body = SimplifyQueryableCasting(body);
 
@@ -494,6 +554,102 @@ namespace LinqToDB.Internal.Linq.Builder
 			return root;
 		}
 
+		// The sequence with the source it starts from replaced; the operators applied over it stay. Null when `root` is not where
+		// the sequence starts.
+		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
+		{
+			if (ReferenceEquals(sequence, root))
+				return replacement;
+
+			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
+				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
+			{
+				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
+			}
+
+			return null;
+		}
+
+		// The grouping an aggregate of which has its input translated.
+		IBuildContext? _aggregatedGrouping;
+
+		// The queries that read an aggregate built over the rows of its group. Another aggregate of the group, read by a lambda of
+		// that one, is read inside the query over the rows, and still reads what is joined beside the grouping in these.
+		SelectQuery[] _groupRowsConsumers = [];
+
+		// The sources of the subqueries that the input of such an aggregate brought to the query of the grouping, taken out of it
+		// since. The builder keeps their translation, so another aggregate can read them again.
+		readonly HashSet<ISqlTableSource> _groupRowsSubQueries = new(QueryElement.ReferenceComparer);
+
+		SelectQuery[] GetGroupConsumers(SelectQuery groupingQuery)
+		{
+			if (_buildVisitor.BuildContext is not { SelectQuery: var consumer })
+				return [];
+
+			return _groupRowsConsumers.Any(q => QueryHelper.EnumerateAccessibleSources(q).Contains(groupingQuery, QueryElement.ReferenceComparer))
+				? [.. _groupRowsConsumers, consumer]
+				: [consumer];
+		}
+
+		// The call with the start of its sequence replaced. Only the sequence: a lambda of the call still reads the group.
+		static Expression? ReplaceCallSource(MethodCallExpression call, int sequenceIndex, Expression source, Expression replacement)
+		{
+			if (ReplaceSequenceRoot(call.Arguments[sequenceIndex].UnwrapConvert(), source, replacement) is not { } replaced)
+				return null;
+
+			var arguments = call.Arguments.ToArray();
+
+			arguments[sequenceIndex] = replaced;
+
+			return call.Update(call.Object, arguments);
+		}
+
+		// An aggregate the grouping's query cannot compute, over the group's rows read in a query of their own. Null when the call
+		// does not reach the grouping by a sequence it spells.
+		Expression? BuildOverGroupRows(
+			MethodCallExpression          call,
+			int                           sequenceIndex,
+			GroupByBuilder.GroupByContext grouping,
+			ContextRefExpression          groupingRef,
+			Expression                    source,
+			Expression?                   resolvedSource)
+		{
+			// A subtotal row has no key to find its rows by: the parts of the key it sums over read NULL.
+			if (grouping.SubQuery.SelectQuery.GroupBy.GroupingType != GroupingType.Default)
+				return new SqlErrorExpression(call, ErrorHelper.Error_GroupRowsOverGroupingSets, call.Type);
+
+			// A sequence the call reaches through a member (`let big = g.Where(…)`) keeps what it applies to the rows.
+			var rows = grouping.GetInterfaceGroupingType().IsSameOrParentOf(source.Type) || resolvedSource == null
+				? grouping.MakeSubQueryExpression(source, matchNullKeys: true)
+				: ReplaceSequenceRoot(resolvedSource, groupingRef, grouping.MakeSubQueryExpression(groupingRef, matchNullKeys: true));
+
+			if (rows == null || ReplaceCallSource(call, sequenceIndex, source, rows) is not { } overRows)
+				return null;
+
+			var saveConsumers = _groupRowsConsumers;
+			var saveGrouping  = _aggregatedGrouping;
+
+			if (_buildVisitor.BuildContext is { SelectQuery: var consumer })
+				_groupRowsConsumers = [.. _groupRowsConsumers, consumer];
+
+			_aggregatedGrouping = null;
+
+			var aggregate = BuildSqlExpression(_buildVisitor.BuildContext, overRows);
+
+			_groupRowsConsumers = saveConsumers;
+			_aggregatedGrouping = saveGrouping;
+
+			if (aggregate is not SqlPlaceholderExpression)
+				return aggregate;
+
+			// On the optional side of an outer join a missing group has a NULL key, which would correlate the rows of another
+			// group, or none. They are read only when the group is there: otherwise NULL, as a column of the joined group reads.
+			// Over a group that is always there the test is always true and is optimized away.
+			return BuildSqlExpression(
+				_buildVisitor.BuildContext,
+				Expression.Condition(grouping.MakeIsThereCondition(), aggregate, new DefaultValueExpression(MappingSchema, aggregate.Type, true)));
+		}
+
 		public Expression? BuildAggregationFunction( 
 			int                                                       sequenceExpressionIndex,
 			Expression                                                functionExpression,
@@ -514,6 +670,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			ContextRefExpression? contextRef         = null;
 
+			// the sequence as the call spells it, before it is resolved to its context, and what a member it spells resolves to
+			Expression? sourceInCall   = null;
+			Expression? resolvedSource = null;
+
 			var orderDefined = false;
 
 			while (true)
@@ -523,7 +683,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					var root = TraverseToAggregate(current);
 					if (ExpressionEqualityComparer.Instance.Equals(root, current))
 					{
-						contextRef = refExpression;
+						contextRef     =   refExpression;
+						sourceInCall ??= refExpression;
 						break;
 					}
 
@@ -536,7 +697,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						}
 					}
 
-					current = root;
+					sourceInCall ??= current;
+					current        =   root;
 					continue;
 				}
 
@@ -582,9 +744,19 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					root = root.UnwrapConvert();
 
+					// A sequence on the optional side of an outer join is read as its context, as TraverseToAggregate reads one.
+					if (root is SqlDefaultIfEmptyExpression { InnerExpression: ContextRefExpression innerRef })
+						root = innerRef;
+
 					if (chain?.Count > 0)
 					{
 						chain[0] = (MethodCallExpression)chain[0].Replace(current, root);
+					}
+
+					if (sourceInCall == null)
+					{
+						sourceInCall   = current;
+						resolvedSource = root;
 					}
 
 					current = root;
@@ -760,9 +932,36 @@ namespace LinqToDB.Internal.Linq.Builder
 				IsDistinct        = isDistinct,
 				IsGroupBy         = isGroupBy,
 				IsEmptyGroupBy    = isEmptyGroupBy,
+				GroupingQuery     = isGroupBy && DataContext.SqlProviderFlags.IsApplyJoinSupported ? contextRef.BuildContext.SelectQuery : null,
+				ConsumerQueries   = isGroupBy ? GetGroupConsumers(contextRef.BuildContext.SelectQuery) : [],
 			};
 
+			var saveGrouping = _aggregatedGrouping;
+
+			_aggregatedGrouping = contextRef.BuildContext;
+
 			var result = functionFactory(aggregationInfo);
+
+			_aggregatedGrouping = saveGrouping;
+
+			// Read by another aggregate of the same group, this one stays in the grouping's query: the outer one reads a column of
+			// that query then, so it is built again over the group's rows, and this one with it.
+			if (aggregationInfo.ReadsOutsideGroup
+				&& !ReferenceEquals(saveGrouping, contextRef.BuildContext)
+				&& contextRef.BuildContext is GroupByBuilder.GroupByContext groupContext
+				&& BuildOverGroupRows((MethodCallExpression)functionExpression, sequenceExpressionIndex, groupContext, contextRef, sourceInCall!, resolvedSource) is { } overRows)
+			{
+				foreach (var join in aggregationInfo.OutsideJoins)
+				{
+					_groupRowsSubQueries.UnionWith(QueryHelper.EnumerateAccessibleSources(join.Table));
+
+					foreach (var source in QueryHelper.EnumerateAccessibleTableSources(groupContext.SubQuery.SelectQuery).ToList())
+						source.Joins.Remove(join);
+				}
+
+				return overRows;
+			}
+
 			if (result.SqlExpression != null)
 			{
 				var alias       = _buildVisitor.Alias ?? (functionExpression as MethodCallExpression)?.Method.Name;

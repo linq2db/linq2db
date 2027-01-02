@@ -1744,5 +1744,846 @@ namespace Tests.Linq
 				.OrderBy(r => r.CategoryId)
 				.ShouldBe(expectedJoined.OrderBy(r => r.CategoryId));
 		}
+
+		// The seed has five rows in category 1 and two rows in each of categories 2 and 3, so an ordering by the group's
+		// row count ties categories 2 and 3.
+
+		static void ShouldReadTableOnce<T>(IQueryable<T> query)
+		{
+			query
+				.CountTables()
+				.ShouldBe(1);
+		}
+
+		// One function per query: here a second read of the source table gives the right rows, so only the statement
+		// tells the difference.
+		[Test]
+		public void DefinedWindowReadsGroupAggregatesOnce([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var orderBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderByDesc(g.Count())
+					.ThenByDesc(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.Rank(f => f.UseWindow(wnd)),
+				};
+
+			var thenBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenByDesc(g.Sum(t => t.IntValue)))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var partitionBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.PartitionBy(g.Count())
+					.OrderBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			// The filter of the aggregate reads the group's key.
+			var filtered =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Key * 30))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			orderBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([1L, 3L, 2L]);
+
+			thenBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([3L, 2L, 1L]);
+
+			partitionBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([1L, 1L, 2L]);
+
+			filtered
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([3L, 1L, 2L]);
+
+			ShouldReadTableOnce(orderBy);
+			ShouldReadTableOnce(thenBy);
+			ShouldReadTableOnce(partitionBy);
+			ShouldReadTableOnce(filtered);
+		}
+
+		// Two functions share the window. The aggregates in it are the group's own: they are not computed again over the
+		// source table.
+		[Test]
+		public void DefinedWindowOverGroupAggregatesShared([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w.OrderBy(g.Count()))
+				select new
+				{
+					CategoryId = g.Key,
+					Rank       = Sql.Window.Rank(f => f.UseWindow(wnd)),
+					DenseRank  = Sql.Window.DenseRank(f => f.UseWindow(wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, Rank = 3L, DenseRank = 2L },
+				new { CategoryId = 2, Rank = 1L, DenseRank = 1L },
+				new { CategoryId = 3, Rank = 1L, DenseRank = 1L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		[Test]
+		public void DefinedWindowOverFilteredGroupAggregates([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				where g.Sum(t => t.IntValue) > 100
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(),
+					RowNumber  = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+					Rank       = Sql.Window.Rank(f => f.UseWindow(wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, Count = 5, RowNumber = 2L, Rank = 2L },
+				new { CategoryId = 3, Count = 2, RowNumber = 1L, Rank = 1L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		// The window is defined inside the subquery that groups, and used outside it.
+		[Test]
+		public void DefinedWindowOverGroupAggregatesThroughSubquery([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var grouped =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					wnd,
+				};
+
+			var query =
+				from g in grouped.AsSubQuery()
+				select new
+				{
+					g.CategoryId,
+					RowNumber = Sql.Window.RowNumber(f => f.UseWindow(g.wnd)),
+					Rank      = Sql.Window.Rank(f => f.UseWindow(g.wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, RowNumber = 3L, Rank = 3L },
+				new { CategoryId = 2, RowNumber = 1L, Rank = 1L },
+				new { CategoryId = 3, RowNumber = 2L, Rank = 2L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		// An aggregate the grouping's query cannot compute row by row is read from the group's rows in a subquery of its own:
+		// one whose input reads another aggregate of the group, a source joined to the grouping, or the key of a grouping
+		// that is joined itself. The row whose Id is a category's id supplies that category's threshold.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		// Informix does not accept a subquery as a key of a window.
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "not supported with window aggregates")]
+		public void DefinedWindowOverGroupAggregatesReadingOutsideTheGroup([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var nested =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Average(x => x.IntValue)))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(t => t.IntValue > g.Average(x => x.IntValue)),
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var joined =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > c.IntValue))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(t => t.IntValue > c.IntValue),
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var joinedKey =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Key * 30))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(t => t.IntValue > g.Key * 30),
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var inline =
+				from t in table
+				group t by t.CategoryId into g
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(t => t.IntValue > g.Average(x => x.IntValue)),
+					Number     = Sql.Window.RowNumber(f => f
+						.OrderBy(g.Count(t => t.IntValue > g.Average(x => x.IntValue)))
+						.ThenBy(g.Key)),
+				};
+
+			// The aggregate's sequence reaches the grouping through a let, and its filter stays on the group's rows.
+			var filtered =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let small = g.Where(t => t.IntValue < 50)
+				let wnd   = Sql.Window.DefineWindow(w => w
+					.OrderBy(small.Count(t => t.IntValue > c.IntValue))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = small.Count(t => t.IntValue > c.IntValue),
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var filteredInline =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let small = g.Where(t => t.IntValue < 50)
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = small.Count(t => t.IntValue > c.IntValue),
+					Number     = Sql.Window.RowNumber(f => f
+						.OrderBy(small.Count(t => t.IntValue > c.IntValue))
+						.ThenBy(g.Key)),
+				};
+
+			// `g` is the parameter of one selector, so the key and the nested aggregate read the same node.
+			var ownKey = table
+				.GroupBy(t => t.CategoryId)
+				.Select(g => new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(t => t.IntValue > g.Average(x => x.IntValue) && t.IntValue > g.Key * 35),
+					Number     = Sql.Window.RowNumber(f => f
+						.OrderBy(g.Count(t => t.IntValue > g.Average(x => x.IntValue) && t.IntValue > g.Key * 35))
+						.ThenBy(g.Key)),
+				});
+
+			// The count is compared too: the number alone does not tell it from a count of all rows, which orders the same.
+			(int CategoryId, int Count, long Number)[] Expected(Func<IGrouping<int, WindowFunctionTestEntity>, int> count)
+			{
+				return data
+					.GroupBy(t => t.CategoryId)
+					.OrderBy(count)
+					.ThenBy(g => g.Key)
+					.Select((g, i) => (CategoryId: g.Key, Count: count(g), Number: i + 1L))
+					.OrderBy(r => r.CategoryId)
+					.ToArray();
+			}
+
+			nested
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(Expected(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue))));
+
+			joined
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(Expected(g => g.Count(t => t.IntValue > data.Single(c => c.Id == g.Key).IntValue)));
+
+			joinedKey
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(Expected(g => g.Count(t => t.IntValue > g.Key * 30)));
+
+			inline
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(Expected(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue))));
+
+			ownKey
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(Expected(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue) && t.IntValue > g.Key * 35)));
+
+			var expectedSmall = Expected(g => g.Count(t => t.IntValue < 50 && t.IntValue > data.Single(c => c.Id == g.Key).IntValue));
+
+			filtered
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(expectedSmall);
+
+			filteredInline
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => (r.CategoryId, r.Count, r.Number))
+				.ShouldBe(expectedSmall);
+		}
+
+		// With the grouping on the optional side of an outer join, a row without a group orders by the joined count, NULL,
+		// whichever form the window is written in.
+		[Test]
+		public void DefinedWindowOverOuterJoinedGroupOrdersAsTheInlineWindow([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var groups = table.GroupBy(t => t.CategoryId);
+
+			var defined =
+				from c in table
+				from g in groups
+					.Where(g => g.Key == c.Id)
+					.DefaultIfEmpty()
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(c.Id))
+				select new
+				{
+					c.Id,
+					Number = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var inline =
+				from c in table
+				from g in groups
+					.Where(g => g.Key == c.Id)
+					.DefaultIfEmpty()
+				select new
+				{
+					c.Id,
+					Number = Sql.Window.RowNumber(f => f
+						.OrderBy(g.Count())
+						.ThenBy(c.Id)),
+				};
+
+			defined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(inline
+					.ToList()
+					.OrderBy(r => r.Id));
+		}
+
+		// The value of a defined window over a grouping, read by an outer query: filtered there, and ordered by.
+		[Test]
+		public void DefinedWindowValueReadByOuterQuery([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var top =
+				from r in
+					from t in table
+					group t by t.CategoryId into g
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderByDesc(g.Count())
+						.ThenBy(g.Key))
+					select new
+					{
+						CategoryId = g.Key,
+						Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+					}
+				where r.Number == 1
+				select r.CategoryId;
+
+			var ordered =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				orderby Sql.Window.RowNumber(f => f.UseWindow(wnd))
+				select g.Key;
+
+			top
+				.ToList()
+				.ShouldBe([1]);
+
+			ordered
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+		}
+
+		// A window function the query orders by is computed over the rows being ordered, as a column, and the ordering
+		// reads the column: YDB refuses a window in ORDER BY. The DISTINCT and TAKE forms check that the window sees the
+		// rows the ordering reads, not the rows of the query below a DISTINCT or a TAKE.
+		[Test]
+		public void WindowFunctionOrdersAsAColumn([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var inline =
+				from t in table
+				orderby Sql.Window.RowNumber(f => f.OrderByDesc(t.IntValue))
+				select t.Id;
+
+			var defined =
+				from t in table
+				let wnd = Sql.Window.DefineWindow(w => w.OrderByDesc(t.IntValue))
+				orderby Sql.Window.RowNumber(f => f.UseWindow(wnd))
+				select t.Id;
+
+			var groupInline =
+				from t in table
+				group t by t.CategoryId into g
+				orderby Sql.Window.RowNumber(f => f
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select g.Key;
+
+			var projected =
+				from r in
+					from t in table
+					group t by t.CategoryId into g
+					select new
+					{
+						g.Key,
+						Number = Sql.Window.RowNumber(f => f
+							.OrderBy(g.Count())
+							.ThenBy(g.Key)),
+					}
+				orderby r.Number
+				select r.Key;
+
+			var columnThenWindow =
+				from t in table
+				orderby t.CategoryId, Sql.Window.RowNumber(f => f.OrderBy(t.IntValue)) descending
+				select t.Id;
+
+			var overDistinct =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby Sql.Window.RowNumber(f => f.OrderByDesc(c))
+				select c;
+
+			var afterTake =
+				from t in table
+					.OrderBy(t => t.Id)
+					.Take(4)
+				orderby Sql.Window.Count(f => f.PartitionBy(t.CategoryId)), t.Id
+				select t.Id;
+
+			var beforeTake = inline.Take(3);
+
+			var skipTake = inline
+				.Skip(2)
+				.Take(3);
+
+			var windowThenWindow =
+				from t in table
+				orderby Sql.Window.DenseRank(f => f.OrderBy(t.CategoryId)), Sql.Window.RowNumber(f => f.OrderBy(t.IntValue)) descending
+				select t.Id;
+
+			inline
+				.ToList()
+				.ShouldBe([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+			defined
+				.ToList()
+				.ShouldBe([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+			groupInline
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+
+			projected
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+
+			columnThenWindow
+				.ToList()
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+
+			overDistinct
+				.ToList()
+				.ShouldBe([3, 2, 1]);
+
+			// Two rows of each category among the first four; over all rows category 2 has fewer and comes first.
+			afterTake
+				.ToList()
+				.ShouldBe([1, 2, 3, 4]);
+
+			beforeTake
+				.ToList()
+				.ShouldBe([9, 8, 7]);
+
+			skipTake
+				.ToList()
+				.ShouldBe([7, 6, 5]);
+
+			windowThenWindow
+				.ToList()
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+		}
+
+#if NET5_0_OR_GREATER
+		// DistinctBy keeps the first row of each category by the ordering and orders the survivors by it again: both
+		// orderings read the window as a column.
+		[Test]
+		public void WindowFunctionOrderingSurvivesDistinctBy([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			table
+				.OrderBy(t => Sql.Window.RowNumber(f => f.OrderByDesc(t.IntValue)))
+				.DistinctBy(t => t.CategoryId)
+				.Select(t => t.Id)
+				.ToList()
+				.ShouldBe([9, 7, 4]);
+		}
+
+		// DISTINCT ON picks the row of each category by the ordering before it, which ThenOrBy must leave there.
+		[Test]
+		public void WindowFunctionThenOrdersTheRowsDistinctByPicked([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			table
+				.OrderBy(t => t.CategoryId)
+				.ThenByDescending(t => t.Id)
+				.DistinctBy(t => t.CategoryId)
+				.ThenOrBy(t => Sql.Window.RowNumber(f => f.OrderBy(t.Id)))
+				.Select(t => t.Id)
+				.ToList()
+				.ShouldBe([9, 4, 7]);
+		}
+#endif
+
+		// ThenOrBy adds its key to a query whose ordering has already picked the rows. The rows stay the picked ones, and a
+		// window in the key is computed over them, as it is after OrderBy.
+		[Test]
+		public void WindowFunctionThenOrdersThePickedRows([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var afterTake = table
+				.OrderByDescending(t => t.Id)
+				.Take(3)
+				.ThenOrBy(t => Sql.Window.RowNumber(f => f.OrderBy(t.Id)))
+				.Select(t => t.Id);
+
+			var afterSkipTake = table
+				.OrderByDescending(t => t.Id)
+				.Skip(1)
+				.Take(3)
+				.ThenOrByDescending(t => Sql.Window.RowNumber(f => f.OrderBy(t.Id)))
+				.Select(t => t.Id);
+
+			// The rows are 3, 4 of category 2 and 6, 7 of category 3. Only 3 and 7 share a remainder there, while over all
+			// rows 4 shares one with 8 and 6 with 2.
+			var overThePickedRows = table
+				.OrderBy(t => t.CategoryId)
+				.Skip(5)
+				.Take(4)
+				.ThenOrBy(t => Sql.Window.Count(f => f.PartitionBy(t.Id % 4)))
+				.ThenBy(t => t.Id)
+				.Select(t => t.Id);
+
+			afterTake
+				.ToList()
+				.ShouldBe([9, 8, 7]);
+
+			afterSkipTake
+				.ToList()
+				.ShouldBe([8, 7, 6]);
+
+			overThePickedRows
+				.ToList()
+				.ShouldBe([4, 3, 6, 7]);
+		}
+
+		// With EnableConstantExpressionInOrderBy a constant names a selected column by its position. It keeps doing so next to
+		// a window, whose ordering moves to the query that selects the columns. YDB does not order by a position.
+		[Test]
+		public void WindowFunctionOrdersNextToAnOrdinal([SupportsAnalyticFunctionsContext(TestProvName.AllYdb)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context, o => o.UseEnableConstantExpressionInOrderBy(true));
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby 1, Sql.Window.RowNumber(f => f.OrderBy(t.Id)) descending
+				select new
+				{
+					t.CategoryId,
+					t.Id,
+				};
+
+			query
+				.ToList()
+				.Select(r => r.Id)
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+		}
+
+		// The position orders the rows Take picks, so the ordering stays in the query that picks them, with the window in it.
+		// Informix refuses a window there.
+		[Test]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "ORDER BY column or expression must be in SELECT list in this context")]
+		public void WindowFunctionThenOrdersTheRowsAnOrdinalPicked([SupportsAnalyticFunctionsContext(TestProvName.AllYdb)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context, o => o.UseEnableConstantExpressionInOrderBy(true));
+			using var table = db.CreateLocalTable(data);
+
+			var limited = table
+				.OrderBy(t => 1)
+				.ThenByDescending(t => t.Id)
+				.Take(3)
+				.ThenOrBy(t => Sql.Window.RowNumber(f => f.OrderBy(t.Id)))
+				.Select(t => new
+				{
+					t.CategoryId,
+					t.Id,
+				});
+
+			limited
+				.ToList()
+				.Select(r => r.Id)
+				.ShouldBe([9, 8, 5]);
+		}
+
+		// A detail ordered by a window is ordered by the window computed over that parent's rows, not over the rows of
+		// every parent the detail query reads (#6676). Category 3 tells them apart: its ids tie per category (6, 7) but
+		// not over all rows, where odd ids outnumber even ones (7, 6). Without an APPLY join the detail is read whole and
+		// ordered on the client, where the window cannot run, as a window projected from such a detail already cannot.
+		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ProviderName.Firebird3, ProviderName.Ydb + LinqServiceSuffix, ErrorMessage = "is server-side API")]
+		[ActiveIssue(6289, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "YdbDataReader was closed during transaction execution")]
+		public void WindowFunctionOrdersDetailPerParent([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ordered =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby c
+				select new
+				{
+					CategoryId = c,
+					Ids = table
+						.Where(t => t.CategoryId == c)
+						.OrderByDescending(t => Sql.Window.Count(w => w.PartitionBy(t.Id % 2)))
+						.ThenBy(t => t.Id)
+						.Select(t => t.Id)
+						.ToList(),
+				};
+
+			var projected =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby c
+				select new
+				{
+					CategoryId = c,
+					Ids = table
+						.Where(t => t.CategoryId == c)
+						.Select(t => new { t.Id, Count = Sql.Window.Count(w => w.PartitionBy(t.Id % 2)) })
+						.OrderByDescending(r => r.Count)
+						.ThenBy(r => r.Id)
+						.Select(r => r.Id)
+						.ToList(),
+				};
+
+			ordered
+				.ToList()
+				.Select(r => string.Join(",", r.Ids))
+				.ShouldBe(["1,5,9,2,8", "3,4", "6,7"]);
+
+			projected
+				.ToList()
+				.Select(r => string.Join(",", r.Ids))
+				.ShouldBe(["1,5,9,2,8", "3,4", "6,7"]);
+		}
+
+		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
+		// aggregate has to be computed over the source table, in a subquery correlated to the detail's row.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		// SAP HANA does not accept the parent's column projected in the LATERAL detail.
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
+		public void DefinedWindowInDetailReadsParentGroupAggregate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				orderby g.Key
+				select new
+				{
+					CategoryId = g.Key,
+					Details    =
+						(
+							from d in table
+							where d.CategoryId == g.Key
+							let wnd = Sql.Window.DefineWindow(w => w
+								.OrderBy((d.Id + g.Count()) % 3)
+								.ThenBy(d.Id))
+							orderby d.Id
+							select new
+							{
+								d.Id,
+								RowNumber = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+							}
+						)
+						.ToList(),
+				};
+
+			var expected =
+				from d in data
+				group d by d.CategoryId into g
+				from d in g
+					.OrderBy(d => (d.Id + g.Count()) % 3)
+					.ThenBy(d => d.Id)
+					.Select((d, i) => new { d.Id, RowNumber = i + 1L })
+				orderby d.Id
+				select d;
+
+			var separate = query
+				.ToList()
+				.SelectMany(r => r.Details)
+				.OrderBy(d => d.Id);
+
+			var union = query
+				.WithUnionLoadStrategy()
+				.ToList()
+				.SelectMany(r => r.Details)
+				.OrderBy(d => d.Id);
+
+			separate.ShouldBe(expected);
+			union.ShouldBe(expected);
+		}
 	}
 }

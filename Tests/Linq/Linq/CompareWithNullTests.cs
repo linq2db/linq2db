@@ -652,5 +652,33 @@ namespace Tests.Linq
 				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true),
 				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true));
 		}
+
+		// A condition over a NULL is UNKNOWN in SQL, which its null test sees unless nulls are compared as C# compares them: there
+		// a condition always has a value.
+		[Test]
+		public void ConditionComparedWithNull([DataSources] string context, [Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+#pragma warning disable CS0472 // the result is always the same, in C#
+			var isNull = db.Parent
+				.Where(p => (bool?)(p.Value1 > 1) == null)
+				.Select(p => p.ParentID);
+
+			var isNotNull = db.Parent
+				.Where(p => null != (bool?)(p.Value1 > 1))
+				.Select(p => p.ParentID);
+#pragma warning restore CS0472
+
+			isNull
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(Parent.Where(p => p.Value1 == null).Select(p => p.ParentID).OrderBy(id => id));
+
+			isNotNull
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(Parent.Where(p => p.Value1 != null).Select(p => p.ParentID).OrderBy(id => id));
+		}
 	}
 }

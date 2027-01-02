@@ -110,5 +110,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return flags.HasFlag(ProjectFlags.ForJoinedProjection);
 		}
 
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static bool IsForTranslation(this ProjectFlags flags)
+		{
+			return flags.HasFlag(ProjectFlags.ForTranslation);
+		}
+
 	}
 }

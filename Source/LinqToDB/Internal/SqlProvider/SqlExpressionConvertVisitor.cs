@@ -882,6 +882,17 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (!ReferenceEquals(expr1, predicate.Expr1) || !ReferenceEquals(expr2, predicate.Expr2))
 				{
+					// A predicate compared with a NULL literal is a null test. As a comparison, the optimizer would make the literal a
+					// predicate again, for the predicate beside it, and bring it back here.
+					if (predicate.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual)
+					{
+						if (expr2 is SqlValue { Value: null })
+							return new SqlPredicate.IsNull(expr1, predicate.Operator is SqlPredicate.Operator.NotEqual);
+
+						if (expr1 is SqlValue { Value: null })
+							return new SqlPredicate.IsNull(expr2, predicate.Operator is SqlPredicate.Operator.NotEqual);
+					}
+
 					return new SqlPredicate.ExprExpr(expr1, predicate.Operator, expr2, predicate.UnknownAsValue);
 				}
 			}

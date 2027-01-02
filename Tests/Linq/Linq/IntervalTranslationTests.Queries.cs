@@ -398,6 +398,43 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// A difference of two aggregates of one group, read through a <c>let</c>, is computed from that group's
+		/// aggregates. They are not computed again over the source table. Whether they are is decided when the query is
+		/// built, so SQLite is enough to show it.
+		/// </summary>
+		[Test]
+		public void DifferenceOfGroupAggregatesReadsTheTableOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<BudgetedTaskRow>();
+
+			SeedTasks(db,
+				(TimeSpan.FromHours(1), TimeSpan.Zero),
+				(TimeSpan.FromHours(2), TimeSpan.Zero),
+				(TimeSpan.FromHours(3), TimeSpan.Zero));
+
+			var query =
+				from r in t
+				group r by r.Id % 2 into g
+				let elapsed = g.Max(r => r.FinishedOn) - g.Min(r => r.StartedOn)
+				select new
+				{
+					g.Key,
+					Hours = Sql.AsSql(elapsed.TotalHours),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Key)
+				.Select(r => r.Hours)
+				.ShouldBe([2.0, 3.0]);
+
+			query
+				.CountTables()
+				.ShouldBe(1);
+		}
+
+		/// <summary>
 		/// A sprint whose planning is spent before any of its tasks starts.
 		/// </summary>
 		[Table]
