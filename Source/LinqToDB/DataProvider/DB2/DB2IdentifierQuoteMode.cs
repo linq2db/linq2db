@@ -19,7 +19,7 @@ namespace LinqToDB.DataProvider.DB2
 		/// <item>identifier starts with underscore: <c>'_'</c></item>
 		/// <item>identifier starts with a digit</item>
 		/// <item>identifier contains a character other than <c>A-Z</c>, <c>0-9</c>, <c>_</c>, <c>@</c>, <c>#</c>, <c>$</c></item>
-		/// <item>for a name with a dot, except a column name: identifier contains lowercase letter(s) or whitespace character(s)</item>
+		/// <item>for a name with a dot, other than a column name or alias, this replaces the item above: identifier contains lowercase letter(s) or whitespace character(s), so <c>SCHEMA.TABLE</c> stays two parts</item>
 		/// </list>
 		/// </summary>
 		Auto,
