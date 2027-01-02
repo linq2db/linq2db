@@ -364,6 +364,76 @@ namespace Tests.Linq
 				.ToArray();
 		}
 
+		[Test, QueryCacheTest]
+		public void NoConvertArgumentOfOtherValue([DataSources] string context, [Values] bool inlineParameters)
+		{
+			// the miss counts below need a query no earlier test cached
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inlineParameters;
+
+			var expectedMiss = 1;
+
+			foreach (var value in new short?[] { null, 1, 3, null })
+			{
+				var query =
+					from p in db.Parent
+					where p.Value1 == Sql.NoConvert((int?)value)
+					orderby p.ParentID
+					select p.ParentID;
+
+				var expected =
+					from p in Parent
+					where p.Value1 == value
+					orderby p.ParentID
+					select p.ParentID;
+
+				var currentMiss = query.GetCacheMissCount();
+				var ids         = query.ToArray();
+				var newMiss     = query.GetCacheMissCount() - currentMiss;
+
+				ids.ShouldBe(expected);
+				newMiss.ShouldBe(expectedMiss);
+
+				expectedMiss = 0;
+			}
+		}
+
+		// Sql.Ext.NTile gets to Sql.Window.NTile(int) through Sql.NoConvert. PostgreSQL and ClickHouse take no long.
+		[Test, QueryCacheTest]
+		public void LegacyNTileArgumentOfOtherValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context, [Values] bool inlineParameters)
+		{
+			// the miss counts below need a query no earlier test cached
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inlineParameters;
+
+			foreach (var buckets in new long[] { 1, 2, 3 })
+			{
+				var query =
+					from p in db.Parent
+					select Sql.Ext
+						.NTile(buckets)
+						.Over()
+						.OrderBy(p.ParentID)
+						.ToValue();
+
+				var currentMiss = query.GetCacheMissCount();
+				var numbers     = query.ToArray();
+				var newMiss     = query.GetCacheMissCount() - currentMiss;
+
+				numbers
+					.Max()
+					.ShouldBe(buckets);
+
+				newMiss.ShouldBe(buckets == 1 ? 1 : 0);
+			}
+		}
+
 		// A [SqlQueryDependent] collection that is not an array: the query built for one collection must not answer for
 		// another. PostgreSQL maps such a list as a scalar (an array type), the other providers do not.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]

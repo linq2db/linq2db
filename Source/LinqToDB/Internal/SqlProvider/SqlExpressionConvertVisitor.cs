@@ -33,8 +33,7 @@ namespace LinqToDB.Internal.SqlProvider
 	{
 		protected OptimizationContext OptimizationContext = default!;
 
-		bool              _finishingDeferred;
-		FoldCopyVisitor? _foldCopyVisitor;
+		bool _finishingDeferred;
 
 		protected ISqlExpressionFactory Factory          => OptimizationContext.Factory;
 		protected SqlProviderFlags      SqlProviderFlags => OptimizationContext.SqlProviderFlags;
@@ -2979,7 +2978,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// The false item of the three-valued fold: the predicate is FALSE, so an UNKNOWN still reaches ELSE NULL. A plain
 		/// <see cref="SqlPredicate.Not"/> would be inverted with C# semantics, which counts NULL as not true.
 		/// </summary>
-		static ISqlPredicate NegateForFold(ISqlPredicate predicate)
+		internal static ISqlPredicate NegateForFold(ISqlPredicate predicate)
 		{
 			return predicate switch
 			{
@@ -2989,14 +2988,9 @@ namespace LinqToDB.Internal.SqlProvider
 			};
 		}
 
-		ISqlPredicate CopyForFold(ISqlPredicate predicate)
+		internal static ISqlPredicate CopyForFold(ISqlPredicate predicate)
 		{
-			_foldCopyVisitor ??= new FoldCopyVisitor();
-
-			var copy = (ISqlPredicate)_foldCopyVisitor.Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
-			_foldCopyVisitor.Cleanup();
-
-			return copy;
+			return (ISqlPredicate)new FoldCopyVisitor().Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
 		}
 
 		/// <summary>

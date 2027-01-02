@@ -1474,7 +1474,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (transformed is SqlPlaceholderExpression placeholder)
 			{
-				if (translatedToSql != null)
+				// Sql.NoConvert translates its whole argument, but not as the expression it was given.
+				if (translatedToSql != null && !IsPassThroughCall(attr, expr))
 					Builder.RegisterExtensionAccessors(expr, translatedToSql);
 
 				placeholder = placeholder.WithSql(Builder.PosProcessCustomExpression(placeholder.Sql, NullabilityContext.GetContext(placeholder.SelectQuery)));

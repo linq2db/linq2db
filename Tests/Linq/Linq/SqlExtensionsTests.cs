@@ -1250,5 +1250,36 @@ namespace Tests.Linq
 
 			Assert.That(lastQuery, Contains.Substring("JSON_MODIFY(JSON_MODIFY"));
 		}
+
+		[Sql.Function("ABS", 1, ServerSideOnly = true)]
+		static int AbsOfSecondArgument(int skipped, int value)
+			=> throw new ServerSideOnlyException(nameof(AbsOfSecondArgument));
+
+		static int ClientOnly(int value) => value + 1;
+
+		[Test]
+		public void UntranslatableArgumentIsReported([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var function =
+				from p in db.Parent
+				select AbsOfSecondArgument(1, ClientOnly(p.ParentID));
+
+			var converted =
+				from p in db.Parent
+				select Sql.NoConvert((long)ClientOnly(p.ParentID));
+
+			var notConverted =
+				from p in db.Parent
+				select Sql.NoConvert(ClientOnly(p.ParentID));
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(() => function.ToList(),     Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+				Assert.That(() => converted.ToList(),    Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+				Assert.That(() => notConverted.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+			}
+		}
 	}
 }

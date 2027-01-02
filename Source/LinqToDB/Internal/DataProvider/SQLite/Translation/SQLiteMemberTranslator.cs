@@ -428,6 +428,8 @@ namespace LinqToDB.Internal.DataProvider.SQLite.Translation
 		{
 			protected override bool IsPercentileContSupported => false;
 			protected override bool IsPercentileDiscSupported => false;
+			// A boolean is stored as 0 / 1, which MIN / MAX order as false < true.
+			protected override bool IsMinMaxOverBooleanSupported => true;
 		}
 
 		protected override IMemberTranslator? CreateWindowFunctionsMemberTranslator()

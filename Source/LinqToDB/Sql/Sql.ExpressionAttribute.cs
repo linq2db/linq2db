@@ -493,7 +493,7 @@ namespace LinqToDB
 										{
 											// do not allow overriding first error
 											if (ctx.WriteableValue.error == null)
-												ctx.WriteableValue = (true, error);
+												ctx.WriteableValue = (true, converted);
 											paramExpr = null;
 										}
 					

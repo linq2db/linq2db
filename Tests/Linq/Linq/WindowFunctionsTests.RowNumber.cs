@@ -65,6 +65,46 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void RowNumberWithWindowDefinedInPlaceInSetOperation([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var first =
+				from t in table
+				where t.CategoryId == 1
+				select new
+				{
+					t.Id,
+					Number = Sql.Window.RowNumber(f => f.UseWindow(Sql.Window.DefineWindow(w => w.OrderByDesc(t.Id)))),
+				};
+
+			var second =
+				from t in table
+				where t.CategoryId != 1
+				select new
+				{
+					t.Id,
+					Number = Sql.Window.RowNumber(f => f.UseWindow(Sql.Window.DefineWindow(w => w.OrderByDesc(t.Id)))),
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					Number = (long)data.Count(d => (d.CategoryId == 1) == (r.CategoryId == 1) && d.Id >= r.Id),
+				});
+
+			var rows = first
+				.Concat(second)
+				.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test]
 		//TODO: we can emulate it for other providers by using additional order by with CASE:
 		//ROW_NUMBER() OVER (ORDER BY CASE WHEN x.Value IS NULL THEN 1 ELSE 0 END, x.Value)
 		public void RowNumberWithNulls([SupportsAnalyticFunctionsContext] string context)

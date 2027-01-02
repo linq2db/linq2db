@@ -87,6 +87,8 @@
 		public const string Error_WindowFunction_AggregateWindowFunctions         = "Aggregate window functions are not supported by current provider.";
 		public const string Error_WindowFunction_AggregateDistinct                = "DISTINCT is not supported in window aggregate functions by current provider.";
 		public const string Error_WindowFunction_NotSupported                     = "Window functions are not supported by current provider.";
+		public const string Error_WindowFunction_CustomFunction                   = "A window frame is not supported for a custom Sql.Ext function. Write the function as a method of its own and translate it with an IMemberTranslator registered by DataOptions.UseMemberTranslator.";
+		public const string Error_WindowFunction_FrameArgumentType                = "A window frame is not supported for this Sql.Ext function over an argument of this type: Sql.Window has no matching overload.";
 
 		public const string Error_Interval_Operation                              = "This TimeSpan operation is not supported by current provider.";
 		/// <summary>
