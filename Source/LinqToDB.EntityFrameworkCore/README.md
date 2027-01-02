@@ -217,7 +217,7 @@ Below is a list of providers, that should work right now:
 * No Lazy loading
 * No way to work with in-memory database
 * No TPT (table per type) support
-* No many-to-many support
+* Multiple implicit many-to-many relationships between the same pair of entities are not supported (use an explicit join entity for at least one of them)
 
 ## Help! It doesn't work!
 
