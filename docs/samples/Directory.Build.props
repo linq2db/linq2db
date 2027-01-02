@@ -1,0 +1,22 @@
+<Project>
+	<Import Project="$(MSBuildThisFileDirectory)../../Directory.Build.props" />
+
+	<PropertyGroup>
+		<TargetFrameworks />
+		<TargetFramework>$(LatestTargetFramework)</TargetFramework>
+
+		<IsPackable>false</IsPackable>
+		<EnablePackageValidation>false</EnablePackageValidation>
+		<!--some database drivers have no strong name-->
+		<SignAssembly>False</SignAssembly>
+
+		<!--samples are written for readers, not for the repository's analyzers; CI sets RunAnalyzersDuringBuild globally, this one still wins-->
+		<RunAnalyzers>false</RunAnalyzers>
+		<EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+		<GenerateDocumentationFile>false</GenerateDocumentationFile>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Remove="$(MSBuildThisFileDirectory)../../Source/Shared/*.cs" />
+	</ItemGroup>
+</Project>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>DocsSamples</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!--the generator reads the displayed code from here-->
+		<EmbeddedResource Include="Articles/*.cs" LogicalName="%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../../../Source/LinqToDB/LinqToDB.csproj" />
+	</ItemGroup>
+</Project>
