@@ -258,8 +258,13 @@ namespace Tests.Linq
 
 			row.TotalDays.ShouldBeGreaterThan(300);
 
-			// Both members come from one reading of the clock, so the component has to agree with the total.
-			row.Hours.ShouldBe(TimeSpan.FromDays(row.TotalDays).Hours);
+			// Both members come from one reading of the clock, so the component has to agree with the total. The total
+			// is a double, and on an exact whole hour the TimeSpan built back from it can be a tick short, which reads
+			// as the previous hour. A millisecond either way absorbs that and nothing larger.
+			var total     = TimeSpan.FromDays(row.TotalDays);
+			var tolerance = TimeSpan.FromMilliseconds(1);
+
+			row.Hours.ShouldBeOneOf((total - tolerance).Hours, (total + tolerance).Hours);
 		}
 
 		/// <summary>
