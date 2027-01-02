@@ -64,6 +64,8 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 
 		protected override IDmlService CreateDmlService() => new SqlCeDmlService();
 
+		protected override IIdentifierService CreateIdentifierService() => new SqlCeIdentifierService();
+
 		public override ISqlBuilder CreateSqlBuilder(MappingSchema mappingSchema, DataOptions dataOptions)
 		{
 			return new SqlCeSqlBuilder(this, mappingSchema, dataOptions, GetSqlOptimizer(dataOptions), SqlProviderFlags);
