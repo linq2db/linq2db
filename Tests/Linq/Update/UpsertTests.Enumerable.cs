@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -88,6 +89,34 @@ namespace Tests.xUpdate
 			await table.UpsertAsync(payload, u => u.Match((t, s) => t.Id == s.Id));
 
 			var rows = table.OrderBy(r => r.Id).ToArray();
+			rows.Length .ShouldBe(2);
+			rows[0].Name.ShouldBe("one");
+			rows[1].Name.ShouldBe("two");
+		}
+
+		[Table("UpsertGetOnly")]
+		sealed class UpsertRowGetOnly(int id, string name)
+		{
+			[PrimaryKey] public int    Id   { get; } = id;
+			[Column]     public string Name { get; } = name;
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException),
+			TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSQLite, TestProvName.AllPostgreSQL14Minus,
+			TestProvName.AllMySql, TestProvName.AllSqlCe, TestProvName.AllAccess,
+			ErrorMessage = ErrorHelper.Error_Upsert_MergeLowering_NotSupported)]
+		public void Enumerable_Upsert_GetOnlyMembers([InsertOrUpdateDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new UpsertRowGetOnly(1, "old")]);
+
+			table.Upsert([new UpsertRowGetOnly(1, "one"), new UpsertRowGetOnly(2, "two")], u => u);
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
 			rows.Length .ShouldBe(2);
 			rows[0].Name.ShouldBe("one");
 			rows[1].Name.ShouldBe("two");

@@ -506,6 +506,13 @@ namespace Tests.Linq
 			FSharp.UpdateTest.UpdateWithStaticLet(db, true);
 		}
 
+		[Test]
+		public void InsertAndUpdateRecordObject([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.InsertAndUpdateRecordObject(db);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1813")]
 		public void SelectManyWhereDefaultIfEmptyLeftJoin([DataSources] string context)
 		{

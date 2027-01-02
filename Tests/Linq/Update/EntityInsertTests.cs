@@ -165,6 +165,38 @@ namespace Tests.xUpdate
 			rows[1].Version.ShouldBe(3);
 		}
 
+		[Table("EntityInsertGetOnlyTest")]
+		sealed class EntityRowGetOnly(int id, string? name, int version)
+		{
+			[PrimaryKey] public int     Id      { get; } = id;
+			[Column]     public string? Name    { get; } = name;
+			[Column]     public int     Version { get; } = version;
+		}
+
+		[Test]
+		public void GetOnlyMembers([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntityRowGetOnly>();
+
+			table.Insert(new EntityRowGetOnly(1, "n1", 1), b => b);
+			table.Insert(
+				new EntityRowGetOnly(2, "ignored", 2),
+				b => b
+					.Set(x => x.Version, s => s.Version + 1)
+					.Ignore(x => x.Name));
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows.Length    .ShouldBe(2);
+			rows[0].Name   .ShouldBe("n1");
+			rows[0].Version.ShouldBe(1);
+			rows[1].Name   .ShouldBeNull();
+			rows[1].Version.ShouldBe(3);
+		}
+
 		/// <summary>
 		/// Verifies that two consecutive entity-builder Inserts with different <c>item</c> values
 		/// on the same <see cref="DataContext"/> share the cached query plan — i.e. the second
@@ -221,7 +253,7 @@ namespace Tests.xUpdate
 		}
 
 		// Nested complex-column .Set on entity Insert. EntitySetterBuilder groups nested columns into a
-		// MemberMemberBinding so the leaf binds on its own sub-object type (Name.First on Name), not
+		// nested constructor so the leaf binds on its own sub-object type (Name.First on Name), not
 		// (invalidly) on the entity root. Name.First comes from .Set; Name.Last is auto-derived from the item.
 		[Test]
 		public void Insert_NestedColumn([IncludeDataSources(ProviderName.SQLiteMS)] string context)
