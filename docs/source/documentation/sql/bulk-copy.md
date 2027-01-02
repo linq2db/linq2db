@@ -93,5 +93,5 @@ These are the ones used most. [BulkCopyOptions](xref:linq2db::LinqToDB.Data.Bulk
 | `jsonb` | `DataType = DataType.BinaryJson` |
 | `date` for a `DateTime` property | `DataType = DataType.Date` |
 | `time with time zone` | `DbType = "time with time zone"` |
-| `inet`, `cidr` for an `NpgsqlInet` property | `DbType = "inet"`, `DbType = "cidr"` |
+| `inet` for an `NpgsqlInet` property; before Npgsql 8 also `cidr` | `DbType = "inet"`, `DbType = "cidr"` |
 | `macaddr`, `macaddr8` | `DbType = "macaddr"`, `DbType = "macaddr8"` |

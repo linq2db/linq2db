@@ -36,7 +36,7 @@ namespace DocsSamples.Articles
 			Unsupported     = [Db.MySql, Db.SQLite],
 			Refusal         = NoMerge,
 			UnsupportedText = NoMergeText,
-			NoFSharp        = "In a merge, copying a record still writes all of its columns. Oracle refuses that for the matched one.")]
+			NoFSharp        = "In a merge, copying a record still writes all of its columns, and Oracle refuses to update the column of the match condition.")]
 		public static void Setter(ShopDb db)
 		{
 			// <sample setter>
