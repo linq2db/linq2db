@@ -233,13 +233,13 @@ namespace LinqToDB.Internal.DataProvider
 			return rowsCopied;
 		}
 
-		protected internal static string GetTableName<T>(ISqlBuilder sqlBuilder, BulkCopyOptions options, ITable<T> table, bool escaped = true)
+		protected internal static string GetTableName<T>(ISqlBuilder sqlBuilder, BulkCopyOptions options, ITable<T> table, bool escaped = true, string? defaultDatabaseName = null)
 			where T : notnull
 		{
 			var tableName = new SqlObjectName(
 				           options.TableName    ?? table.TableName,
 				Server   : options.ServerName   ?? table.ServerName,
-				Database : options.DatabaseName ?? table.DatabaseName,
+				Database : options.DatabaseName ?? table.DatabaseName ?? defaultDatabaseName,
 				Schema   : options.SchemaName   ?? table.SchemaName);
 
 			var sqlTable = new SqlTable(typeof(T), null, tableName)

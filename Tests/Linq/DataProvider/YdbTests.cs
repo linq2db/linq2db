@@ -384,7 +384,8 @@ namespace Tests.DataProvider
 		public void BulkCopyTargetNamedLikeDatabase(
 			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
 			[Values("local", "/local")]                      string  connectionDatabase,
-			[Values(null, "local")]                          string? schemaName)
+			[Values(null, "local")]                          string? schemaName,
+			[Values(null, "local")]                          string? databaseName)
 		{
 			const string tableName = "localBulkCopyTarget";
 
@@ -399,7 +400,7 @@ namespace Tests.DataProvider
 			using var folder = db.CreateLocalTable<BulkCopyTargetRow>(tableName, "local");
 
 			db.BulkCopy(
-				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, TableName = tableName, SchemaName = schemaName },
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, TableName = tableName, SchemaName = schemaName, DatabaseName = databaseName },
 				[new BulkCopyTargetRow { Id = 1 }]);
 
 			root
