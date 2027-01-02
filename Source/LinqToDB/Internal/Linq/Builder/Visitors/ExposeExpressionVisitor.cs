@@ -43,6 +43,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		public IDataContext  DataContext   => _dataContext;
 		public MappingSchema MappingSchema => _dataContext.MappingSchema;
 
+		internal bool IsCompiledQuery => _parameterValues != null;
+
 		/// <summary>
 		/// Argument-array slots whose values this pass baked into the tree. Expansion can create a
 		/// <see cref="SqlQueryDependentAttribute"/> position that did not exist before it ran, so a caller
@@ -124,6 +126,9 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			{
 				return HandleSqlProperty(node);
 			}
+
+			if (SelectDynamicExpander.IsSelectDynamic(node))
+				return Visit(SelectDynamicExpander.Expand(node, this));
 
 			// The terminal is reached first, top-down, and consumes its chain; any other pivot call reached here has none.
 			if (PivotExpander.IsPivotCall(node))

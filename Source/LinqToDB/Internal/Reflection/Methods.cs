@@ -231,6 +231,8 @@ namespace LinqToDB.Internal.Reflection
 			internal static readonly MethodInfo AssociationOptionalRecord = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.AssociationOptionalRecord());
 			internal static readonly MethodInfo SelectDistinct            = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SelectDistinct());
 			internal static readonly MethodInfo AggregateExecute          = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.AggregateExecute(e => 1));
+			internal static readonly MethodInfo SelectDynamic             = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.SelectDynamic(e => new object(), Array.Empty<int>(), (e, k) => k));
+			internal static readonly MethodInfo SelectDynamicNamed        = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.SelectDynamic(e => new object(), Array.Empty<int>(), (e, k) => k, null));
 			internal static readonly MethodInfo AsCte                     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.AsCte());
 			internal static readonly MethodInfo FromSqlFormattable        = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.FromSql<int>((FormattableString)null!));
 			internal static readonly MethodInfo FromSqlRaw                = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.FromSql<int>(default(RawSqlString)));

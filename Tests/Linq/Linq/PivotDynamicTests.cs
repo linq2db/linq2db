@@ -4362,9 +4362,110 @@ namespace Tests.Linq
 				.ShouldBe(new object?[] { 10m, 10m, null, null });
 		}
 
+		static readonly Sales[] _equalCells =
+		[
+			new() { Category = "A", Year = 2000, Amount = 10m   },
+			new() { Category = "B", Year = 2000, Amount = 2000m },
+		];
+
+		sealed class CellsRow
+		{
+			public string     Category { get; set; } = null!;
+			public PivotCells Cells    { get; set; } = null!;
+		}
+
+		/// <summary>The first query's cell is an <see cref="int"/>, the second's a <see cref="decimal"/>; the cells of row B are equal.</summary>
+		static (IQueryable<CellsRow> first, IQueryable<CellsRow> second) CellsOfDifferentTypes(IQueryable<Sales> source)
+		{
+			var groups = source.GroupBy(x => x.Category);
+
+			return (
+				groups.Select(g => new CellsRow
+				{
+					Category = g.Key,
+					Cells    = g
+						.Pivot(x => x.Year, new[] { 2000 })
+						.Cell(rows => rows.Sum(x => x.Year), Year)
+						.AsDictionary(),
+				}),
+				groups.Select(g => new CellsRow
+				{
+					Category = g.Key,
+					Cells    = g
+						.Pivot(x => x.Year, new[] { 2000 })
+						.Cell(rows => rows.Sum(x => x.Amount), Year)
+						.AsDictionary(),
+				}));
+		}
+
+		/// <summary>A row of these set operations belongs to both branches, so its cell has no one type to be read as.</summary>
+		// SQLite only: the builder throws before any SQL is built.
+		[Test]
+		public void SetOperationsOfBothBranchesRefuseDifferentCellTypes([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values("Union", "Intersect", "IntersectAll")] string operation)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_equalCells);
+
+			var (first, second) = CellsOfDifferentTypes(t);
+
+			var query = operation switch
+			{
+				"Union"     => first.Union(second),
+				"Intersect" => first.Intersect(second),
+				_           => first.IntersectAll(second),
+			};
+
+			Assert.That(
+				() => query.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("store 'Cells.Y2000' in different terms"));
+		}
+
+		/// <summary><c>Except</c> returns rows of its first branch only, so they are read with that branch's cell type.</summary>
+		// SQLite has a native EXCEPT, SqlCe an emulated one.
+		[Test]
+		public void ExceptReadsItsFirstBranchCells([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.SqlCe)] string context, [Values] bool all)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_equalCells);
+
+			var (first, second) = CellsOfDifferentTypes(t);
+
+			var query = all
+				? first.ExceptAll(second)
+				: first.Except(second);
+
+			var row = query
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			row.Category.ShouldBe("A");
+			row.Cells["Y2000"].ShouldBe(2000);
+		}
+
+		/// <summary>Each branch of <c>Concat</c> reads its own cell.</summary>
+		[Test]
+		// YDB types each UNION ALL arm on its own (a decimal SUM is Decimal(35,9), the other arm's NULL Decimal(26,9)) and rejects the mix.
+		[ActiveIssue(3360, Configurations = [TestProvName.AllYdb], ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Uncompatible member")]
+		public void ConcatReadsEachBranchCells([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_equalCells);
+
+			var (first, second) = CellsOfDifferentTypes(t);
+
+			var cells = first
+				.Concat(second)
+				.ToList()
+				.Where(r => r.Category == "A")
+				.Select(r => r.Cells["Y2000"])
+				.ToArray();
+
+			cells.ShouldBe(new object[] { 2000, 10m }, ignoreOrder: true);
+		}
+
 		/// <summary>
-		/// No pivot or unpivot API takes an optional argument: they are called inside expression trees, where C# before 14
-		/// rejects one (CS0854), and the tests compile as C# 14.
+		/// No pivot, unpivot or dynamic-select API takes an optional argument: they are called inside expression trees,
+		/// where C# before 14 rejects one (CS0854), and the tests compile as C# 14.
 		/// </summary>
 		[Test]
 		public void PivotApiTakesNoOptionalArgument()
@@ -4375,7 +4476,7 @@ namespace Tests.Linq
 				.Concat(typeof(PivotCells).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
 				.Concat(typeof(LinqExtensions)
 					.GetMethods(BindingFlags.Public | BindingFlags.Static)
-					.Where(m => m.Name is nameof(LinqExtensions.Pivot) or nameof(LinqExtensions.Unpivot)));
+					.Where(m => m.Name is nameof(LinqExtensions.Pivot) or nameof(LinqExtensions.Unpivot) or nameof(LinqExtensions.SelectDynamic)));
 
 			methods
 				.SelectMany(m => m.GetParameters())
