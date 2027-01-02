@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 
 using LinqToDB.DataProvider;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -20,6 +21,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 		protected AccessSqlBuilderBase(BasicSqlBuilder parentBuilder) : base(parentBuilder)
 		{
+			_distinctFalseConstants = (parentBuilder as AccessSqlBuilderBase)?._distinctFalseConstants;
 		}
 
 		public override    bool IsNestedJoinSupported         => false;
@@ -47,9 +49,62 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 		protected override bool ParenthesizeJoin(List<SqlJoinedTable> joins) => true;
 
+		protected virtual bool IsDistinctFalseConstantSupported => false;
+
+		HashSet<ISqlExpression>? _distinctFalseConstants;
+
+		// Jet and ACE fail or return a garbage number for a DISTINCT list with a constant zero and a constant False.
+		// The cast has to stand at the constant, in a derived table too: a cast of the outer column conflicts with
+		// ORDER BY. #6955
+		protected override void BuildDistinctModifier(SelectQuery selectQuery)
+		{
+			base.BuildDistinctModifier(selectQuery);
+
+			if (IsDistinctFalseConstantSupported)
+				return;
+
+			var                   hasZero        = false;
+			List<ISqlExpression>? falseConstants = null;
+
+			foreach (var column in selectQuery.Select.Columns)
+			{
+				var expression = GetConstantSource(column.Expression);
+
+				if (expression.HasQueryParameter() || !expression.TryEvaluateExpressionForServer(RenderContext.EvaluationContext, out var value))
+					continue;
+
+				if (value is false)
+					(falseConstants ??= []).Add(expression);
+				else if (value is not (null or bool) && value.Equals(value.GetType().GetDefaultValue()))
+					hasZero = true;
+			}
+
+			if (hasZero && falseConstants != null)
+				(_distinctFalseConstants ??= new(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default)).UnionWith(falseConstants);
+
+			static ISqlExpression GetConstantSource(ISqlExpression expression)
+			{
+				return QueryHelper.UnwrapNullablity(expression) switch
+				{
+					SqlColumn { Parent.HasSetOperators: false } column                    => GetConstantSource(column.Expression),
+					// the evaluator does not read a negation, and -0 is a zero as well
+					SqlUnaryExpression { Operation: SqlUnaryOperation.Negation } negation => GetConstantSource(negation.Expr),
+					_                                                                     => expression,
+				};
+			}
+		}
+
 		protected override void BuildColumnExpression(SelectQuery? selectQuery, ISqlExpression expr, string? alias,
 			ref bool                                               addAlias)
 		{
+			if (_distinctFalseConstants?.Contains(expr) == true)
+			{
+				StringBuilder.Append("CBool(");
+				base.BuildColumnExpression(selectQuery, expr, alias, ref addAlias);
+				StringBuilder.Append(')');
+				return;
+			}
+
 			if (expr is SqlValue { Value: null } sqlValue)
 			{
 				// NULL value typization. Critical for UNION, UNION ALL queries.

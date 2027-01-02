@@ -24,10 +24,11 @@ namespace LinqToDB.Internal.DataProvider.Access
 			return new AccessLibRedSqlBuilder(this);
 		}
 
-		protected override bool IsCaseExpressionSupported     => true;
-		protected override bool IsCommentSupported            => true;
-		protected override bool IsValuesSyntaxSupported       => true;
-		protected override bool SupportsColumnAliasesInSource => true;
+		protected override bool IsCaseExpressionSupported        => true;
+		protected override bool IsCommentSupported               => true;
+		protected override bool IsDistinctFalseConstantSupported => true;
+		protected override bool IsValuesSyntaxSupported          => true;
+		protected override bool SupportsColumnAliasesInSource    => true;
 
 		// AccessSqlBuilderBase renders the predicate through IIF; LibRed has the standard form
 		protected override void BuildIsDistinctPredicate(SqlPredicate.IsDistinct expr)

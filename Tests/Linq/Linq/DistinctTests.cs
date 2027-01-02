@@ -1173,5 +1173,183 @@ namespace Tests.Linq
 
 			AssertQuery(db.Parent.Distinct().OrderByDescending(_ => _.ParentID).Skip(1).Take(1));
 		}
+
+		enum DistinctLevel
+		{
+			None,
+			High,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroAndFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { B = false, A = 0 })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { p.ParentID, A = 0, B = false })
+				.Distinct());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroOfOtherTypesAndFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0L, B = false })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0m, B = false })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0d, B = false })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = DistinctLevel.None, B = false })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = -Sql.Constant(0), B = false })
+				.Distinct());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroAndAlwaysFalsePredicate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int[] ids  = [];
+			int?  none = null;
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = ids.Contains(p.ParentID) })
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = p.ParentID == none })
+				.Distinct());
+
+			AssertQuery(db.Person
+				.Select(p => new { A = 0, B = p.FirstName == null })
+				.Distinct());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroAndFalseFromSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int[] ids = [];
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Take(2)
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { B = false, A = 0 })
+				.Take(2)
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { B = ids.Contains(p.ParentID), A = 0 })
+				.Take(2)
+				.Distinct());
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Take(2)
+				.Select(x => new { A = -x.A, x.B })
+				.Distinct());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroAndFalseFromSubQueryOrderBy([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int[] ids = [];
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = 0, B = false })
+				.Take(2)
+				.Distinct()
+				.OrderBy(x => x.B));
+
+			AssertQuery(db.Parent
+				.Select(p => new { B = false, A = 0 })
+				.Take(2)
+				.Distinct()
+				.OrderByDescending(x => x.B));
+
+			AssertQuery(db.Parent
+				.Select(p => new { B = ids.Contains(p.ParentID), A = 0 })
+				.Take(2)
+				.Distinct()
+				.OrderBy(x => x.B));
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctZeroAndFalseFromJoinedSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var falses = db.Parent
+				.Select(x => new { x.ParentID, Value = false })
+				.Take(2);
+
+			var zeros = db.Parent
+				.Select(x => new { x.ParentID, Value = 0 })
+				.Take(2);
+
+			var falseInSubQuery =
+				from p in db.Parent
+				join s in falses on p.ParentID equals s.ParentID
+				select new { A = 0, B = s.Value };
+
+			var zeroInSubQuery =
+				from p in db.Parent
+				join s in zeros on p.ParentID equals s.ParentID
+				select new { A = s.Value, B = false };
+
+			AssertQuery(falseInSubQuery.Distinct());
+			AssertQuery(zeroInSubQuery.Distinct());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void GroupByZeroAndFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent
+				.GroupBy(p => new { A = 0, B = false })
+				.Select(g => g.Key));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6955")]
+		public void DistinctInlinedZeroAndFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			db.InlineParameters = true;
+
+			var zero = 0;
+			var no   = false;
+
+			AssertQuery(db.Parent
+				.Select(p => new { A = zero, B = no })
+				.Distinct());
+		}
 	}
 }
