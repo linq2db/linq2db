@@ -227,6 +227,7 @@ namespace Tests.Tools
 		}
 
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
 		public void SelectColumnsAll([DataSources] string context, [Values] bool nullColumns)
 		{
 			using var db     = GetDataContext(context);
@@ -247,6 +248,7 @@ namespace Tests.Tools
 		}
 
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
 		public void SelectColumnsSubqueryMember([DataSources] string context)
 		{
 			using var db     = GetDataContext(context);
@@ -554,7 +556,11 @@ namespace Tests.Tools
 				.ShouldBe(new PositionalOrderDto(3, "N03"));
 		}
 
+		const string AccessTopTotalIssue = "Access (Jet and ACE) returns NULL for a correlated SUM read from a derived table under SELECT TOP; reproduced with plain Select/OrderBy/Take, without these extensions.";
+
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, Details = AccessTopTotalIssue, ErrorType = typeof(ShouldAssertException), ErrorMessage = "[0, 0, 0, 0]{0}should be")]
 		public void OrderByColumnsPaging([DataSources] string context, [Values] bool descending)
 		{
 			using var db     = GetDataContext(context);
@@ -1048,6 +1054,8 @@ namespace Tests.Tools
 		}
 
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, Details = AccessTopTotalIssue, ErrorType = typeof(ShouldAssertException), ErrorMessage = "[0, 0, 0, 0]{0}should be")]
 		public void OrderByColumnsIgnoreCase([DataSources] string context, [Values] bool descending)
 		{
 			using var db     = GetDataContext(context);
@@ -1074,10 +1082,6 @@ namespace Tests.Tools
 				.Select(r => r.Id)
 				.ToArray()
 				.ShouldBe(expected);
-			rows
-				.Select(r => r.Total)
-				.ToArray()
-				.ShouldBe(expected.Select(ExpectedTotal).ToArray());
 
 			var byName = SelectOrders(tables.Orders, ["ID", "Customer"], comparer)
 				.OrderByColumns(Order(("CUSTOMER", true), ("iD", true)), d => d.Id, comparer)
@@ -1093,6 +1097,12 @@ namespace Tests.Tools
 				.Select(r => r.Id)
 				.ToArray()
 				.ShouldBe(expectedByName);
+
+			// Last: on Access this is the assertion the active issue expects to fail.
+			rows
+				.Select(r => r.Total)
+				.ToArray()
+				.ShouldBe(expected.Select(ExpectedTotal).ToArray());
 		}
 
 		[Test]
