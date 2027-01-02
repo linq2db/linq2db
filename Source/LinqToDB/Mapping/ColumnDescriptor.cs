@@ -10,6 +10,7 @@ using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Linq.Builder;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Reflection;
@@ -486,6 +487,21 @@ namespace LinqToDB.Mapping
 		Expression?          _getDefaultDbParamExpression;
 
 		Func<object,object>? _getter;
+
+		/// <summary>
+		/// <see langword="true"/> when both descriptors, of one member under two schemas, read one database column the same way.
+		/// </summary>
+		internal bool ReadsLike(ColumnDescriptor other)
+		{
+			return MappingSchema.Equals(other.MappingSchema)
+				|| (string.Equals(ColumnName, other.ColumnName, StringComparison.Ordinal)
+					&& CanBeNull == other.CanBeNull
+					&& GetDbDataType(true).Equals(other.GetDbDataType(true))
+					&& ValueConverter is IStorageTransparentConverter == other.ValueConverter is IStorageTransparentConverter
+					&& SequenceHelper.ReadTheSameWay(this, other)
+					&& MappingSchema.ReadsLike(other.MappingSchema, MemberType)
+					&& (ValueConverter == null || MappingSchema.ReadsLike(other.MappingSchema, ValueConverter.FromProviderExpression.Parameters[0].Type)));
+		}
 
 		/// <summary>
 		/// Returns DbDataType for current column.

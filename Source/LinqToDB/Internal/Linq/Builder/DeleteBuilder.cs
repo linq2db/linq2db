@@ -73,7 +73,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				deletedContext = new AnchorContext(
 					parent: null,
-					new TableBuilder.TableContext(sequence.TranslationModifier, builder, sequence.MappingSchema, outputSelectQuery, deletedTable, false),
+					new TableBuilder.TableContext(sequence.TranslationModifier, builder, tableContext.MappingSchema, outputSelectQuery, deletedTable, false),
 					SqlAnchor.AnchorKindEnum.Deleted
 				);
 

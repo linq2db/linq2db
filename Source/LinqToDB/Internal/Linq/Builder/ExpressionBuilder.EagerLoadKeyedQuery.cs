@@ -15,6 +15,7 @@ using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Mapping;
 using LinqToDB.Metrics;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -93,6 +94,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				mainKeys[i]   = dependency;
 				detailKeys[i] = cloningContext.CloneExpression(dependency);
 				++i;
+			}
+
+			if (dependencies.Count > 0 && !CanSendKeys(clonedParentContext, detailKeys, sequenceExpression))
+			{
+				state.FallbackReason = EagerLoadFallbackReason.KeySchemaMismatch;
+				return null;
 			}
 
 			Expression resultExpression;
@@ -376,8 +383,65 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resultExpression is SqlErrorExpression errorExpression)
 				return errorExpression.WithType(eagerLoad.Type);
 
-			resultExpression = SqlAdjustTypeExpression.AdjustType(resultExpression, eagerLoad.Type, MappingSchema);
+			resultExpression = SqlAdjustTypeExpression.AdjustType(resultExpression, eagerLoad.Type, buildContext.MappingSchema);
 			return resultExpression;
+		}
+
+		/// <summary>
+		/// The keys are read on the client, sent back as VALUES and compared with the child's columns. Only one schema's
+		/// conversions make that round trip return the value it started from: a handle whose schema reads a key otherwise than
+		/// the executing context's, on either side, would compare different values and lose the children.
+		/// </summary>
+		bool CanSendKeys(IBuildContext parentContext, Expression[] keys, Expression childSequence)
+		{
+			var comparer = CreateKeySchemaComparer();
+
+			foreach (var key in keys)
+			{
+				var keySql = BuildSqlExpression(parentContext, key);
+
+				if (keySql.Find((comparer, childSequence), static (ctx, e) => e is SqlPlaceholderExpression placeholder && !ctx.comparer.CanSend(placeholder, ctx.childSequence)) != null)
+					return false;
+			}
+
+			return true;
+		}
+
+		KeySchemaComparer CreateKeySchemaComparer() => new(MappingSchema, DataOptions.ConnectionOptions.OnEntityDescriptorCreated);
+
+		/// <summary>
+		/// Compares how a table handle and the executing context read a key.
+		/// </summary>
+		sealed class KeySchemaComparer(MappingSchema contextSchema, Action<MappingSchema, IEntityChangeDescriptor>? onEntityDescriptorCreated)
+		{
+			public bool CanSend(SqlPlaceholderExpression key, Expression childSequence)
+			{
+				if (QueryHelper.GetColumnDescriptor(key.Sql) is { } column && !IsReadLikeContext(column, key.Type))
+					return false;
+
+				// The converter of the child's column needs no check: columns whose converters differ are not compared in SQL.
+				return childSequence.Find(
+					(contextSchema, key.Type),
+					static (ctx, e) => e is SqlQueryRootExpression root && !ctx.contextSchema.ReadsLike(root.MappingSchema, ctx.Type)) == null;
+			}
+
+			bool IsReadLikeContext(ColumnDescriptor column, Type keyType)
+			{
+				if (contextSchema.Equals(column.MappingSchema))
+					return true;
+
+				if (!contextSchema.ReadsLike(column.MappingSchema, keyType))
+					return false;
+
+				var entity        = contextSchema.GetEntityDescriptor(column.EntityDescriptor.ObjectType, onEntityDescriptorCreated);
+				var contextColumn = entity[column.MemberName];
+
+				// A dynamic column that no mapping declares has a descriptor only in the query that reads it.
+				if (contextColumn == null && column.MemberInfo.IsDynamicColumnProperty)
+					contextColumn = new ColumnDescriptor(contextSchema, entity, new ColumnAttribute(column.MemberName), column.MemberAccessor, column.HasInheritanceMapping);
+
+				return contextColumn?.ReadsLike(column) == true;
+			}
 		}
 
 		/// <summary>

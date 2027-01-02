@@ -31,6 +31,18 @@ namespace LinqToDB.Internal.Mapping
 			}
 		}
 
+		/// <summary>
+		/// <see langword="true"/> once a conversion, a default value or another type setting was registered here. Values
+		/// derived from the metadata and cached on first use don't count: they would make the answer depend on earlier queries.
+		/// </summary>
+		public bool HasTypeSettings { get; private set; }
+
+		void TypeSettingsChanged()
+		{
+			HasTypeSettings = true;
+			ResetID();
+		}
+
 		#region Default Values
 
 		volatile ConcurrentDictionary<Type,object?>? _defaultValues;
@@ -52,7 +64,7 @@ namespace LinqToDB.Internal.Mapping
 			_defaultValues[type] = value;
 
 			if (resetId)
-				ResetID();
+				TypeSettingsChanged();
 		}
 
 		#endregion
@@ -78,7 +90,7 @@ namespace LinqToDB.Internal.Mapping
 			_canBeNull[type] = value;
 
 			if (resetId)
-				ResetID();
+				TypeSettingsChanged();
 		}
 
 		#endregion
@@ -138,6 +150,8 @@ namespace LinqToDB.Internal.Mapping
 				lock (_genericConvertProviders)
 					if (!_genericConvertProviders.ContainsKey(type))
 						_genericConvertProviders[type] = new List<Type[]>();
+
+			HasTypeSettings = true;
 		}
 
 		#endregion
@@ -152,7 +166,7 @@ namespace LinqToDB.Internal.Mapping
 			_convertInfo.Set(from, to, conversionType, expr);
 
 			if (resetId)
-				ResetID();
+				TypeSettingsChanged();
 		}
 
 		public void SetConvertInfo(Type from, Type to, ConversionType conversionType, ConvertInfo.LambdaInfo expr)
@@ -190,7 +204,7 @@ namespace LinqToDB.Internal.Mapping
 
 			_scalarTypes[type] = isScalarType;
 
-			ResetID();
+			TypeSettingsChanged();
 		}
 
 		#endregion
@@ -227,7 +241,7 @@ namespace LinqToDB.Internal.Mapping
 			if (nullableType != type)
 				_dataTypes[nullableType] = new SqlDataType(dataType.Type.WithSystemType(dataType.Type.SystemType.MakeNullable()));
 
-			ResetID();
+			TypeSettingsChanged();
 		}
 
 		#endregion
@@ -267,7 +281,7 @@ namespace LinqToDB.Internal.Mapping
 
 			_defaultFromEnumTypes[enumType] = defaultFromType;
 
-			ResetID();
+			TypeSettingsChanged();
 		}
 
 		#endregion

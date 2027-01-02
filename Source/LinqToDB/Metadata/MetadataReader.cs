@@ -117,6 +117,15 @@ namespace LinqToDB.Metadata
 			return _registeredTypes;
 		}
 
+		/// <summary>
+		/// Enums whose values are mapped by fluent mappings.
+		/// </summary>
+		internal IEnumerable<Type> GetMappedEnums()
+		{
+			return Readers.OfType<FluentMetadataReader>().SelectMany(static fr => fr.MappedEnums)
+				.Concat(Readers.OfType<MetadataReader>().SelectMany(static mr => mr.GetMappedEnums()));
+		}
+
 		public string GetObjectID() => _objectId;
 	}
 }

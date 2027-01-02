@@ -5,6 +5,7 @@ using System.Linq;
 
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.SqlProvider
 {
@@ -90,12 +91,36 @@ namespace LinqToDB.Internal.SqlProvider
 				return false;
 
 			// both sources should use same table for removal
-			if (!QueryHelper.IsEqualTables(leftSource.Source as SqlTable, rightJoin.Table.Source as SqlTable))
+			var leftTable  = leftSource.Source      as SqlTable;
+			var rightTable = rightJoin.Table.Source as SqlTable;
+
+			if (!QueryHelper.IsEqualTables(leftTable, rightTable))
+				return false;
+
+			// a column is read with the conversions of the schema its table was mapped under, so it can be replaced only with
+			// a column that is read the same way
+			if (GetMappingSchema(leftTable) is { } leftSchema && GetMappingSchema(rightTable) is { } rightSchema && !leftSchema.Equals(rightSchema) && !IsReadLike(leftTable, rightTable))
 				return false;
 
 			keys = GetTableKeys(rightJoin.Table);
 
 			return keys != null;
+
+			static MappingSchema? GetMappingSchema(SqlTable table) => table.Fields.Find(static f => f.ColumnDescriptor != null)?.ColumnDescriptor.MappingSchema;
+
+			static bool IsReadLike(SqlTable left, SqlTable right)
+			{
+				foreach (var field in right.Fields)
+				{
+					if (field.ColumnDescriptor is not { } column)
+						continue;
+
+					if (left.FindFieldByMemberName(field.Name)?.ColumnDescriptor is not { } leftColumn || !leftColumn.ReadsLike(column))
+						return false;
+				}
+
+				return true;
+			}
 		}
 
 		bool TryMergeSources2(SqlStatement statement, SelectQuery selectQuery, NullabilityContext nullability, SqlTableSource fromTable, SqlTableSource? manySource, SqlJoinedTable? join1, SqlJoinedTable join2, ISqlExpression[][] uniqueKeys)
