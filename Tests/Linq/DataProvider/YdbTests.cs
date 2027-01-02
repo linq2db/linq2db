@@ -333,6 +333,47 @@ namespace Tests.DataProvider
 			query.ToList();
 		}
 
+		[Table]
+		sealed class PlainColumnName
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		[Table]
+		sealed class ReservedColumnName
+		{
+			[PrimaryKey, Column("Select")] public int Value { get; set; }
+		}
+
+		// only the YDB builder sorts a grouped or distinct source by the select alias
+		[Test]
+		public void InsertOrderedByReservedColumnName([IncludeDataSources(TestProvName.AllYdb)] string context, [Values] bool distinct)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable([new PlainColumnName { Id = 1, Value = 5 }, new PlainColumnName { Id = 2, Value = 5 }, new PlainColumnName { Id = 3, Value = 7 }]);
+			using var target = db.CreateLocalTable<ReservedColumnName>();
+
+			var values = distinct
+				? source
+					.Select(e => e.Value)
+					.Distinct()
+				: source
+					.GroupBy(e => e.Value)
+					.Where(g => g.Count() > 0)
+					.Select(g => g.Key);
+
+			values
+				.OrderBy(v => v)
+				.Insert(target, v => new ReservedColumnName { Value = v });
+
+			target
+				.Select(t => t.Value)
+				.OrderBy(v => v)
+				.ToArray()
+				.ShouldBe([5, 7]);
+		}
+
 		[Test]
 		public void InsertSimpleEntity([IncludeDataSources(TestProvName.AllYdb)] string context)
 		{

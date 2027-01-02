@@ -22,6 +22,8 @@ namespace Tests.xUpdate
 			[Column(Length = 50)] public string? Title { get; init; }
 		}
 
+		const string FeatureUpdateOutput = $"{TestProvName.AllSqlServer},{TestProvName.AllPostgreSQL},{TestProvName.AllSQLite},{TestProvName.AllYdb},{TestProvName.AllDuckDB},{TestProvName.AllFirebird}";
+
 		// C# initializers refer to an inherited member through the class that declares it
 		class FirstName
 		{
@@ -45,6 +47,12 @@ namespace Tests.xUpdate
 			{
 				First = first;
 				Last  = $"{number}";
+			}
+
+			// the argument and the member of the same name have different types
+			public FullName(int last)
+			{
+				Last = $"{last}";
 			}
 
 			// the first argument has a member, but that member has no column
@@ -102,9 +110,9 @@ namespace Tests.xUpdate
 
 			db.GetTable<NestedNameRow>()
 				.Where(r => r.Id == 1)
-				.Update(r => new NestedNameRow { Name = new FullName("x", r.Name.First), Title = "z" });
+				.Update(r => new NestedNameRow { Name = new FullName(r.Name.Last, "x"), Title = "z" });
 
-			AssertRows(table, new NameRow { Id = 1, First = "x", Last = "first", Title = "z" });
+			AssertRows(table, new NameRow { Id = 1, First = "last", Last = "x", Title = "z" });
 		}
 
 		[Test]
@@ -135,14 +143,30 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void InsertByValue([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([_seed]);
+
+			db.GetTable<NestedNameRow>()
+				.Value(r => r.Id, 2)
+				.Value(r => r.Name, () => new FullName("x", "y"))
+				.Insert();
+
+			AssertRows(table, _seed, new NameRow { Id = 2, First = "x", Last = "y" });
+		}
+
+		[Test]
 		public void InsertFromQuery([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable([_seed]);
 
-			table.Insert(
-				db.GetTable<NestedNameRow>(),
-				r => new NestedNameRow { Id = r.Id + 1, Name = new FullName(r.Last, r.First), Title = r.Title });
+			table
+				.Where(r => r.Id == 1)
+				.Insert(
+					db.GetTable<NestedNameRow>(),
+					r => new NestedNameRow { Id = r.Id + 1, Name = new FullName(r.Last, r.First), Title = r.Title });
 
 			AssertRows(table, _seed, new NameRow { Id = 2, First = "last", Last = "first", Title = "title" });
 		}
@@ -224,6 +248,12 @@ namespace Tests.xUpdate
 					.With.Message.Contains("Argument 'number' of 'FullName'"));
 
 			Assert.That(
+				() => rows.Update(r => new NestedNameRow { Name = new FullName(5), Title = "z" }),
+				Throws
+					.TypeOf<LinqToDBException>()
+					.With.Message.Contains("Argument 'last' of 'FullName' matches none of its mapped members by name and type"));
+
+			Assert.That(
 				() => rows.Update(r => new NestedNameRow { Name = new FullName('x', "y"), Title = "z" }),
 				Throws
 					.TypeOf<LinqToDBException>()
@@ -254,6 +284,33 @@ namespace Tests.xUpdate
 			AssertRows(table, _seed);
 		}
 
+		// only SQL Server stores the returned rows of an update in a table
+		[Test]
+		public void OutputInto([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable([_seed]);
+			using var output = db.CreateLocalTable<NameRow>("NestedCtorOutput");
+
+			var target = db
+				.GetTable<NestedNameRow>()
+				.TableName("NestedCtorOutput");
+
+			db.GetTable<NestedNameRow>()
+				.Where(r => r.Id == 1)
+				.UpdateWithOutputInto(
+					r => new NestedNameRow { Title = "z" },
+					target,
+					(deleted, inserted) => new NestedNameRow
+					{
+						Id    = inserted.Id,
+						Name  = new FullName(inserted.Name.Last, inserted.Name.First),
+						Title = inserted.Title,
+					});
+
+			AssertRows(output, new NameRow { Id = 1, First = "last", Last = "first", Title = "z" });
+		}
+
 		[Test]
 		public void CopyOfWholeValue([DataSources] string context)
 		{
@@ -262,18 +319,17 @@ namespace Tests.xUpdate
 
 			var rows = db.GetTable<NestedNameRow>();
 
-			rows.Insert(
-				rows,
-				r => new NestedNameRow { Id = r.Id + 1, Name = r.Name, Title = "copy" });
+			rows
+				.Where(r => r.Id == 1)
+				.Insert(
+					rows,
+					r => new NestedNameRow { Id = r.Id + 1, Name = r.Name, Title = "copy" });
 
 			AssertRows(table, _seed, _seed with { Id = 2, Title = "copy" });
 		}
 
-		// the providers that return the new values of an update
 		[Test]
-		public void Output(
-			[IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllYdb, TestProvName.AllDuckDB, TestProvName.AllFirebird5Plus)]
-			string context)
+		public void Output([IncludeDataSources(true, FeatureUpdateOutput)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable([_seed]);
@@ -292,18 +348,28 @@ namespace Tests.xUpdate
 			name.First.ShouldBe("y");
 			name.Last .ShouldBe("x");
 
-			// no column would be returned for 5
-			Assert.That(
-				() => rows
-					.UpdateWithOutput(
-						r => new NestedNameRow { Title = "z" },
-						(deleted, inserted) => new { Name = new FullName(inserted.Name.First, 5) })
-					.ToArray(),
-				Throws
-					.TypeOf<LinqToDBException>()
-					.With.Message.Contains("Argument 'number' of 'FullName'"));
+			// one argument has no member, and one column is selected several times
+			var row = rows
+				.UpdateWithOutput(
+					r => new NestedNameRow { Title = "z" },
+					(deleted, inserted) => new
+					{
+						Name  = new FullName(inserted.Name.First, inserted.Id),
+						Copy  = new FullName(inserted.Title, inserted.Title),
+						inserted.Title,
+						inserted.Name.Last,
+					})
+				.AsEnumerable()
+				.Single();
 
-			AssertRows(table, new NameRow { Id = 1, First = "x", Last = "y", Title = "title" });
+			row.Name.First.ShouldBe("x");
+			row.Name.Last .ShouldBe("1");
+			row.Copy.First.ShouldBe("z");
+			row.Copy.Last .ShouldBe("z");
+			row.Title     .ShouldBe("z");
+			row.Last      .ShouldBe("y");
+
+			AssertRows(table, new NameRow { Id = 1, First = "x", Last = "y", Title = "z" });
 		}
 	}
 }

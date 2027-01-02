@@ -663,23 +663,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (valueGeneric.Parameters.Count == 0)
 				return;
 
-			// both sides of an output projection are the same expression, and the method runs when the row is read
-			if (valueGeneric.ConstructType == SqlGenericConstructorExpression.CreateType.MethodCall && fieldGeneric.ConstructType != SqlGenericConstructorExpression.CreateType.MethodCall)
+			if (valueGeneric.ConstructType == SqlGenericConstructorExpression.CreateType.MethodCall)
 				throw SqlErrorExpression.CreateException(valueExpression, ErrorHelper.Error_SetterValueFromMethod);
 
-			// in an output projection a parameter without a member would get no column to read
-			var lost = fieldGeneric.Parameters.FirstOrDefault(p => p.MemberInfo == null);
+			var fields = GetMembers(fieldGeneric).Select(f => f.Member).ToList();
+			var values = GetMembers(valueGeneric).Select(v => v.Member).ToList();
 
-			if (lost == null)
-			{
-				var fields = GetMembers(fieldGeneric).Select(f => f.Member).ToList();
-				var values = GetMembers(valueGeneric).Select(v => v.Member).ToList();
+			if (fields.TrueForAll(f => values.Exists(v => v.EqualsTo(f))))
+				return;
 
-				if (fields.TrueForAll(f => values.Exists(v => v.EqualsTo(f))))
-					return;
-
-				lost = valueGeneric.Parameters.FirstOrDefault(p => p.MemberInfo == null || !fields.Exists(f => f.EqualsTo(p.MemberInfo)));
-			}
+			var lost = valueGeneric.Parameters.FirstOrDefault(p => p.MemberInfo == null || !fields.Exists(f => f.EqualsTo(p.MemberInfo)));
 
 			if (lost != null)
 				throw SqlErrorExpression.CreateException(valueExpression, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_SetterArgumentWithoutColumn, lost.ParameterInfo.Name, valueGeneric.ObjectType.Name));

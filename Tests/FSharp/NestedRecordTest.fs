@@ -52,13 +52,13 @@ let private withRow (db : IDataContext) (action : unit -> unit) (expected : Name
     Assert.That(rows.ToArray(), Is.EqualTo(box (Array.ofList expected)))
 
 let UpdateNestedRecord (db : IDataContext) =
-    let first = "x"
+    let last = "x"
     withRow db
         (fun () ->
             db.GetTable<RecordInRecord>()
                 .Where(fun row -> row.ID = 1)
-                .Update(fun (row: RecordInRecord) -> { row with Name = { First = first; Middle = "y"; Last = { Value = row.Name.First } } }) |> ignore)
-        [ { ID = 1; First = "x"; Middle = "y"; Last = "first" } ]
+                .Update(fun (row: RecordInRecord) -> { row with Name = { First = row.Name.Last.Value; Middle = "y"; Last = { Value = last } } }) |> ignore)
+        [ { ID = 1; First = "last"; Middle = "y"; Last = "x" } ]
 
 let UpdateFieldOfNestedRecord (db : IDataContext) =
     withRow db
@@ -84,18 +84,27 @@ let InsertNestedRecord (db : IDataContext) =
                 .Insert(fun () -> ({ ID = 2; Name = { First = "x"; Middle = "y"; Last = { Value = "z" } } }: RecordInRecord)) |> ignore)
         [ seed; { ID = 2; First = "x"; Middle = "y"; Last = "z" } ]
 
+// a call without arguments has no value to lose
+let InsertDefaultNestedRecord (db : IDataContext) =
+    let empty = Unchecked.defaultof<string>
+    withRow db
+        (fun () ->
+            db.GetTable<RecordInRecord>()
+                .Insert(fun () -> { ID = 2; Name = Unchecked.defaultof<FullName> }) |> ignore)
+        [ seed; { ID = 2; First = empty; Middle = empty; Last = empty } ]
+
 let CopyNestedRecord (db : IDataContext) =
     withRow db
         (fun () ->
             let table = db.GetTable<RecordInRecord>()
-            table.Insert(table, (fun (row: RecordInRecord) -> { row with ID = 2 })) |> ignore)
+            table.Where(fun row -> row.ID = 1).Insert(table, (fun (row: RecordInRecord) -> { row with ID = 2 })) |> ignore)
         [ seed; { seed with ID = 2 } ]
 
 let CopyNamesThatDifferInCase (db : IDataContext) =
     withRow db
         (fun () ->
             let table = db.GetTable<RecordWithNamesThatDifferInCase>()
-            table.Insert(table, (fun (row: RecordWithNamesThatDifferInCase) -> { row with ID = 2 })) |> ignore)
+            table.Where(fun row -> row.ID = 1).Insert(table, (fun (row: RecordWithNamesThatDifferInCase) -> { row with ID = 2 })) |> ignore)
         [ seed; { seed with ID = 2 } ]
 
 let NamesThatDifferInCase (db : IDataContext) =

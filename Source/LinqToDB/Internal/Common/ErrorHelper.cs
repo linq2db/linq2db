@@ -55,7 +55,7 @@
 		internal const string Error_QueryBatch_NotAStreamStep       = "The step is not a stream of this batch.";
 		internal const string Error_QueryBatch_StreamStepHarvested  = "A query batch stream step is read by the batch, not harvested.";
 
-		internal const string Error_SetterArgumentWithoutColumn     = "Argument '{0}' of '{1}' matches none of its mapped members, so its value would be lost. Set the members in an initializer instead.";
+		internal const string Error_SetterArgumentWithoutColumn     = "Argument '{0}' of '{1}' matches none of its mapped members by name and type, so its value would be lost. Set the members in an initializer instead.";
 		internal const string Error_SetterValueFromMethod           = "A method cannot create the value of several columns. Use a constructor or an initializer instead.";
 
 		public const string Error_WindowFunctionsInSearchCondition                = "Window functions cannot be used in search condition.";

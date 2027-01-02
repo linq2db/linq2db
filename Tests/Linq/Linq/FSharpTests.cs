@@ -367,6 +367,13 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void InsertDefaultNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.InsertDefaultNestedRecord(db);
+		}
+
+		[Test]
 		public void UpdateNestedRecord([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

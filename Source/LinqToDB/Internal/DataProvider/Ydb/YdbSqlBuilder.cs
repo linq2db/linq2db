@@ -635,7 +635,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					var col      = selectQuery.Select.Columns.Find(c => c.Expression.Equals(item.Expression));
 					var colAlias = col != null ? AliasesContext.GetColumnAlias(col) : null;
 					if (colAlias != null)
-						orderExpression = new SqlFragment(colAlias);
+						orderExpression = new SqlFragment(ConvertInline(colAlias, ConvertType.NameToQueryFieldAlias));
 				}
 
 				BuildExpressionForOrderBy(orderExpression);
