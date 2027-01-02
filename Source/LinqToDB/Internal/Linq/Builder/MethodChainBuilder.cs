@@ -100,7 +100,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				placeholderSequence = sequence;
 
 				rootContextref = new ContextRefExpression(root.Type, sequence);
-				methodCall     = (MethodCallExpression)methodCall.Replace(root, rootContextref);
+				methodCall     = ReplaceRoot(methodCall, root, rootContextref);
 			}
 			else
 			{
@@ -111,7 +111,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!inAggregationContext)
 				{
 					rootContextref = new ContextRefExpression(root.Type, sequence);
-					methodCall     = (MethodCallExpression)methodCall.Replace(root, rootContextref);
+					methodCall     = ReplaceRoot(methodCall, root, rootContextref);
 				}
 
 				placeholderSequence = rootContext?.BuildContext ?? sequence;
@@ -164,6 +164,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			context.Placeholder = placeholder;
 
 			return BuildSequenceResult.FromContext(context);
+
+			// Only the start of the chain: a lambda of a call can query the same source.
+			static MethodCallExpression ReplaceRoot(MethodCallExpression methodCall, Expression root, Expression replacement)
+			{
+				return (MethodCallExpression)(ExpressionBuilder.ReplaceSequenceRoot(methodCall, root, replacement) ?? methodCall);
+			}
 		}
 
 		internal sealed class ChainContext : SequenceContextBase

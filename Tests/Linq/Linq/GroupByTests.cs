@@ -5738,5 +5738,175 @@ namespace Tests.Linq
 				.OrderBy(v => v)
 				.ShouldBe(new[] { 6, 8 });
 		}
+
+		// A subquery reads an aggregate of the groups as a column of the grouping's query. Merged into the query around it, the
+		// aggregate would stand inside the subquery, and the GROUP BY it needs would be lost.
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_3.Key_1' was not found",
+			Details = "The subquery is moved into the source of the ordered query, where the group key it reads keeps the alias of that query; measured on Access.LibRed.Accdb/Mdb")]
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The out-of-scope alias is read by Access as a parameter; measured on Access.Ace.Odbc")]
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
+			Details = "The out-of-scope alias is read by Access as a parameter")]
+		[ActiveIssue(6779, Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
+			Details = "The moved subquery reads the alias of the query around it; measured on DB2")]
+		[ActiveIssue(6779, Configuration = TestProvName.AllInformix, ErrorMessage = "SQL0217W",
+			Details = "The moved subquery reads the alias of the query around it; measured on Informix.DB2")]
+		[ActiveIssue(6779, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'g_3' does not match",
+			Details = "The moved subquery reads the alias of the query around it; measured on Sybase.Managed")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SubQueryOfOrderByReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var byCount =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
+				select g.Key;
+
+			var byCountOverVariable =
+				from c in db.Child
+				group c by c.ParentID into g
+				let max = g.Max(x => x.ChildID)
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < max) descending, g.Key
+				select g.Key;
+
+			var byCountOverDerivedQuery =
+				from x in
+					from c in db.Child
+					group c by c.ParentID into g
+					select new { g.Key, Max = g.Max(y => y.ChildID) }
+				orderby db.Child.Count(c => c.ParentID == x.Key && c.ChildID < x.Max) descending, x.Key
+				select x.Key;
+
+			// The aggregate in the projection keeps the GROUP BY, yet MySQL and MariaDB order such a query wrong, and Oracle refuses it.
+			var byCountBesideAggregate =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
+				select new { g.Key, Min = g.Min(x => x.ChildID) };
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Count(c => c.ChildID < g.Max(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => new { g.Key, Min = g.Min(x => x.ChildID) })
+				.ToList();
+
+			AssertQuery(byCount)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountOverVariable)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountOverDerivedQuery)
+				.ShouldBe(expected.Select(x => x.Key));
+
+			AssertQuery(byCountBesideAggregate)
+				.ShouldBe(expected);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorMessage = "Cannot have aggregate function in WHERE clause",
+			Details = "Access takes no aggregate of the outer query inside a subquery; measured on Access.Ace.Odbc")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SubQueryReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var filtered =
+				from c in db.Child
+				group c by c.ParentID into g
+				where db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) > 1
+				select g.Key;
+
+			var selected =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Count = db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)),
+				};
+
+			AssertQuery(filtered);
+			AssertQuery(selected);
+		}
+
+		// SQLite only: the rule is the same for every provider, and SQLite refuses an aggregate of the outer query inside EXISTS
+		// even where the GROUP BY is kept.
+		[Test]
+		public void ExistsOfOrderByReadsGroupAggregate([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var byAny =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Any(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)), g.Key
+				select g.Key;
+
+			var byAnyOverVariable =
+				from c in db.Child
+				group c by c.ParentID into g
+				let max = g.Max(x => x.ChildID)
+				orderby db.Child.Any(c => c.ParentID == g.Key && c.ChildID < max), g.Key
+				select g.Key;
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderBy(g => g.Any(c => c.ChildID < g.Max(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => g.Key)
+				.ToList();
+
+			AssertQuery(byAny)
+				.ShouldBe(expected);
+
+			AssertQuery(byAnyOverVariable)
+				.ShouldBe(expected);
+		}
+
+		// EXISTS over an aggregate of the groups. With the aggregate inside it SQLite and Oracle refuse the query, and over a unique
+		// key the GROUP BY would be lost on every provider.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void ExistsReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var overKey =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)),
+				};
+
+			var overUniqueKey =
+				from p in db.Parent1
+				group p by p.ParentID into g
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID % 10 < g.Max(x => x.ParentID)),
+				};
+
+			var overVariable =
+				from p in db.Parent1
+				group p by p.ParentID into g
+				let max = g.Max(x => x.ParentID)
+				select new
+				{
+					g.Key,
+					Any = db.Child.Any(c => c.ParentID == g.Key && c.ChildID % 10 < max),
+				};
+
+			AssertQuery(overKey);
+			AssertQuery(overUniqueKey);
+			AssertQuery(overVariable);
+		}
 	}
 }

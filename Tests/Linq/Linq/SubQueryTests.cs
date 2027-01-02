@@ -19,6 +19,66 @@ namespace Tests.Linq
 	[TestFixture]
 	public class SubQueryTests : TestBase
 	{
+		// The filter counts rows of the table the aggregate reads. A table in a variable is the same node in both places.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void AggregateFilteredBySubQueryOverTheSameTable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.GetTable<Child>();
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Sum   = children
+						.Where(c => c.ParentID == p.ParentID && c.ChildID % 10 > children.Count(x => x.ParentID == c.ParentID) - 2)
+						.Sum(c => c.ChildID),
+					Count = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Where(c => c.ChildID % 10 > children.Count(x => x.ParentID == 2))
+						.Count(),
+				};
+
+			var parents = db.GetTable<Parent>();
+
+			var nullable =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = parents
+						.Where(x => x.ParentID <= p.ParentID && x.ParentID > parents.Count(y => y.ParentID == x.ParentID))
+						.Max(x => x.Value1),
+				};
+
+			AssertQuery(query);
+			AssertQuery(nullable);
+		}
+
+		// Here the repeated node is the range variable of the group join, not a table. SQLite only: the query fails before any SQL
+		// is generated, the same for every provider.
+		[Test]
+		public void AggregateFilteredBySubQueryOverTheSameGroupJoin([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				join c in db.Child on p.ParentID equals c.ParentID into ch
+				select new
+				{
+					p.ParentID,
+					Count = ch
+						.Where(c => c.ChildID > ch.Min(x => x.ChildID))
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void Test1([DataSources] string context)
