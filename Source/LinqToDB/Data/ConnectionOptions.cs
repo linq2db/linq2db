@@ -129,8 +129,7 @@ namespace LinqToDB.Data
 			IDataProvider DataProvider,
 			MappingSchema MappingSchema,
 			string?       ConnectionString,
-			string?       ConfigurationString,
-			bool          EnableContextSchemaEdit);
+			string?       ConfigurationString);
 
 		internal volatile ResolvedSettings? SavedSettings;
 

@@ -762,6 +762,31 @@ namespace Tests.Data
 
 		// one provider: how options are resolved doesn't depend on the database
 		[Test]
+		public void EnableContextSchemaEditDiffersInSharedOptions([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values] bool editableFirst)
+		{
+			var connectionString = DataConnection.GetConnectionString(context);
+			var dataProvider     = DataConnection.GetDataProvider(context);
+
+			var first = new DataOptions()
+				.UseConnectionString(dataProvider, connectionString)
+				.UseEnableContextSchemaEdit(editableFirst);
+
+			// has the same ConnectionOptions instance
+			var second = first.UseEnableContextSchemaEdit(!editableFirst);
+
+			// the first connection resolves the settings, the second one reuses them
+			using var db1 = new DataConnection(first);
+			using var db2 = new DataConnection(second);
+
+			var editable = editableFirst ? db1 : db2;
+			var readOnly = editableFirst ? db2 : db1;
+
+			editable.MappingSchema.ShouldNotBeSameAs(dataProvider.MappingSchema);
+			readOnly.MappingSchema.ShouldBeSameAs(dataProvider.MappingSchema);
+		}
+
+		// one provider: how options are resolved doesn't depend on the database
+		[Test]
 		public void EnableContextSchemaEditWithExistingConnection([IncludeDataSources(ProviderName.SQLiteMS)] string context)
 		{
 			var dataProvider = DataConnection.GetDataProvider(context);

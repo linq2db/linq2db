@@ -509,6 +509,9 @@ namespace LinqToDB.Data
 				if (options.ConnectionInterceptor != null)
 					dataConnection.AddInterceptor(options.ConnectionInterceptor);
 
+				// not a part of the saved settings: options with a different value can share this ConnectionOptions instance
+				var enableContextSchemaEdit = options.MappingSchema == null && dataConnection.Options.LinqOptions.EnableContextSchemaEdit;
+
 				if (options.SavedSettings is { } savedSettings)
 				{
 					dataConnection.DataProvider        = savedSettings.DataProvider;
@@ -516,7 +519,7 @@ namespace LinqToDB.Data
 					dataConnection.MappingSchema       = savedSettings.MappingSchema;
 					dataConnection.ConfigurationString = savedSettings.ConfigurationString;
 
-					if (savedSettings.EnableContextSchemaEdit)
+					if (enableContextSchemaEdit)
 						dataConnection.MappingSchema = new(dataConnection.MappingSchema);
 
 					return;
@@ -641,16 +644,13 @@ namespace LinqToDB.Data
 				if (options.MappingSchema != null)
 					dataConnection.AddMappingSchema(options.MappingSchema);
 
-				var enableContextSchemaEdit = options.MappingSchema == null && dataConnection.Options.LinqOptions.EnableContextSchemaEdit;
-
 				if (doSave)
 				{
 					options.SavedSettings = new(
 						dataConnection.DataProvider,
 						dataConnection.MappingSchema,
 						dataConnection.ConnectionString,
-						dataConnection.ConfigurationString,
-						enableContextSchemaEdit);
+						dataConnection.ConfigurationString);
 				}
 
 				if (enableContextSchemaEdit)
