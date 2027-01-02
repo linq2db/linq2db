@@ -936,9 +936,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		static readonly ObjectPool<ExposeExpressionVisitor> _exposeVisitorPool = new(() => new ExposeExpressionVisitor(), v => v.Cleanup(), 100);
 
-		public static Expression ExposeExpression(Expression expression, IDataContext dataContext, ExpressionTreeOptimizationContext optimizationContext, object?[]? parameterValues, bool optimizeConditions, bool compactBinary)
+		public static Expression ExposeExpression(Expression expression, IDataContext dataContext, ExpressionTreeOptimizationContext optimizationContext, object?[]? parameterValues, bool optimizeConditions, bool compactBinary, bool isCacheKey = false)
 		{
-			return ExposeExpression(expression, dataContext, optimizationContext, parameterValues, optimizeConditions, compactBinary, out _);
+			return ExposeExpression(expression, dataContext, optimizationContext, parameterValues, optimizeConditions, compactBinary, isCacheKey, out _);
 		}
 
 		/// <summary>
@@ -947,11 +947,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// the result needs them in its key, and cannot derive them beforehand: expansion runs recursively, so a
 		/// dependent position can appear only after several rewrites.
 		/// </summary>
-		public static Expression ExposeExpression(Expression expression, IDataContext dataContext, ExpressionTreeOptimizationContext optimizationContext, object?[]? parameterValues, bool optimizeConditions, bool compactBinary, out int[] materializedArgumentSlots)
+		public static Expression ExposeExpression(Expression expression, IDataContext dataContext, ExpressionTreeOptimizationContext optimizationContext, object?[]? parameterValues, bool optimizeConditions, bool compactBinary, bool isCacheKey, out int[] materializedArgumentSlots)
 		{
 			using var visitor = _exposeVisitorPool.Allocate();
 
-			var result = visitor.Value.ExposeExpression(dataContext, optimizationContext, parameterValues, expression, optimizeConditions, compactBinary, isSingleConvert: false);
+			var result = visitor.Value.ExposeExpression(dataContext, optimizationContext, parameterValues, expression, optimizeConditions, compactBinary, isSingleConvert: false, isCacheKey);
 
 			materializedArgumentSlots = visitor.Value.MaterializedArgumentSlots;
 

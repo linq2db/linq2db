@@ -2950,6 +2950,54 @@ namespace Tests.xUpdate
 			}
 		}
 
+		// ClickHouse, Access and SqlCe are excluded as in UpdateWithSubquery: they refuse a sub-query in SET.
+		// The YDB server does not assign a scalar sub-query to a NOT NULL column.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Can't set NULL or optional value to not null column")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public async Task UpdateConditionalRepeatingSubquery([DataSources(false, TestProvName.AllClickHouse, TestProvName.AllNativeAccess, TestProvName.AllSqlCe)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+
+			using var db    = GetDataContext(context, o => o.UseInterceptor(queries));
+			using var outer = db.CreateLocalTable([new UpdateOuterTable { Id = 1, Field1 = 10, Field2 = 100 }]);
+			using var inner = db.CreateLocalTable(
+			[
+				new UpdateInnerTable { Id = 1, Field3 = 100, Field4 = 1000 },
+				new UpdateInnerTable { Id = 2, Field3 = 200, Field4 = 2000 },
+			]);
+
+			await Update(1, 100);
+			await Update(3, 0);
+			await Update(2, 200);
+
+			async Task Update(int innerId, int expected)
+			{
+				queries.Queries.Clear();
+
+				await outer
+					.Where(x => x.Id == 1)
+					.UpdateAsync(x => new UpdateOuterTable
+					{
+						Field1 = inner
+							.Where(y => y.Id == innerId)
+							.Select(y => (int?)y.Field3)
+							.SingleOrDefault() == null
+							? 0
+							: inner
+								.Where(y => y.Id == innerId)
+								.Select(y => (int?)y.Field3)
+								.SingleOrDefault()!.Value,
+					});
+
+				// a sub-query evaluated on the client is a command of its own
+				queries.Queries.ShouldHaveSingleItem();
+
+				var updated = await outer.SingleAsync();
+
+				updated.Field1.ShouldBe(expected);
+			}
+		}
+
 		[Table]
 		public class UpdateOuterTable
 		{

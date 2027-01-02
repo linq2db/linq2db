@@ -135,12 +135,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			/// <summary>
 			/// Check if <paramref name="expression"/> could be evaluated on client side.
 			/// </summary>
-			public bool CanBeEvaluatedOnClient(Expression expression, MappingSchema mappingSchema, ExpressionTreeOptimizationContext optimizationContext)
+			public bool CanBeEvaluatedOnClient(Expression expression, MappingSchema mappingSchema, ExpressionTreeOptimizationContext optimizationContext, bool allowDataContext)
 			{
 				Cleanup();
 
 				OptimizationContext = optimizationContext;
 				_mappingSchema       = mappingSchema;
+				InMethod            = allowDataContext;
 
 				_ = Visit(expression);
 
@@ -246,11 +247,19 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Check if <paramref name="expr"/> could be evaluated on client side.
 		/// </summary>
-		public bool CanBeEvaluatedOnClient(Expression expr)
+		public bool CanBeEvaluatedOnClient(Expression expr) => CanBeEvaluatedOnClient(expr, allowDataContext: false);
+
+		/// <summary>
+		/// Check if <paramref name="expr"/> could be evaluated on client side.
+		/// </summary>
+		/// <param name="expr">Expression to check.</param>
+		/// <param name="allowDataContext">Also accept a data context used as a value, as in <c>db != null</c>. Otherwise only
+		/// its members and the calls that take it are accepted.</param>
+		internal bool CanBeEvaluatedOnClient(Expression expr, bool allowDataContext)
 		{
 			using var visitor = _canBeEvaluatedOnClientCheckVisitorPool.Allocate();
 
-			var result = visitor.Value.CanBeEvaluatedOnClient(expr, MappingSchema, this);
+			var result = visitor.Value.CanBeEvaluatedOnClient(expr, MappingSchema, this, allowDataContext);
 
 			return result;
 		}

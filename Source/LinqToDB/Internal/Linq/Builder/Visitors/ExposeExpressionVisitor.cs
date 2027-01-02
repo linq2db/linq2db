@@ -33,6 +33,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		bool                              _optimizeConditions;
 		bool                              _compactBinary;
 		bool                              _isSingleConvert;
+		bool                              _isCacheKey;
 		List<int>?                        _materializedArgumentSlots;
 
 		// Where a pivot terminal may stand: its cells need an object to land in, so it must be a member value, a
@@ -58,7 +59,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			Expression                                  expression,
 			bool                                        optimizeConditions,
 			bool                                        compactBinary,
-			bool                                        isSingleConvert)
+			bool                                        isSingleConvert,
+			bool                                        isCacheKey)
 		{
 			_dataContext         = dataContext;
 			_optimizationContext = optimizationContext;
@@ -66,6 +68,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_optimizeConditions  = optimizeConditions;
 			_compactBinary       = compactBinary;
 			_isSingleConvert     = isSingleConvert;
+			_isCacheKey          = isCacheKey;
 			_memberConverter     = ((IInfrastructure<IServiceProvider>)dataContext).Instance.GetRequiredService<IMemberConverter>();
 			_convertContext      = new ConvertContext(dataContext.Options);
 
@@ -81,6 +84,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_optimizeConditions  = default;
 			_compactBinary       = false;
 			_isSingleConvert     = false;
+			_isCacheKey          = false;
 
 			_materializedArgumentSlots = null;
 			_parameterValues           = null;
@@ -739,6 +743,33 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			throw new InvalidOperationException();
 		}
 
+		static bool HasQuery(Expression branch) => branch.Find(static e => typeof(IQueryable).IsAssignableFrom(e.Type)) != null;
+
+		/// <summary>
+		/// Returns the form of <paramref name="test"/> to evaluate on the client, or <see langword="null"/> when it has none.
+		/// The caller has checked that the visited test reads only client values and data contexts.
+		/// </summary>
+		Expression? GetClientTest(Expression test)
+		{
+			// The visited test has a data context without values, so the test as written is used. An [ExpressionMethod] is
+			// expanded there too: its C# body may be a stub.
+			var clientTest = test.Transform(this, static (visitor, e) =>
+			{
+				if (e is MethodCallExpression call
+					&& visitor.ConvertExpressionMethodAttribute(call.Object?.Type ?? call.Method.ReflectedType!, call.Method, out _) is { } lambda)
+				{
+					return new TransformInfo(visitor.ConvertMethod(call, lambda), false, true);
+				}
+
+				if (e is SqlQueryRootExpression && e.Type.IsInstanceOfType(visitor.DataContext))
+					return new TransformInfo(Expression.Constant(visitor.DataContext, e.Type));
+
+				return new TransformInfo(e);
+			});
+
+			return IsCompilable(clientTest) ? clientTest : null;
+		}
+
 		protected override Expression VisitConditional(ConditionalExpression node)
 		{
 			if (_optimizeConditions)
@@ -752,36 +783,64 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				if (IsCompilable(test))
 				{
 					if (EvaluateExpression(test) is bool testValue)
-					{
-						var branch = testValue ? node.IfTrue : node.IfFalse;
-
-						if (!IsTerminalSlot(node))
-							return Visit(branch);
-
-						// The chosen branch stands where the conditional stood.
-						var saveSlot  = _terminalSlot;
-						_terminalSlot = branch;
-
-						var newNode = Visit(branch);
-
-						_terminalSlot = saveSlot;
-
-						return newNode;
-					}
+						return VisitBranch(node, testValue);
 				}
 
-				if (IsCompilable(node))
+				// A test that reads a data context chooses between queries on the client: SQL can choose between values only.
+				// Without a query in a branch the conditional stays in SQL, where one cached query serves both values.
+				// Checked first, so that the branches are walked only for a test that can choose: in a chain of conditionals
+				// that walk repeats at every level.
+				var isClientTest = _optimizationContext.CanBeEvaluatedOnClient(test, allowDataContext: true);
+
+				if (isClientTest && (HasQuery(node.IfTrue) || HasQuery(node.IfFalse)) && GetClientTest(node.Test) is { } clientTest)
 				{
-					return node.Update(test, node.IfTrue, node.IfFalse);
+					if (_isCacheKey)
+						return VisitBranch(node, (bool)EvaluateExpression(clientTest)!);
+
+					if (IsClientValue())
+						return node.Update(test, node.IfTrue, node.IfFalse);
 				}
 
 				var ifTrue  = Visit(node.IfTrue);
 				var ifFalse = Visit(node.IfFalse);
 
+				// a branch can also become a query when it is expanded
+				if (isClientTest && (HasQuery(ifTrue) || HasQuery(ifFalse)) && GetClientTest(node.Test) is { } expandedTest)
+				{
+					if (_isCacheKey)
+						return (bool)EvaluateExpression(expandedTest)! ? ifTrue : ifFalse;
+
+					if (IsClientValue())
+						return node.Update(test, node.IfTrue, node.IfFalse);
+				}
+
 				return node.Update(test, ifTrue, ifFalse);
+
+				// Only the query-cache key may hold the choice: made later, it would be reused for another value. Elsewhere, as in
+				// a query filter, a conditional that SQL can't express stays a client value, read on each run.
+				bool IsClientValue() => IsCompilable(node)
+					&& !(MappingSchema.IsScalarType(node.Type) && _optimizationContext.CanBeEvaluatedOnClient(test));
 			}
 
 			return base.VisitConditional(node);
+		}
+
+		Expression VisitBranch(ConditionalExpression node, bool testValue)
+		{
+			var branch = testValue ? node.IfTrue : node.IfFalse;
+
+			if (!IsTerminalSlot(node))
+				return Visit(branch);
+
+			// The chosen branch stands where the conditional stood.
+			var saveSlot  = _terminalSlot;
+			_terminalSlot = branch;
+
+			var newNode = Visit(branch);
+
+			_terminalSlot = saveSlot;
+
+			return newNode;
 		}
 
 		protected override Expression VisitMember(MemberExpression node)
@@ -1133,8 +1192,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		}
 
 		// The compiler never emits IndexExpression, so it is rewritten into the compiler's shape for the same source
-		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary) and in
-		// branches expose leaves unvisited (#6138), which is what PathVisitor's and EqualsToVisitor's Index arms are for.
+		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary), without a getter,
+		// or in a choice between queries that expose leaves unvisited.
 		protected override Expression VisitIndex(IndexExpression node)
 		{
 			if (node.Indexer == null)

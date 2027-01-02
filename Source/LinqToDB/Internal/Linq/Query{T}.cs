@@ -137,7 +137,7 @@ namespace LinqToDB.Internal.Linq
 			do
 			{
 				exposed = ExpressionBuilder.ExposeExpression(beforeExpose, dataContext, optimizationContext, null,
-					optimizeConditions: true, compactBinary: false /* binary already compacted by AggregateExpression*/);
+					optimizeConditions: true, compactBinary: false /* binary already compacted by AggregateExpression*/, isCacheKey: true);
 
 				if (iteration > 0 && ReferenceEquals(beforeExpose, exposed))
 				{
@@ -283,15 +283,12 @@ namespace LinqToDB.Internal.Linq
 				var currentQueries = new RuntimeExpressionsContainer(expr);
 				expressions = currentQueries;
 
-				// without the query cache too: the exposed tree may carry the query interceptor's rewrite, which the IQueryable
-				// must not keep in place of its own tree
-				if (isExposed && !useCache && dataContext is IInterceptable<IQueryExpressionInterceptor> { Interceptor: not null })
-					isRewritten = true;
+				// without the query cache too: the exposed tree may hold values read for this execution or the query interceptor's
+				// rewrite, so an IQueryable must not keep it in place of its own tree
+				dependsOnParameters = isExposed;
 
 				if (isExposed && useCache)
 				{
-					dependsOnParameters = true;
-
 					queryFlags |= QueryFlags.ExpandedQuery;
 
 					// search again

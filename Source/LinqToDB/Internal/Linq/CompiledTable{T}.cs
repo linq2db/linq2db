@@ -149,7 +149,7 @@ namespace LinqToDB.Internal.Linq
 		{
 			var optimizationContext = new ExpressionTreeOptimizationContext(dataContext);
 			var exposed = ExpressionBuilder.ExposeExpression(_expression, dataContext,
-				optimizationContext, parameterValues, optimizeConditions : false, compactBinary : true,
+				optimizationContext, parameterValues, optimizeConditions : false, compactBinary : true, isCacheKey : false,
 				out materializedSlots);
 
 			var query             = new Query<T>(dataContext);
