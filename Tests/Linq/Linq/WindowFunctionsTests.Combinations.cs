@@ -1744,5 +1744,31 @@ namespace Tests.Linq
 				.OrderBy(r => r.CategoryId)
 				.ShouldBe(expectedJoined.OrderBy(r => r.CategoryId));
 		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedSubqueryReadsEqualWindowCountsOfTwoSources([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// COUNT(*) OVER () names no column of its source, so both counts are the same expression with different values.
+			var children = db.Child
+				.Select(c => new { c.ParentID, c.ChildID, Total = Sql.Window.Count(w => w) });
+
+			var grandChildren = db.GrandChild
+				.Select(gc => new { gc.ChildID, Total = Sql.Window.Count(w => w) });
+
+			var query =
+				from c in children
+				join gc in grandChildren on c.ChildID equals gc.ChildID
+				where c.ChildID == 11
+				select db.Parent.Count(p => p.ParentID + c.Total <= gc.Total);
+
+			var expected = Parent.Count(p => p.ParentID + Child.Count() <= GrandChild.Count());
+
+			query
+				.ToList()
+				.ShouldBe([expected]);
+		}
 	}
 }
