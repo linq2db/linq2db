@@ -684,7 +684,6 @@ namespace LinqToDB.Linq
 
 				{ ProviderName.SqlCe, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
 					{ M(() => Sql.Left    ("",0)    ), N(() => L<string?,int?,string?>    ((p0,p1)    => Sql.Substring(p0, 1, p1))) },
-					{ M(() => Sql.Right   ("",0)    ), N(() => L<string?,int?,string?>    ((p0,p1)    => Sql.Substring(p0, p0!.Length - p1 + 1, p1))) },
 					{ M(() => Sql.PadRight("",0,' ')), N(() => L<string,int?,char?,string>((p0,p1,p2) => p0.Length > p1 ? p0 : p0 + Replicate(p2, p1 - p0.Length))) },
 					{ M(() => Sql.PadLeft ("",0,' ')), N(() => L<string,int?,char?,string>((p0,p1,p2) => p0.Length > p1 ? p0 : Replicate(p2, p1 - p0.Length) + p0)) },
 					{ M(() => Sql.Trim    ("")      ), N(() => L<string?,string?>      (p0            => Sql.TrimLeft(Sql.TrimRight(p0)))) },
@@ -718,7 +717,6 @@ namespace LinqToDB.Linq
 
 				{ ProviderName.Informix, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
 					{ M(() => Sql.Left ("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0,  1, p1)))                   },
-					{ M(() => Sql.Right("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0,  p0!.Length - p1 + 1, p1))) },
 					{ M(() => Sql.Stuff("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) =>     AltStuff (p0,  p1, p2, p3)))              },
 					{ M(() => Sql.Space(0)        ), N(() => L<int?,string?>                     (p0            => Sql.PadRight (" ", p0, ' ')))                 },
 
@@ -754,8 +752,7 @@ namespace LinqToDB.Linq
 
 				{ ProviderName.Oracle, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
 					{ M(() => Sql.Left ("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0, 1, p1))) },
-					{ M(() => Sql.Right("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0, p0!.Length - p1 + 1, p1))) },
-					{ M(() => Sql.Stuff("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) => AltStuff(p0, p1, p2, p3))) },
+					{ M(() => Sql.Stuff("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) => Sql.Left(p0, p1 - 1) + p3 + Sql.Substring(p0, p1 + p2, p0!.Length))) },
 					{ M(() => Sql.Space(0)        ), N(() => L<int?,string?>                     (p0            => Sql.PadRight(" ", p0, ' '))) },
 
 					{ M(() => Sql.Cot  (0)),   N(() => L<double?,double?>(v => Sql.Cos(v) / Sql.Sin(v) )) },
@@ -805,7 +802,6 @@ namespace LinqToDB.Linq
 
 				{ ProviderName.PostgreSQL, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
 					{ M(() => Sql.Left ("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0, 1, p1))) },
-					{ M(() => Sql.Right("",0)     ), N(() => L<string?,int?,string?>             ((p0,p1)       => Sql.Substring(p0, p0!.Length - p1 + 1, p1))) },
 					{ M(() => Sql.Stuff("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) => AltStuff(p0, p1, p2, p3))) },
 					{ M(() => Sql.Space(0)        ), N(() => L<int?,string?>                     (p0            => Replicate(" ", p0))) },
 
@@ -823,7 +819,7 @@ namespace LinqToDB.Linq
 				#region SQLite
 
 				{ ProviderName.SQLite, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
-					{ M(() => Sql.Stuff   ("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) => AltStuff(p0, p1, p2, p3))) },
+					{ M(() => Sql.Stuff   ("",0,0,"")), N(() => L<string?,int?,int?,string?,string?>((p0,p1,p2,p3) => Sql.Left(p0, p1 - 1) + p3 + Sql.Substring(p0, p1 + p2, p0!.Length))) },
 					{ M(() => Sql.PadRight("",0,' ') ), N(() => L<string,int?,char?,string>         ((p0,p1,p2)    => p0.Length > p1 ? p0 : p0 + Replicate(p2, p1 - p0.Length))) },
 					{ M(() => Sql.PadLeft ("",0,' ') ), N(() => L<string,int?,char?,string>         ((p0,p1,p2)    => p0.Length > p1 ? p0 : Replicate(p2, p1 - p0.Length) + p0)) },
 
@@ -1045,7 +1041,7 @@ namespace LinqToDB.Linq
 			return str == null || value == null ? (int?)null : StringComparer.Ordinal.Compare(str, value);
 		}
 
-		// Access, DB2, Firebird, Informix, MySql, Oracle, PostgreSQL, SQLite
+		// Access, DB2, Firebird, Informix, MySql, PostgreSQL, SapHana
 		//
 		// TODO: Made private or remove in v7
 		[Obsolete("This API will be removed in version 7"), EditorBrowsable(EditorBrowsableState.Never)]
