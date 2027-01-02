@@ -6,6 +6,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.xUpdate
 {
 	// dynamic properties for target setters not supported for now, as it will require additional Merge API methods
@@ -69,6 +71,45 @@ namespace Tests.xUpdate
 			AssertDynamicRow(InitialSourceData[1], result[3], null, null);
 			AssertDynamicRow(InitialSourceData[2], result[4], null, null);
 			AssertDynamicRow(InitialSourceData[3], result[5], null, 216);
+		}
+
+		// The rows of the source are read before a provider writes the statement: one provider with MERGE is enough.
+		[Test]
+		public void DynamicColumns_SourceCollection([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context, ConfigureDynamicColumnsMappingSchema());
+			PrepareData(db);
+
+			var table = db.GetTable<DynamicColumns1>();
+
+			var source = new[]
+			{
+				new DynamicColumns1 { ExtendedProperties = new Dictionary<string, object> { ["Id"] = 3, ["Field1"] = 31, ["Field2"] = null!, ["Field4"] = 34 } },
+				// no Field1
+				new DynamicColumns1 { ExtendedProperties = new Dictionary<string, object> { ["Id"] = 5, ["Field2"] = 52, ["Field4"] = 54 } },
+			};
+
+			var rows = table
+				.Merge()
+				.Using(source)
+				.OnTargetKey()
+				.UpdateWhenMatched()
+				.InsertWhenNotMatched()
+				.Merge();
+
+			AssertRowCount(2, rows, context);
+
+			var result = table
+				.OrderBy(_ => Sql.Property<int>(_, "Id"))
+				.ToList();
+
+			result.Count.ShouldBe(5);
+
+			AssertDynamicRow(InitialTargetData[0], result[0], null, null);
+			AssertDynamicRow(InitialTargetData[1], result[1], null, null);
+			AssertDynamicRow(new TestMapping1() { Id = 3, Field1 = 31, Field2 = null }, result[2], null, 203);
+			AssertDynamicRow(InitialTargetData[3], result[3], null, null);
+			AssertDynamicRow(new TestMapping1() { Id = 5, Field1 = null, Field2 = 52 }, result[4], null, 54);
 		}
 
 		[Test]

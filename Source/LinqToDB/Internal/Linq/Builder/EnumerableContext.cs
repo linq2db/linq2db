@@ -10,8 +10,10 @@ using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.Reflection;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -125,12 +127,44 @@ namespace LinqToDB.Internal.Linq.Builder
 			return fieldPlaceholder;
 		}
 
-		static Expression BuildNullPropagationGetter(ParameterExpression objectVariable, ParameterExpression resultVariable, List<MemberInfo> members, int memberIndex, Func<Expression, Expression> finalizer)
+		// A dynamic member that its type does not declare can be a column of another type of the hierarchy. An item that is not of
+		// that type can have a value of this name in its store, and the converter of the column would be lost.
+		bool IsColumnOfAnotherType(MemberInfo member)
+		{
+			if (!member.IsDynamicColumnProperty)
+				return false;
+
+			var entityDescriptor = MappingSchema.GetEntityDescriptor(member.DeclaringType!, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated);
+
+			if (entityDescriptor.FindColumnDescriptor(member) != null)
+				return false;
+
+			// the root has the columns of all types
+			var column = (entityDescriptor.InheritanceRoot ?? entityDescriptor).Columns
+				.FirstOrDefault(c => string.Equals(c.MemberName, member.Name, StringComparison.Ordinal));
+
+			return column != null && !column.MemberAccessor.TypeAccessor.Type.IsAssignableFrom(member.DeclaringType);
+		}
+
+		// The getter of a DynamicColumnInfo throws: the value of a dynamic column is in the store.
+		Expression BuildMemberGetter(Expression instance, MemberInfo member)
+		{
+			if (!member.IsDynamicColumnProperty)
+				return Expression.MakeMemberAccess(instance, member);
+
+			var entityDescriptor = MappingSchema.GetEntityDescriptor(instance.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated);
+			var memberAccessor   = entityDescriptor.FindColumnDescriptor(member)?.MemberAccessor
+				?? new MemberAccessor(entityDescriptor.TypeAccessor, member, entityDescriptor);
+
+			return memberAccessor.GetGetterExpression(instance);
+		}
+
+		Expression BuildNullPropagationGetter(ParameterExpression objectVariable, ParameterExpression resultVariable, List<MemberInfo> members, int memberIndex, Func<Expression, Expression> finalizer)
 		{
 			var member  = members[memberIndex];
 			var objType = member.DeclaringType!;
 
-			var memberAccessExpr = Expression.MakeMemberAccess(Expression.Convert(objectVariable, objType), member);
+			var memberAccessExpr = BuildMemberGetter(Expression.Convert(objectVariable, objType), member);
 
 			Expression thenValue;
 
@@ -200,7 +234,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				var members           = new List<MemberInfo>();
 				while (contextExpression?.UnwrapConvert() is MemberExpression memberExpression)
 				{
-					if (memberExpression.Member.DeclaringType == null)
+					if (memberExpression.Member.DeclaringType == null || IsColumnOfAnotherType(memberExpression.Member))
 						return null;
 					members.Add(memberExpression.Member);
 					contextExpression = memberExpression.Expression;
