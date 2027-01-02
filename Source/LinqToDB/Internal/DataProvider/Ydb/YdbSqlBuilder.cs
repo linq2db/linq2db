@@ -578,7 +578,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				fqn = fullName.Value.ToString()!;
 			}
 
-			return Convert(sb, fqn, objectType);
+			return escape ? Convert(sb, fqn, objectType) : sb.Append(fqn);
 		}
 
 		protected override void BuildSqlCastExpression(SqlCastExpression castExpression)

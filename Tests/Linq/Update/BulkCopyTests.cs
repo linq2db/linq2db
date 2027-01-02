@@ -1737,6 +1737,32 @@ namespace Tests.xUpdate
 			public DateTime? ModifiedTimeStamp { get; set; }
 		}
 
+		[Table("BulkCopyMappedTable")]
+		sealed class BulkCopyTargetRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Test]
+		public void BulkCopyToTableFromOptions([DataSources(false)] string context, [Values] BulkCopyType copyType)
+		{
+			using var db     = GetDataConnection(context);
+			using var mapped = db.CreateLocalTable<BulkCopyTargetRow>();
+			using var other  = db.CreateLocalTable<BulkCopyTargetRow>("BulkCopyOtherTable");
+
+			var options = GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType, TableName = "BulkCopyOtherTable" };
+
+			db.BulkCopy(options, [new BulkCopyTargetRow { Id = 1 }, new BulkCopyTargetRow { Id = 2 }]);
+
+			other
+				.Count()
+				.ShouldBe(2);
+
+			mapped
+				.Count()
+				.ShouldBe(0);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3056")]
 		public void BulkCopyDynamicColumnsStoreRowsToSchemaQualifiedTable([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
 		{
