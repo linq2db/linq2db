@@ -61,6 +61,26 @@ let CapturedQueryWithCorrelatedLambda (db: IDataContext, min: int) =
         select p.ParentID
     }).ToArray()
 
+// The lambda nested in `inner` joins the tree only after `outer` is exposed.
+let CapturedQueryInsideCapturedQuery (db: IDataContext, min: int) =
+    let inner = query {
+        for p in db.GetTable<Parent>() do
+        where (db.GetTable<Child>().Any(fun c -> c.ParentID = p.ParentID && c.ChildID > min))
+        select p.ParentID
+    }
+
+    let outer = query {
+        for p in db.GetTable<Parent>() do
+        where (inner.Any(fun id -> id = p.ParentID))
+        select p.ParentID
+    }
+
+    (query {
+        for p in db.GetTable<Parent>() do
+        where (outer.Any(fun id -> id = p.ParentID))
+        select p.ParentID
+    }).ToArray()
+
 // Both joins must stay LEFT: some parents have no child, and some no parent that names them in Value1.
 let CapturedChainedGroupJoin (db: IDataContext) =
     let rows = query {
@@ -129,6 +149,19 @@ let ParentFilterSchema (limit: ChildLimit, asFunction: bool) =
 
     builder.Build() |> ignore
     schema
+
+// For a context with ParentFilterSchema: the filtered table is in the captured query.
+let QueryFilterInCapturedQuery (db: IDataContext) =
+    let parents = query {
+        for p in db.GetTable<Parent>() do
+        select p.ParentID
+    }
+
+    (query {
+        for c in db.GetTable<Child>() do
+        where (parents.Contains(c.ParentID))
+        select c.ChildID
+    }).ToArray()
 
 let LoadParents (db: IDataContext) =
     (query {

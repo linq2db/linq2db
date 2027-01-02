@@ -650,6 +650,24 @@ namespace Tests.Linq
 			}
 		}
 
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void CapturedQueryInsideCapturedQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.CapturedQueryInsideCapturedQuery(db, min));
+			}
+		}
+
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void CapturedChainedGroupJoin([DataSources] string context)
@@ -723,6 +741,27 @@ namespace Tests.Linq
 						.Select(c => c.ParentID)
 						.Distinct(),
 					FSharp.RewriteStageTests.LoadParents(db));
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void QueryFilterInCapturedQuery([DataSources] string context, [Values] bool asFunction)
+		{
+			var limit = new FSharp.RewriteStageTests.ChildLimit();
+
+			using var db = GetDataContext(context, FSharp.RewriteStageTests.ParentFilterSchema(limit, asFunction));
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				limit.Min = min;
+
+				AreEqual(
+					Child
+						.Where(c => Parent.Any(p => p.ParentID == c.ParentID && Child.Any(x => x.ParentID == p.ParentID && x.ChildID > min)))
+						.Select(c => c.ChildID),
+					FSharp.RewriteStageTests.QueryFilterInCapturedQuery(db));
 			}
 		}
 
