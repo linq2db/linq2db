@@ -2648,5 +2648,505 @@ namespace Tests.Linq
 			result[0].Id.ShouldBe(2);
 			result[0].SumCnt.ShouldBe(7);
 		}
+
+		// The subquery reads the sum of a group, a column of the GROUP BY query. The filter on the key keeps that query
+		// apart from the one that reads it, so the subquery has to stand in the reading one.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void AnyReadingGroupAggregateAboveFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				where s.Key > 1
+				select new
+				{
+					s.Key,
+					HasSmall = db.Child.Any(c => c.ParentID == s.Key && c.ChildID * 3 < s.Sum),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void CountReadingGroupAggregateAboveDistinct([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums.Distinct()
+				select new
+				{
+					s.Key,
+					Small = db.Child.Count(c => c.ParentID == s.Key && c.ChildID * 3 < s.Sum),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllInformix, TestProvName.AllOracle11, TestProvName.AllSybase)]
+		public void FirstOrDefaultReadingGroupAggregateAboveFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				where s.Key > 1
+				select new
+				{
+					s.Key,
+					First = db.Child
+						.Where(c => c.ParentID == s.Key && c.ChildID * 3 < s.Sum)
+						.OrderBy(c => c.ChildID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// COUNT(*) and SUM(1) name no column of the group, so inside the subquery they would count its own rows.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void FirstOrDefaultReadingGroupCount([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counts = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Count = g.Count(), Ones = g.Sum(c => 1) });
+
+			var countOnly =
+				from c in counts
+				select new
+				{
+					c.Key,
+					First = db.GrandChild
+						.Where(g => g.ParentID == c.Key)
+						.Select(g => c.Count)
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(countOnly);
+
+			var onesWithRow =
+				from c in counts
+				select new
+				{
+					c.Key,
+					First = db.GrandChild
+						.Where(g => g.ParentID == c.Key)
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => c.Ones * 1000 + g.GrandChildID)
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(onesWithRow);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SubqueryReadingGroupCount([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counts = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			AssertQuery(
+				from c in counts
+				select new { c.Key, HasParent = db.Parent.Any(p => p.ParentID == c.Count) });
+
+			AssertQuery(
+				from c in counts
+				orderby db.Parent.Count(p => p.ParentID <= c.Count), c.Key
+				select new { c.Key, c.Count });
+		}
+
+		// Without APPLY the subquery is limited by ROW_NUMBER in a joined query, which cannot read the group beside it.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void FirstOrDefaultObjectReadingGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				select new
+				{
+					s.Key,
+					First = db.GrandChild
+						.Where(g => g.ParentID == s.Key)
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => new { Twice = s.Sum * 2, Total = s.Sum + g.GrandChildID, g.GrandChildID })
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+
+			var filtered =
+				from s in sums
+				let first = db.GrandChild
+					.Where(g => g.ParentID == s.Key)
+					.OrderBy(g => g.GrandChildID)
+					.Select(g => new { s.Sum, g.GrandChildID })
+					.FirstOrDefault()
+				where first.GrandChildID > 10
+				select new { s.Key, first.Sum, first.GrandChildID };
+
+			AssertQuery(filtered);
+
+			// a group without a row reads NULL, although its own value is there
+			var valueOnly =
+				from s in sums
+				let first = db.GrandChild
+					.Where(g => g.ParentID == s.Key)
+					.OrderBy(g => g.GrandChildID)
+					.Select(g => new { Twice = (int?)(s.Sum * 2), g.GrandChildID })
+					.FirstOrDefault()
+				select new { s.Key, first.Twice, first.GrandChildID };
+
+			AssertQuery(valueOnly);
+
+			// nothing to partition or to order by: the window is empty
+			var sameRow =
+				from s in sums
+				select new
+				{
+					s.Key,
+					First = db.GrandChild
+						.Where(g => g.GrandChildID == 111)
+						.Select(g => new { s.Sum, g.GrandChildID })
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(sameRow);
+		}
+
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3, TestProvName.AllSybase)]
+		public void JoinedRowReadingGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				from g in db.GrandChild
+					.Where(g => g.ParentID == s.Key)
+					.OrderBy(g => g.GrandChildID)
+					.Select(g => new { Total = s.Sum + g.GrandChildID, g.GrandChildID })
+					.Take(1)
+				select new { s.Key, g.Total, g.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		// The group is read two levels up. Firebird returns a bare outer column of a LATERAL without rows, not NULL.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void NestedFirstOrDefaultReadingGroupAggregate([DataSources(TestProvName.AllFirebird4Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				select new
+				{
+					s.Key,
+					First = db.Child
+						.Where(c => c.ParentID == s.Key)
+						.OrderBy(c => c.ChildID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.OrderBy(g => g.GrandChildID)
+								.Select(g => new { g.GrandChildID, s.Sum })
+								.FirstOrDefault(),
+						})
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Both levels are limited without an order, so their windows are equal. The value has to follow its own row.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void NestedFirstOrDefaultWithoutOrderReadingOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				let first = db.Child
+					.Where(c => c.ChildID == 11)
+					.Select(c => new
+					{
+						c.ChildID,
+						Grand = db.GrandChild
+							.Where(g => g.GrandChildID == -1)
+							.Select(g => new { Twice = (int?)(p.ParentID * 2), g.GrandChildID })
+							.FirstOrDefault(),
+					})
+					.FirstOrDefault()
+				select new { p.ParentID, first.ChildID, first.Grand.Twice, GrandChildID = (int?)first.Grand.GrandChildID };
+
+			AssertQuery(query);
+
+			var siblings =
+				from p in db.Parent
+				let first = db.Child
+					.Where(c => c.ChildID == 11)
+					.Select(c => new
+					{
+						c.ChildID,
+						Found = db.GrandChild
+							.Where(g => g.GrandChildID == 111)
+							.Select(g => new { Twice = (int?)(p.ParentID * 2), g.GrandChildID })
+							.FirstOrDefault(),
+						Missing = db.GrandChild
+							.Where(g => g.GrandChildID == -1)
+							.Select(g => new { Triple = (int?)(p.ParentID * 3), g.GrandChildID })
+							.FirstOrDefault(),
+					})
+					.FirstOrDefault()
+				select new
+				{
+					p.ParentID,
+					first.ChildID,
+					first.Found.Twice,
+					FoundID   = (int?)first.Found.GrandChildID,
+					first.Missing.Triple,
+					MissingID = (int?)first.Missing.GrandChildID,
+				};
+
+			AssertQuery(siblings);
+		}
+
+		// The filter reads the nested row through its window, which is equal to the one of the filtered query.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase)]
+		public void FirstOrDefaultFilteredByMissingNestedRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				let first = db.Child
+					.Where(c => c.ChildID == 11)
+					.Select(c => new
+					{
+						c.ChildID,
+						Grand = db.GrandChild
+							.Where(g => g.GrandChildID == -1)
+							.Select(g => new { Twice = (int?)(p.ParentID * 2), g.GrandChildID })
+							.FirstOrDefault(),
+					})
+					.Where(x => x.Grand!.Twice == null)
+					.FirstOrDefault()
+				select new { p.ParentID, ChildID = (int?)first.ChildID, first.Grand.Twice, GrandChildID = (int?)first.Grand.GrandChildID };
+
+			AssertQuery(query);
+		}
+
+		// The count belongs to the limited query, so the value that reads it cannot move out to the parent row.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllInformix)]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void FirstOrDefaultReadingOwnCountAndOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				let first = db.GrandChild
+					.GroupBy(g => g.ChildID)
+					.Select(x => new { x.Key, Value = x.Count() + p.ParentID })
+					.OrderBy(x => x.Key)
+					.FirstOrDefault()
+				select new { p.ParentID, first.Key, first.Value };
+
+			AssertQuery(query);
+		}
+
+		// Without APPLY the rows would be numbered per outer value, inside the query that cannot read it.
+		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllFirebirdLess4, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void TakeOverDistinctReadingOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.GrandChild
+					.Select(g => new { Value = p.ParentID * 10, g.ParentID })
+					.Distinct()
+					.OrderBy(g => g.ParentID)
+					.Take(2)
+				select new { p.ParentID, g.Value, GrandParentID = g.ParentID };
+
+			AssertQuery(query);
+		}
+
+		// The inner subquery reads both groupings: the one it stands in and the outer one. Several servers cannot read
+		// a row two levels up, each with an error of its own, so the test names the ones that can.
+		[Test]
+		public void AnyReadingTwoGroupAggregatesInFirstOrDefault([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var grandSums = db.GrandChild
+				.GroupBy(g => g.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(x => x.ChildID) });
+
+			var query =
+				from s in sums
+				where s.Key > 1
+				select new
+				{
+					s.Key,
+					HasSmall =
+					(
+						from gs in grandSums
+						where gs.Key == s.Key
+						select (bool?)db.GrandChild.Any(g => g.ParentID == gs.Key && g.GrandChildID * 4 < gs.Sum + s.Sum)
+					)
+					.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Nothing filters the groups here: the window function alone keeps the two queries apart.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void AnyReadingGroupAggregateBesideWindowFunction([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) });
+
+			var query =
+				from s in sums
+				select new
+				{
+					s.Key,
+					Number   = Sql.Window.RowNumber(w => w.OrderBy(s.Sum)),
+					HasSmall = db.Child.Any(c => c.ParentID == s.Key && c.ChildID * 3 < s.Sum),
+				};
+
+			// Not AssertQuery: window functions do not run in memory, so the rows are numbered here.
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) })
+				.OrderBy(s => s.Sum)
+				.AsEnumerable()
+				.Select((s, i) => new
+				{
+					s.Key,
+					Number   = i + 1L,
+					HasSmall = Child.Any(c => c.ParentID == s.Key && c.ChildID * 3 < s.Sum),
+				})
+				.ToArray();
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Number)
+				.ShouldBe(expected);
+		}
+
+		// The same uncorrelated subquery is read above and below the Take. The filter is built first, and the inner query
+		// cannot read a subquery that stands outside of it.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		public void SameCountBelowAndAboveTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.Select(c => new { c.ChildID, Parents = db.Parent.Count() })
+				.OrderBy(c => c.ChildID)
+				.Take(3);
+
+			var query =
+				from c in children
+				where db.Parent.Count() > 1
+				select new { c.ChildID, c.Parents };
+
+			AssertQuery(query);
+
+			var groups = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Parents = db.Parent.Count() })
+				.OrderBy(g => g.Key)
+				.Take(3);
+
+			var groupQuery =
+				from g in groups
+				where db.Parent.Count() > 1
+				select new { g.Key, g.Parents };
+
+			AssertQuery(groupQuery);
+		}
+
+		// The count below the Take is built first, so the reader above takes its column instead of a second subquery.
+		[Test]
+		public void SameCountBelowAndAboveTakeIsBuiltOnce([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Parents = db.Parent.Count() })
+				.OrderBy(g => g.Key)
+				.Take(3)
+				.Select(g => new { g.Key, g.Parents, Again = db.Parent.Count() });
+
+			AssertQuery(query);
+
+			var sql    = query.ToSqlQuery().Sql;
+			var counts = sql.Split(["COUNT("], StringSplitOptions.None).Length - 1;
+
+			counts.ShouldBe(1);
+		}
 	}
 }
