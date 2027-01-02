@@ -59,6 +59,7 @@
 		public const string Error_WindowFunction_PercentRank                      = "PERCENT_RANK is not supported by current provider.";
 		public const string Error_WindowFunction_CumeDist                         = "CUME_DIST is not supported by current provider.";
 		public const string Error_WindowFunction_NTile                            = "NTILE is not supported by current provider.";
+		public const string Error_WindowFunction_NTileArgument                    = "NTILE accepts only a constant or a parameter as the number of buckets on current provider.";
 		public const string Error_WindowFunction_NthValue                         = "NTH_VALUE is not supported by current provider.";
 		public const string Error_WindowFunction_LeadLag                          = "LEAD/LAG is not supported by current provider.";
 		public const string Error_WindowFunction_FirstLastValue                   = "FIRST_VALUE/LAST_VALUE is not supported by current provider.";
