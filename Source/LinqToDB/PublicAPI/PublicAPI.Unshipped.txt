@@ -345,6 +345,7 @@ override LinqToDB.Internal.DataProvider.Access.Translation.AccessLibRedMemberTra
 virtual LinqToDB.Internal.DataProvider.Access.Translation.AccessMemberTranslator.MathMemberTranslator.RoundingScale(LinqToDB.Linq.Translation.ISqlExpressionFactory! factory, LinqToDB.DbDataType type, LinqToDB.Internal.SqlQuery.ISqlExpression! precision) -> LinqToDB.Internal.SqlQuery.ISqlExpression!
 override LinqToDB.Internal.DataProvider.Access.Translation.AccessLibRedMemberTranslator.CreateMathMemberTranslator() -> LinqToDB.Linq.Translation.IMemberTranslator!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_GroupKey_ListOverGroupedRow = "A list loaded with the grouping key reads a grouped row outside the key, so it has no single value for a group." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!

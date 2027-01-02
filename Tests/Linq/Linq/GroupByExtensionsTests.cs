@@ -5,6 +5,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -138,6 +140,63 @@ namespace Tests.Linq
 						  };
 
 			var result = grouped.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6700")]
+		public void GroupByRollupWholeEntityKeyKeepsGroupingLevels([IncludeDataSources(true,
+			TestProvName.AllSqlServer2008Plus,
+			TestProvName.AllPostgreSQL95Plus,
+			TestProvName.AllOracle,
+			TestProvName.AllSapHana,
+			TestProvName.AllMySql,
+			TestProvName.AllClickHouse,
+			TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from pa in db.Patient
+				group pa by Sql.GroupBy.Rollup(pa.Person) into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			// one row per person plus the grand total: a key grouped by more than its primary key would add levels
+			var expected = Patient
+				.Select(pa => pa.PersonID)
+				.Distinct()
+				.Count() + 1;
+
+			rows.Count.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6700")]
+		public void GroupByCubeWholeEntityKeyKeepsGroupingLevels([IncludeDataSources(true,
+			TestProvName.AllSqlServer2008Plus,
+			TestProvName.AllPostgreSQL95Plus,
+			TestProvName.AllOracle,
+			TestProvName.AllSapHana,
+			TestProvName.AllClickHouse,
+			TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from pa in db.Patient
+				group pa by Sql.GroupBy.Cube(pa.Person) into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			// one row per person plus the grand total: a key grouped by more than its primary key would add levels
+			var expected = Patient
+				.Select(pa => pa.PersonID)
+				.Distinct()
+				.Count() + 1;
+
+			rows.Count.ShouldBe(expected);
 		}
 
 		[Test]
