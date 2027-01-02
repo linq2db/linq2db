@@ -19,6 +19,7 @@ namespace LinqToDB.Internal.SqlProvider
 		ICollection<ISqlPredicate>? _allowOptimizeList;
 		ISqlPredicate?              _allowOptimize;
 		bool                        _doNotOptimizeNulls;
+		ISqlExpression?             _minMaxArgument;
 
 		/// <summary>
 		/// Runs the CompareNulls null-guard reduce during an <b>optimize-only</b> pass. Off by default, and
@@ -116,6 +117,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// instance is shared and pooled, so an exception unwinding out of that scope would latch `true` for every later
 			// query on it, silently suppressing the IS NULL constant fold. Cleanup is the "reset to initial state" contract.
 			_doNotOptimizeNulls = default;
+			_minMaxArgument     = default;
 		}
 
 		[return: NotNullIfNotNull(nameof(element))]
@@ -424,8 +426,36 @@ namespace LinqToDB.Internal.SqlProvider
 			return element;
 		}
 
+		protected internal override IQueryElement VisitSqlExtendedFunction(SqlExtendedFunction element)
+		{
+			var saveMinMaxArgument = _minMaxArgument;
+
+			_minMaxArgument = element is { IsAggregate: true, FunctionName: "MIN" or "MAX", Arguments: [var argument] } ? argument.Expression : null;
+
+			var newElement = base.VisitSqlExtendedFunction(element);
+
+			_minMaxArgument = saveMinMaxArgument;
+
+			return newElement;
+		}
+
 		protected internal override IQueryElement VisitSqlCaseExpression(SqlCaseExpression element)
 		{
+			// Only the argument of MIN/MAX, where QueryHelper.FoldMinMaxBooleanOperand builds this fold, is reduced: elsewhere
+			// the same shape is a value slot's three-valued conversion, which stays as built. The predicate is asked whether its
+			// SQL as rendered can be UNKNOWN, which is what reaches the NULL branch. Checked before the children are reduced,
+			// while the false item is still the negation the fold was built with.
+			if (ReferenceEquals(element, _minMaxArgument)
+				&& !NullabilityContext.IsEmpty
+				&& !_doNotOptimizeNulls
+				&& QueryHelper.IsFoldKeepingUnknown(element)
+				&& !element.Cases[0].Condition.CanBeUnknown(NullabilityContext, withoutUnknownErased: true))
+			{
+				var twoValued = new SqlConditionExpression(element.Cases[0].Condition, element.Cases[0].ResultExpression, element.Cases[1].ResultExpression);
+
+				return VisitReplacement(NotifyReplaced(twoValued, element));
+			}
+
 			var newExpr = VisitCaseChildren(element);
 
 			if (!ReferenceEquals(newExpr, element))

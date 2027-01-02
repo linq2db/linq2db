@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -323,6 +324,392 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		[Table]
+		sealed class NullableBoolTable
+		{
+			[PrimaryKey] public int   Id    { get; set; }
+			[Column]     public int   Group { get; set; }
+			[Column]     public bool? Value { get; set; }
+			[Column]     public bool  Flag  { get; set; }
+			[Column]     public int?  N     { get; set; }
+
+			public static readonly NullableBoolTable[] Data =
+			{
+				// Group 1: only NULL; group 2: NULL and false; group 3: NULL and true; group 4: false and true.
+				new() { Id = 1, Group = 1, Value = null,  Flag = false, N = null },
+				new() { Id = 2, Group = 2, Value = null,  Flag = true,  N = null },
+				new() { Id = 3, Group = 2, Value = false, Flag = false, N = 1    },
+				new() { Id = 4, Group = 3, Value = null,  Flag = true,  N = null },
+				new() { Id = 5, Group = 3, Value = true,  Flag = false, N = 5    },
+				new() { Id = 6, Group = 4, Value = false, Flag = true,  N = 3    },
+				new() { Id = 7, Group = 4, Value = true,  Flag = false, N = 2    },
+			};
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		public void MinMaxNullableBoolGroupBy([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value), MinNot = g.Min(x => !x.Value), MaxNot = g.Max(x => !x.Value) };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value), MinNot = g.Min(x => !x.Value), MaxNot = g.Max(x => !x.Value) };
+
+			AreEqual(expected, query);
+		}
+
+		// A predicate cast to bool? is never NULL in C#: its SQL UNKNOWN is false, as for a predicate in any other value
+		// slot. A lifted predicate over bool? is NULL where its operand is.
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		[ActiveIssue(6773, Configuration = TestProvName.AllClickHouse, ErrorMessage = "{ Key = 1, EqTrue = False, NeFalse = True, Greater = False, NotEqual = True, NotFlag = True } <> { Key = 1, EqTrue = , NeFalse = True, Greater = , NotEqual = True, NotFlag = True }", Details = "no-declaration: ClickHouse aggregates the condition without the fold; UNKNOWN gives NULL instead of false")]
+		public void MinMaxLiftedPredicates([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					EqTrue   = g.Max(x => (bool?)(x.Value == true)),
+					NeFalse  = g.Min(x => (bool?)(x.Value != false)),
+					Greater  = g.Max(x => (bool?)(x.N > 2)),
+					NotEqual = g.Min(x => (bool?)(x.N != 1)),
+					NotFlag  = g.Max(x => !(bool?)x.Flag),
+				};
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					EqTrue   = g.Max(x => (bool?)(x.Value == true)),
+					NeFalse  = g.Min(x => (bool?)(x.Value != false)),
+					Greater  = g.Max(x => (bool?)(x.N > 2)),
+					NotEqual = g.Min(x => (bool?)(x.N != 1)),
+					NotFlag  = g.Max(x => !(bool?)x.Flag),
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// The operand reaches the aggregate through an earlier projection: its C# type still decides.
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		[ActiveIssue(6773, Configuration = TestProvName.AllClickHouse, ErrorMessage = "{ Key = 1, SelectEqTrue = False, SelectNot = , CastEqTrue = False, Conditional = , Coalesce = False, NestedNot =  } <> { Key = 1, SelectEqTrue = , SelectNot = , CastEqTrue = False, Conditional = , Coalesce = False, NestedNot =  }", Details = "no-declaration: ClickHouse aggregates the condition without the fold; UNKNOWN gives NULL instead of false")]
+		public void MinMaxProjectedPredicates([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					SelectEqTrue  = g
+						.Select(x => (bool?)(x.Value == true))
+						.Max(),
+					SelectNot     = g
+						.Select(x => !x.Value)
+						.Min(),
+					CastEqTrue    = g.Max(x => (bool?)x.Value == true),
+					Conditional   = g.Max(x => x.Flag ? (bool?)(x.Value == true) : null),
+					Coalesce      = g.Min(x => x.Value ?? x.Flag),
+					NestedNot     = g.Min(x => x.Value == null ? (bool?)null : x.Flag ? !x.Value : x.Value),
+				};
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					SelectEqTrue  = g
+						.Select(x => (bool?)(x.Value == true))
+						.Max(),
+					SelectNot     = g
+						.Select(x => !x.Value)
+						.Min(),
+					CastEqTrue    = g.Max(x => (bool?)x.Value == true),
+					Conditional   = g.Max(x => x.Flag ? (bool?)(x.Value == true) : null),
+					Coalesce      = g.Min(x => x.Value ?? x.Flag),
+					NestedNot     = g.Min(x => x.Value == null ? (bool?)null : x.Flag ? !x.Value : x.Value),
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		[ActiveIssue(6773, Configuration = TestProvName.AllClickHouse, ErrorMessage = "{ Key = 1, Max = False, Min = False } <> { Key = 1, Max = , Min =  }", Details = "no-declaration: ClickHouse aggregates the condition without the fold; UNKNOWN gives NULL instead of false")]
+		public void MinMaxElementSelectorPredicates([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group (bool?)(t.Value == true) by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Max(), Min = g.Min() };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group (bool?)(t.Value == true) by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Max(), Min = g.Min() };
+
+			AreEqual(expected, query);
+
+			var negated =
+				from t in table
+				group !t.Value by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Max(), Min = g.Min() };
+
+			var expectedNegated =
+				from t in NullableBoolTable.Data
+				group !t.Value by t.Group into g
+				orderby g.Key
+				select new { g.Key, Max = g.Max(), Min = g.Min() };
+
+			AreEqual(expectedNegated, negated);
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void MinMaxSubqueryPredicates([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+			using var outer = db.CreateLocalTable(Outer.Data);
+
+			var query =
+				from o in outer
+				orderby o.Id
+				select new
+				{
+					o.Id,
+					EqTrue = table
+						.Where(t => t.Group == o.Group)
+						.Select(t => (bool?)(t.Value == true))
+						.Max(),
+					Not    = table
+						.Where(t => t.Group == o.Group)
+						.Max(t => !t.Value),
+				};
+
+			var result = query.ToArray();
+
+			// Group 1 holds one NULL; group 99 has no rows.
+			result.Length.ShouldBe(2);
+			result[0].EqTrue.ShouldBe(false);
+			result[0].Not.ShouldBeNull();
+			result[1].EqTrue.ShouldBeNull();
+			result[1].Not.ShouldBeNull();
+
+			table
+				.Where(t => t.Group == 1)
+				.Select(t => (bool?)(t.Value == true))
+				.Max()
+				.ShouldBe(false);
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		public void MinMaxNullableBoolAllNull([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			table
+				.Where(t => t.Group == 1)
+				.Max(t => t.Value)
+				.ShouldBeNull();
+
+			table
+				.Where(t => t.Group == 1)
+				.Min(t => t.Value)
+				.ShouldBeNull();
+
+			table
+				.Where(t => t.Group == 2)
+				.Max(t => t.Value)
+				.ShouldBe(false);
+
+			table
+				.Where(t => t.Group == 3)
+				.Min(t => t.Value)
+				.ShouldBe(true);
+
+			table
+				.Where(t => t.Group == 99)
+				.Max(t => t.Value)
+				.ShouldBeNull();
+		}
+
+		// A NOT NULL column cast to bool? keeps the plain fold: the IS NULL test is dropped.
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		public void MinMaxBoolCastToNullable([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => (bool?)x.Flag), Max = g.Max(x => (bool?)x.Flag) };
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new { g.Key, Min = g.Min(x => (bool?)x.Flag), Max = g.Max(x => (bool?)x.Flag) };
+
+			query
+				.ToSqlQuery()
+				.Sql
+				.ToUpperInvariant()
+				.ShouldNotContain("IS NULL");
+
+			AreEqual(expected, query);
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		public void MaxNullableBoolPivot([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var cells = table
+				.GroupBy(t => t.Id > 0)
+				.Select(g => g
+					.Pivot(x => x.Group, new[] { 1, 2, 3, 4, 5 })
+					.Cell(rows => rows.Max(x => x.Value), k => "G" + k.ToString(CultureInfo.InvariantCulture))
+					.AsDictionary())
+				.Single();
+
+			cells["G1"].ShouldBeNull();
+			cells["G2"].ShouldBe(false);
+			cells["G3"].ShouldBe(true);
+			cells["G4"].ShouldBe(true);
+			cells["G5"].ShouldBeNull();
+		}
+
+		// Sybase has no nullable bit, and Access reads a NULL Yes/No value back as false.
+		[Test]
+		public void MaxNullableBoolFiltered([DataSources(TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					Max = g
+						.Where(x => x.Id > 2)
+						.Max(x => x.Value),
+					Min = g
+						.Where(x => x.Id > 2)
+						.Min(x => x.Value),
+				};
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					Max = g
+						.Where(x => x.Id > 2)
+						.Max(x => x.Value),
+					Min = g
+						.Where(x => x.Id > 2)
+						.Min(x => x.Value),
+				};
+
+			AreEqual(expected, query);
+		}
+
+		[Table]
+		sealed class NotNullBoolTable
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int  Group { get; set; }
+			[Column]     public bool Flag  { get; set; }
+
+			public static readonly NotNullBoolTable[] Data =
+			{
+				new() { Id = 1, Group = 1, Flag = false },
+			};
+		}
+
+		// A NOT NULL column read through LEFT JOIN is NULL for a row with no match.
+		// Sybase: a bit column of a LEFT JOIN row with no match is 0, not NULL ([t].[Flag] IS NULL is false there).
+		[Test]
+		public void MaxBoolLeftJoin([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NotNullBoolTable.Data);
+			using var outer = db.CreateLocalTable(Outer.Data);
+
+			var query =
+				from o in outer
+				from t in table
+					.Where(t => t.Group == o.Group)
+					.DefaultIfEmpty()
+				group t by o.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					Max     = g.Max(x => (bool?)x!.Flag),
+					Min     = g.Min(x => (bool?)x!.Flag),
+					NotFlag = g.Max(x => !(bool?)x!.Flag),
+				};
+
+			var result = query.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Key.ShouldBe(1);
+			result[0].Max.ShouldBe(false);
+			result[0].Min.ShouldBe(false);
+			result[0].NotFlag.ShouldBe(true);
+			result[1].Key.ShouldBe(99);
+			result[1].Max.ShouldBeNull();
+			result[1].Min.ShouldBeNull();
+			result[1].NotFlag.ShouldBeNull();
+		}
 
 		[Table]
 		sealed class MaxEmptySetTable

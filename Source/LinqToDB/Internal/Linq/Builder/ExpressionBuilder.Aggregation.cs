@@ -19,8 +19,10 @@ namespace LinqToDB.Internal.Linq.Builder
 {
 	partial class ExpressionBuilder
 	{
-		sealed class AggregationContext : IAggregationContext
+		sealed class AggregationContext : IAggregationContext, IAggregationOperandNullability
 		{
+			Dictionary<ISqlExpression, bool>? _nullableInCSharp;
+
 			public ContextRefExpression?                    RootContext       { get; init; }
 			public ParameterExpression?                     ValueParameter    { get; init; }
 			public Expression[]?                            FilterExpressions { get; init; }
@@ -78,7 +80,17 @@ namespace LinqToDB.Internal.Linq.Builder
 					sql = (ISqlExpression)optimized;
 				}
 
+				// The placeholder's path is the C# expression the SQL was built from, however it reached the aggregate (a
+				// selector, an earlier Select, a GroupBy element selector, a subquery), and below any cast to bool? around it.
+				(_nullableInCSharp ??= new(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default))[sql] =
+					placeholder.Path.UnwrapConvert().Type.IsNullableType;
+
 				return true;
+			}
+
+			public bool? IsNullableInCSharp(ISqlExpression sql)
+			{
+				return _nullableInCSharp != null && _nullableInCSharp.TryGetValue(sql, out var nullable) ? nullable : null;
 			}
 
 			public LambdaExpression SimplifyEntityLambda(LambdaExpression lambda, int parameterIndex)
