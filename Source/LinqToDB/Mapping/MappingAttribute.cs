@@ -1,6 +1,6 @@
 ﻿using System;
 
-#if NETFRAMEWORK
+#if NETFRAMEWORK || NETSTANDARD2_0
 using System.Reflection;
 using System.Diagnostics.CodeAnalysis;
 #endif
@@ -21,7 +21,7 @@ namespace LinqToDB.Mapping
 		/// </summary>
 		public abstract string GetObjectID();
 
-#if NETFRAMEWORK
+#if NETFRAMEWORK || NETSTANDARD2_0 // .NET Framework can load the netstandard2.0 build too
 		// "backport" fix for incorrect attribute equality implementation in .NET Framework for inherited attributes
 		// https://github.com/dotnet/runtime/issues/6303
 		// https://github.com/dotnet/coreclr/pull/6240
