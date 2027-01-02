@@ -94,6 +94,50 @@ namespace Tests.Linq
 				_ = query.ToList();
 		}
 
+		// PostgreSQL before 14 needs one type for the value and the default, and a bare 0 is an integer there.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Ydb, TestProvName.AllMariaDB, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLagDefault)]
+		public void LeadWithLiteralDefault([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Decimal = Sql.Window.Lead(t.DecimalValue, 1, 0m, w => w.OrderBy(t.Id)),
+					Long    = Sql.Window.Lead(t.LongValue, 1, 0L, w => w.OrderBy(t.Id)),
+					Short   = Sql.Window.Lead(t.ShortValue, 1, (short)0, w => w.OrderBy(t.Id)),
+					Byte    = Sql.Window.Lead(t.ByteValue, 1, (byte)0, w => w.OrderBy(t.Id)),
+					Float   = Sql.Window.Lead(t.FloatValue, 1, 0f, w => w.OrderBy(t.Id)),
+					Double  = Sql.Window.Lead(t.DoubleValue, 1, 1.5d, w => w.OrderBy(t.Id)),
+				};
+
+			var expected = data
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					Decimal = t.DecimalValue,
+					Long    = t.LongValue,
+					Short   = t.ShortValue,
+					Byte    = t.ByteValue,
+					Float   = t.FloatValue,
+					Double  = t.DoubleValue,
+				})
+				.ToList();
+
+			var missing = new { Decimal = 0m, Long = 0L, Short = (short)0, Byte = (byte)0, Float = 0f, Double = 1.5d };
+
+			query
+				.ToArray()
+				.ShouldBe([.. expected.Skip(1), missing]);
+		}
+
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void LeadWithPartition([SupportsAnalyticFunctionsContext] string context)

@@ -106,7 +106,9 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				SetGetFieldValueReader(rangeDateTime, rangeDateOnly, Adapter.DataReaderType);
 			}
 
-			_sqlOptimizer = new PostgreSQLSqlOptimizer(SqlProviderFlags);
+			_sqlOptimizer = version >= PostgreSQLVersion.v15
+				? new PostgreSQL15SqlOptimizer(SqlProviderFlags)
+				: new PostgreSQLSqlOptimizer  (SqlProviderFlags);
 
 			ConfigureTypes();
 		}
