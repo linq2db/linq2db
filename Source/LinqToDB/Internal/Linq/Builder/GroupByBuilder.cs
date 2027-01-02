@@ -883,8 +883,12 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (flags.IsExtractProjection())
 						return path;
 
-					// Native Access does not NULL-extend a constant.
-					ISqlExpression marker = IsKeyedByConstant || Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
+					// Native Access does not NULL-extend a constant, and Oracle 12 and later can read one of a found group as NULL.
+					var isCounted = IsKeyedByConstant
+						|| Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
+						|| Builder.DataContext.SqlProviderFlags.IsOuterJoinedConstantUnreliable;
+
+					ISqlExpression marker = isCounted
 						? SubQuery.SelectQuery.From.Tables[0].CreateCount(MappingSchema)
 						: new SqlValue(1);
 

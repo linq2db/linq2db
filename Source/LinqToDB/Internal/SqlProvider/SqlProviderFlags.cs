@@ -845,6 +845,21 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 88), DefaultValue(true)]
 		public bool IsCorrelatedProjectionInApplySupported { get; set; } = true;
 
+		/// <summary>
+		/// Indicates that the provider can read a constant column of an outer-joined query as <c>NULL</c> for a row the join found:
+		/// <code>
+		/// OUTER APPLY (
+		///		SELECT g.is_there
+		///		FROM Some
+		///			LEFT JOIN (SELECT Key, 1 as is_there FROM Other GROUP BY Key) g ON ...
+		///		FETCH NEXT 1 ROWS ONLY)
+		/// </code>
+		/// A group that an outer join may not find is then told by its count of rows instead of a constant.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 89), DefaultValue(false)]
+		public bool IsOuterJoinedConstantUnreliable { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -955,6 +970,7 @@ namespace LinqToDB.Internal.SqlProvider
 				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ IsInsertOutputQuerySupported                         .GetHashCode()
 				^ IsCorrelatedProjectionInApplySupported               .GetHashCode()
+				^ IsOuterJoinedConstantUnreliable                      .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1047,6 +1063,7 @@ namespace LinqToDB.Internal.SqlProvider
 				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
 				&& IsCorrelatedProjectionInApplySupported                == other.IsCorrelatedProjectionInApplySupported
+				&& IsOuterJoinedConstantUnreliable                       == other.IsOuterJoinedConstantUnreliable
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion

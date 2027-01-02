@@ -6339,16 +6339,16 @@ namespace Tests.Linq
 		}
 
 		// One more query between: without LATERAL or a window function its columns are read by subqueries, the key and the one that
-		// tells a missing group among them. Oracle 12 and later read a constant of an outer-joined query as NULL below an APPLY with
-		// a row limit, by their choice of the plan, and find no group then.
+		// tells a missing group among them. Oracle 12 and later can read a constant of an outer-joined query as NULL below an APPLY
+		// with a row limit, by their choice of the plan: 12 and 18 do for the persons, 23 for the parents.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
-		public void MissingGroupOfALimitedQueryHasNoRows([DataSources(TestProvName.AllOracle12Plus)] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		public void MissingGroupOfALimitedQueryHasNoRows([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
 		{
 			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
 
-			var query =
+			var persons =
 				from p in db.Person
 				from q in
 				(
@@ -6368,14 +6368,43 @@ namespace Tests.Linq
 					Any = q.Group.Any(x => x.ParentID > 0),
 				};
 
-			var expected = Person
+			var parents =
+				from p in db.Parent
+				from q in
+				(
+					from x in db.Parent
+					from g in db.Parent
+						.GroupBy(y => y.Value1)
+						.Where(g => g.Key == x.ParentID)
+						.DefaultIfEmpty()
+					select new { x.ParentID, Group = g }
+				)
+				.Where(q => q.ParentID == p.ParentID)
+				.Take(1)
+				.DefaultIfEmpty()
+				select new
+				{
+					ID  = p.ParentID,
+					Any = q.Group.Any(x => x.ParentID > 0),
+				};
+
+			var expectedPersons = Person
 				.Select(p => new { p.ID, Any = Parent.Any(x => x.Value1 == p.ID) })
 				.OrderBy(r => r.ID);
 
-			query
+			var expectedParents = Parent
+				.Select(p => new { ID = p.ParentID, Any = Parent.Any(x => x.Value1 == p.ParentID) })
+				.OrderBy(r => r.ID);
+
+			persons
 				.ToList()
 				.OrderBy(r => r.ID)
-				.ShouldBe(expected);
+				.ShouldBe(expectedPersons);
+
+			parents
+				.ToList()
+				.OrderBy(r => r.ID)
+				.ShouldBe(expectedParents);
 		}
 
 		// The same for items loaded from a missing group.

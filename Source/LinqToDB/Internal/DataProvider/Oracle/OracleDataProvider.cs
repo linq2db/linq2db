@@ -51,6 +51,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			SqlProviderFlags.IsColumnSubqueryWithParentReferenceAndTakeSupported   = version >= OracleVersion.v12;
 			SqlProviderFlags.IsDistinctFromSupported                               = true;
 			SqlProviderFlags.DoesProviderTreatsEmptyStringAsNull                   = true;
+			SqlProviderFlags.IsOuterJoinedConstantUnreliable                       = version >= OracleVersion.v12;
 			// TODO: retest for ORA 23
 			SqlProviderFlags.SupportsBooleanType                                   = false;
 
