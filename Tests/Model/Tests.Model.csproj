@@ -9,7 +9,7 @@
 		<ProjectReference Include="..\..\Source\LinqToDB.Scaffold\LinqToDB.Scaffold.csproj" />
 	</ItemGroup>
 	
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="System.ServiceModel" />
 
 		<ProjectReference Include="..\..\Source\LinqToDB.Remote.Wcf\LinqToDB.Remote.Wcf.csproj" />
@@ -17,7 +17,7 @@
 		<PackageReference Include="System.Collections.Immutable" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<ProjectReference Include="..\..\Source\LinqToDB.Remote.Grpc\LinqToDB.Remote.Grpc.csproj" />
 		<ProjectReference Include="..\..\Source\LinqToDB.Remote.HttpClient.Client\LinqToDB.Remote.HttpClient.Client.csproj" />
 	</ItemGroup>

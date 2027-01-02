@@ -39,41 +39,6 @@
   <Suppression>
     <DiagnosticId>CP0002</DiagnosticId>
     <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.ExecuteBatchAsync(System.String,System.String)</Target>
-    <Left>lib/net462/linq2db.Remote.SignalR.Server.dll</Left>
-    <Right>lib/net462/linq2db.Remote.SignalR.Server.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.ExecuteNonQueryAsync(System.String,System.String)</Target>
-    <Left>lib/net462/linq2db.Remote.SignalR.Server.dll</Left>
-    <Right>lib/net462/linq2db.Remote.SignalR.Server.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.ExecuteReaderAsync(System.String,System.String)</Target>
-    <Left>lib/net462/linq2db.Remote.SignalR.Server.dll</Left>
-    <Right>lib/net462/linq2db.Remote.SignalR.Server.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.ExecuteScalarAsync(System.String,System.String)</Target>
-    <Left>lib/net462/linq2db.Remote.SignalR.Server.dll</Left>
-    <Right>lib/net462/linq2db.Remote.SignalR.Server.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.GetInfoAsync(System.String)</Target>
-    <Left>lib/net462/linq2db.Remote.SignalR.Server.dll</Left>
-    <Right>lib/net462/linq2db.Remote.SignalR.Server.dll</Right>
-    <IsBaselineSuppression>true</IsBaselineSuppression>
-  </Suppression>
-  <Suppression>
-    <DiagnosticId>CP0002</DiagnosticId>
-    <Target>M:LinqToDB.Remote.SignalR.LinqToDBHub.ExecuteBatchAsync(System.String,System.String)</Target>
     <Left>lib/net8.0/linq2db.Remote.SignalR.Server.dll</Left>
     <Right>lib/netstandard2.0/linq2db.Remote.SignalR.Server.dll</Right>
     <IsBaselineSuppression>true</IsBaselineSuppression>

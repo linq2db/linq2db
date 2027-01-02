@@ -1,10 +1,10 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFrameworks>net462</TargetFrameworks>
+		<TargetFrameworks>$(NetFxTargetFramework)</TargetFrameworks>
 		<IsPackable>true</IsPackable>
 		<IncludeBuildOutput>false</IncludeBuildOutput>
-		<ToolsPath>$(ArtifactsPath)/bin/NuGet/$(Configuration)/net462</ToolsPath>
+		<ToolsPath>$(ArtifactsPath)/bin/NuGet/$(Configuration)/$(NetFxTargetFramework)</ToolsPath>
 	</PropertyGroup>
 
 	<PropertyGroup Label="Nuget">
