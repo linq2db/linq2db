@@ -135,6 +135,9 @@
 		/// <summary><c>{0}</c> - the entity type name, <c>{1}</c> - the dynamic column names.</summary>
 		public const string Error_DynamicColumns_NoSetter                         = "Type '{0}' is materialized with dynamic column(s) {1}, but has no dynamic column setter. Add a member marked with DynamicColumnsStoreAttribute, or configure a setter through DynamicColumnAccessorAttribute or DynamicPropertyAccessors.";
 
+		/// <summary><c>{0}</c> - the selector, <c>{1}</c> - the entity type name.</summary>
+		public const string Error_EntityBuilder_SetWithoutColumn                  = "The Set selector '{0}' does not name a column of '{1}'.";
+
 		public const string Error_Upsert_MergeLowering_NotSupported =
 			"Upsert configuration requires MERGE lowering (bulk source, non-PK match, conditional Insert, or SkipInsert), "
 			+ "but the current provider does not support the two-branch MERGE shape. "

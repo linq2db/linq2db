@@ -21,6 +21,16 @@ Public Module VBTests
 		<Association(ThisKey:=NameOf(personid), OtherKey:=NameOf(GroupByActivity.personid), CanBeNull:=False)> Public Property Activties As List(Of GroupByActivity)
 	End Class
 
+	' VB lets the implementing property have a name of its own.
+	<Table("EntityBuilderSelectorRenamed")>
+	Public Class RenamedIdRow
+		Implements IMappedId
+
+		<PrimaryKey> Public Property Key As Integer
+		<Column> Public Property PersonNumber As Integer Implements IMappedId.Id
+		<Column> Public Property Name As String
+	End Class
+
 	Public Function GroupByAnonymousKeyWithGroupMax(ByVal db As IDataContext) As IEnumerable(Of Object)
 		Return (From p In db.GetTable(Of GroupByActivity)
 				Where p.added >= New Date(2017, 1, 1)

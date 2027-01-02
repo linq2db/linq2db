@@ -58,6 +58,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			var entityDescriptor = builder.MappingSchema.GetEntityDescriptor(
 				entityType, builder.DataContext.Options.ConnectionOptions.OnEntityDescriptorCreated);
 
+			var setError = EntitySetterBuilder.GetSetWithoutColumnError(
+				entityDescriptor, entityParameter, [..cfg.RootSet, ..cfg.InsertSet, ..cfg.UpdateSet]);
+			if (setError != null)
+				return BuildSequenceResult.Error(methodCall, setError);
+
 			// Parse match columns (if any) early — feeds both the native-path PK check
 			// and the MERGE-lowering decision below.
 			List<Expression>? matchColumnExprs = null;
