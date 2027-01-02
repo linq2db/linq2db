@@ -1,5 +1,6 @@
 ﻿#if !NETFRAMEWORK
 using System;
+using System.Net.Http;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -21,6 +22,12 @@ namespace Tests.Remote.ServerContainer
 	internal sealed class HttpServerContainer : ServerContainerBase<ITestLinqService>
 	{
 		private static string GetServiceUrl(int port) => $"http://{RemoteHost.Loopback}:{port}";
+
+		// One HttpClient for every test context in the process, so requests reuse pooled
+		// connections instead of each context opening its own and leaving it in TIME_WAIT on
+		// dispose. It has no BaseAddress because test hosts listen on different ports: each
+		// context sends absolute request URIs to its own host.
+		private static readonly HttpClient _httpClient = new(HungRequestDumpHandler.Watch(new HttpClientHandler()));
 
 		protected override ITestLinqService StartHost(int port, Func<string?, MappingSchema?, DataConnection> connectionFactory)
 		{
@@ -51,7 +58,7 @@ namespace Tests.Remote.ServerContainer
 
 		protected override ITestDataContext CreateClientContext(ITestLinqService service, int port, Func<ITestLinqService, DataOptions, DataOptions> optionBuilder)
 		{
-			return new TestHttpContextDataContext(new Uri(GetServiceUrl(port)), o => optionBuilder(service, o));
+			return new TestHttpContextDataContext(new Uri(GetServiceUrl(port)), _httpClient, o => optionBuilder(service, o));
 		}
 
 		private sealed class Startup

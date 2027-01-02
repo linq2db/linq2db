@@ -281,6 +281,31 @@ steps:
     testRunTitle: 'Windows / $(title)'
     failTaskOnMissingResultsFile: true
 
+# Dumps of a hung test process: from --hangdump, and from HungRequestDumpHandler for a remote call without an answer.
+# always(): such a leg has failed or was cancelled. A retry leg can hold the same dump twice, hence the grouping.
+- task: PowerShell@2
+  inputs:
+    pwsh: true
+    targetType: inline
+    script: |
+      $dumps = @(Get-ChildItem TestResults -Recurse -File -Filter *.dmp -ErrorAction SilentlyContinue |
+        Group-Object Name | ForEach-Object { $_.Group[0] })
+      if ($dumps.Count -gt 0) {
+        $target = New-Item -ItemType Directory -Force '$(Build.ArtifactStagingDirectory)/dumps'
+        $dumps | Move-Item -Destination $target.FullName
+        Write-Host '##vso[task.setvariable variable=has_dumps]true'
+      }
+    workingDirectory: '$(System.DefaultWorkingDirectory)'
+  condition: and(variables.title, always())
+  displayName: Collect process dumps
+
+- task: PublishPipelineArtifact@1
+  inputs:
+    path: '$(Build.ArtifactStagingDirectory)/dumps'
+    artifact: 'dumps_win_$(config)_$(System.JobAttempt)'
+  condition: and(variables.title, eq(variables.has_dumps, 'true'), always())
+  displayName: Publish process dumps
+
 - task: PowerShell@2
   inputs:
     pwsh: true

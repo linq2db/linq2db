@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -35,6 +36,15 @@ namespace Tests.Remote.ServerContainer
 		// that `dotnet test` used to provision is unavailable. Bind Kestrel to a throwaway self-signed
 		// cert instead — the gRPC client accepts any server cert (DangerousAcceptAnyServerCertificateValidator).
 		private static readonly X509Certificate2 _certificate = CreateServerCertificate();
+
+		// Shared by every test context: GrpcChannel does not dispose a caller-supplied HttpClient, so one
+		// per context kept its handler and HTTP/2 connection open until finalization.
+#pragma warning disable MA0039 // Do not write your own certificate validation method
+		private static readonly HttpClient _httpClient = new(HungRequestDumpHandler.Watch(new HttpClientHandler()
+		{
+			ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
+		}));
+#pragma warning restore MA0039 // Do not write your own certificate validation method
 
 		private static X509Certificate2 CreateServerCertificate()
 		{
@@ -94,7 +104,7 @@ namespace Tests.Remote.ServerContainer
 
 		protected override ITestDataContext CreateClientContext(TestGrpcLinqService service, int port, Func<ITestLinqService, DataOptions, DataOptions> optionBuilder)
 		{
-			return new TestGrpcDataContext(GetServiceUrl(port), o => optionBuilder(service, o));
+			return new TestGrpcDataContext(GetServiceUrl(port), _httpClient, o => optionBuilder(service, o));
 		}
 
 		public class Startup

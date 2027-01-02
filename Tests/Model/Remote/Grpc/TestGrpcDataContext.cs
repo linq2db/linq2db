@@ -16,17 +16,8 @@ namespace Tests.Model.Remote.Grpc
 {
 	public class TestGrpcDataContext : GrpcDataContext, ITestDataContext
 	{
-		// Shared by every test context: GrpcChannel does not dispose a caller-supplied HttpClient, so one
-		// per context kept its handler and HTTP/2 connection open until finalization.
-#pragma warning disable MA0039 // Do not write your own certificate validation method
-		static readonly HttpClient _httpClient = new(new HttpClientHandler()
-		{
-			ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
-		});
-#pragma warning restore MA0039 // Do not write your own certificate validation method
-
-		public TestGrpcDataContext(string address, Func<DataOptions, DataOptions>? optionBuilder = null)
-			: base(address, new GrpcChannelOptions { HttpClient = _httpClient }, optionBuilder)
+		public TestGrpcDataContext(string address, HttpClient httpClient, Func<DataOptions, DataOptions>? optionBuilder = null)
+			: base(address, new GrpcChannelOptions { HttpClient = httpClient }, optionBuilder)
 		{
 		}
 
