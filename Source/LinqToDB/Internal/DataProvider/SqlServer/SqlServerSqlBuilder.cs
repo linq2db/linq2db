@@ -321,7 +321,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 						"tempdb" : null;
 
 				StringBuilder.Append("IF (OBJECT_ID(N'");
-				BuildPhysicalTable(table, alias : null, defaultDatabaseName : defaultDatabaseName);
+				BuildPhysicalTableAsStringLiteralContent(table, defaultDatabaseName);
 				StringBuilder.AppendLine("', N'U') IS NOT NULL)");
 				Indent++;
 			}
@@ -467,7 +467,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 						"tempdb" : null;
 
 				StringBuilder.Append("IF (OBJECT_ID(N'");
-				BuildPhysicalTable(table, null, defaultDatabaseName : defaultDatabaseName);
+				BuildPhysicalTableAsStringLiteralContent(table, defaultDatabaseName);
 				StringBuilder.AppendLine("', N'U') IS NULL)");
 				Indent++;
 			}

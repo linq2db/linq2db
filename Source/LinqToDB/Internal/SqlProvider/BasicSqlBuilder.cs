@@ -365,6 +365,19 @@ namespace LinqToDB.Internal.SqlProvider
 			return sb.Value.ToString();
 		}
 
+		/// <summary>
+		/// Writes the physical table name as the content of a single-quoted string literal:
+		/// the surrounding quotes are the caller's, a single quote inside the name is doubled.
+		/// </summary>
+		protected void BuildPhysicalTableAsStringLiteralContent(ISqlTableSource table, string? defaultDatabaseName = null)
+		{
+			var name = WithStringBuilder(
+				static ctx => ctx.this_.BuildPhysicalTable(ctx.table, null, ctx.defaultDatabaseName),
+				(this_: this, table, defaultDatabaseName));
+
+			StringBuilder.Append(name.Replace("'", "''", StringComparison.Ordinal));
+		}
+
 		void WithStringBuilder<TContext>(StringBuilder sb, Action<TContext> func, TContext context)
 		{
 			var current = StringBuilder;

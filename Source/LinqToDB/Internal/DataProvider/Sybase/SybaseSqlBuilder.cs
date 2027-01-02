@@ -182,7 +182,8 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				BuildTableName(selectQuery.From.Tables[0], true, false);
 		}
 
-		bool _skipBrackets;
+		bool          _skipBrackets;
+		StringBuilder? _executeOuterBuilder;
 
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
@@ -336,7 +337,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			{
 				_skipBrackets = true;
 				StringBuilder.Append("IF (OBJECT_ID(N'");
-				BuildPhysicalTable(table, null);
+				BuildPhysicalTableAsStringLiteralContent(table);
 				StringBuilder.AppendLine("') IS NOT NULL)");
 				_skipBrackets = false;
 
@@ -362,7 +363,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 
 				_skipBrackets = true;
 				StringBuilder.Append("IF (OBJECT_ID(N'");
-				BuildPhysicalTable(table, null);
+				BuildPhysicalTableAsStringLiteralContent(table);
 				StringBuilder.AppendLine("') IS NULL)");
 				_skipBrackets = false;
 
@@ -370,6 +371,10 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				{
 					Indent++;
 					AppendIndent().AppendLine("EXECUTE('");
+
+					// the statement body becomes the content of a string literal: collect it and double its quotes
+					_executeOuterBuilder = StringBuilder;
+					StringBuilder        = new StringBuilder();
 				}
 
 				Indent++;
@@ -386,6 +391,13 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			{
 				if (!IsTemporary(createTable.Table.TableName.Name, createTable.Table.TableOptions))
 				{
+					var body      = StringBuilder.ToString();
+					StringBuilder = _executeOuterBuilder!;
+
+					_executeOuterBuilder = null;
+
+					StringBuilder.Append(body.Replace("'", "''", StringComparison.Ordinal));
+
 					Indent--;
 					AppendIndent().AppendLine("')");
 				}
