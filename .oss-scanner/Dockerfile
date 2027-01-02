@@ -2,7 +2,7 @@
 # Build image for Anthropic OSS Scanner (https://github.com/anthropics/oss-scanner).
 # The scanner builds this with the repository root as the build context, then removes network access:
 # everything the build and the tests need is restored here.
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
@@ -23,7 +23,7 @@ WORKDIR /src
 # TestConfiguration finds this file by walking up from the test assembly.
 RUN cat > /src/UserDataProviders.json <<'JSON'
 {
-	"NET100": {
+	"NET110": {
 		"Providers": [
 			"TestNoopProvider",
 			"SQLite.MS",
@@ -33,7 +33,7 @@ RUN cat > /src/UserDataProviders.json <<'JSON'
 }
 JSON
 
-# linq2db-oss-build: restore-free rebuild of the library and the main test suite (net10.0 only).
+# linq2db-oss-build: restore-free rebuild of the library and the main test suite (net11.0 only).
 # linq2db-oss-test [filter]: run the main suite against the SQLite providers, optionally narrowed by an
 # MTP --filter expression. CreateDatabase always runs first because it creates the test databases.
 RUN <<'SETUP'
@@ -47,7 +47,7 @@ SCRIPT
 cat > /usr/local/bin/linq2db-oss-test <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
-cd /src/.build/bin/Tests/Testing/net10.0
+cd /src/.build/bin/Tests/Testing/net11.0
 if [ $# -gt 0 ]; then
 	filter="FullyQualifiedName~CreateData.CreateDatabase|$1"
 	shift
