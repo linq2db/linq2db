@@ -102,17 +102,22 @@ namespace DocsSamples.Generator
 			if (csharp == null || fsharp == null)
 				return;
 
-			if (csharp.Count == 0)
-				_errors.Add($"{sample.Id}: returns no rows on {database.Name}, so C# and F# cannot be compared: change the sample or ShopData");
-			else if (RowComparer.Difference(csharp, fsharp) is { } difference)
+			if (RowComparer.Difference(csharp.Rows, fsharp.Rows) is { } difference)
 				_errors.Add($"{sample.Id}: C# and F# return different rows on {database.Name}: {difference}");
+
+			if (RowComparer.Difference(csharp.Shop, fsharp.Shop) is { } change)
+				_errors.Add($"{sample.Id}: C# and F# leave different tables on {database.Name}: {change}");
 		}
 
+		/// <param name="Rows">What the sample returned.</param>
+		/// <param name="Shop">The shop's tables after a sample that runs commands, which can return rows and change data.</param>
+		sealed record Result(IReadOnlyList<object> Rows, IReadOnlyList<object> Shop);
+
 		// null: the sample failed, or was expected to
-		IReadOnlyList<object>? Run(Sample sample, SampleCode code, string language)
+		Result? Run(Sample sample, SampleCode code, string language)
 		{
 			var issue    = sample.KnownIssue(database);
-			var expected = SqlGenerator.Generate(code, database);
+			var expected = SqlGenerator.Generate(code, database, sample.Settings.NoRows);
 			var recorder = new Recorder();
 
 			IReadOnlyList<object> rows;
@@ -122,6 +127,8 @@ namespace DocsSamples.Generator
 
 			if (runsCommands)
 				ResetShop();
+
+			var before = code.Method.ReturnType == typeof(void) ? ReadShop() : null;
 
 			try
 			{
@@ -152,15 +159,19 @@ namespace DocsSamples.Generator
 			if (!expected.SequenceEqual(recorder.Commands))
 				_errors.Add($"{sample.Id}: {language} sends other SQL to {database.Name} than the page shows\n--- shown\n{string.Join("\n", expected)}\n--- sent\n{string.Join("\n", recorder.Commands)}");
 
-			if (runsCommands)
-			{
-				if (code.Method.ReturnType == typeof(void))
-					rows = ReadShop();
+			if (rows.Count == 0 && code.Method.ReturnType != typeof(void))
+				_errors.Add($"{sample.Id}: {language} returns no rows on {database.Name}, so nothing can be compared: change the sample or ShopData");
 
-				ResetShop();
-			}
+			if (!runsCommands)
+				return new(rows, []);
 
-			return rows;
+			var shop = ReadShop();
+			ResetShop();
+
+			if (before != null && RowComparer.Difference(before, shop) == null)
+				_errors.Add($"{sample.Id}: {language} changes nothing on {database.Name}, so nothing can be compared: change the sample or ShopData");
+
+			return new(rows, shop);
 		}
 
 		ShopDb OpenShop() => new(database.Use(new DataOptions(), connectionString));
@@ -254,16 +265,16 @@ namespace DocsSamples.Generator
 		static string Describe(object? row, bool byPosition)
 		{
 			if (row is ITuple tuple)
-				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i])));
+				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i], byPosition)));
 
 			if (row is null || IsValue(row.GetType()) || IsOption(row.GetType()))
-				return Format(row);
+				return Format(row, byPosition);
 
 			var values = row
 				.GetType()
 				.GetProperties(BindingFlags.Instance | BindingFlags.Public)
 				.Where(p => p.GetCustomAttribute<AssociationAttribute>() == null)
-				.Select(p => (p.Name, Value: Format(p.GetValue(row))));
+				.Select(p => (p.Name, Value: Format(p.GetValue(row), byPosition)));
 
 			return byPosition
 				? string.Join(" | ", values.Select(v => v.Value))
@@ -274,19 +285,22 @@ namespace DocsSamples.Generator
 
 		static bool IsOption(Type type) => type.IsGenericType && type.GetGenericTypeDefinition().FullName == "Microsoft.FSharp.Core.FSharpOption`1";
 
-		static string Format(object? value)
+		static string Format(object? value, bool byPosition)
 			=> value switch
 			{
 				null                                 => "NULL",
 				string text                          => $"'{text}'",
 				// 1.0 and 1.00 are one value
 				decimal number                       => number.ToString("G29", CultureInfo.InvariantCulture),
+				// the current time of the server, in any time zone: the two versions run one after the other
+				DateTime date when date > DateTime.UtcNow.AddDays(-1) => "now",
 				DateTime date                        => date.ToString("O", CultureInfo.InvariantCulture),
 				Enum                                 => Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-				_ when IsOption(value.GetType())     => Format(value.GetType().GetProperty("Value")!.GetValue(value)),
+				_ when IsOption(value.GetType())     => Format(value.GetType().GetProperty("Value")!.GetValue(value), byPosition),
 				IFormattable formattable             => formattable.ToString(null, CultureInfo.InvariantCulture),
 				bool                                 => value.ToString()!,
-				_                                    => throw new NotSupportedException($"Cannot compare values of {value.GetType()}"),
+				IEnumerable rows                     => $"[{string.Join("; ", Describe(rows.Cast<object>().ToList(), byPosition))}]",
+				_                                    => $"{{ {Describe(value, byPosition)} }}",
 			};
 	}
 }

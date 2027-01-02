@@ -9,11 +9,13 @@ namespace DocsSamples.Generator
 	/// Lays generated SQL out for a pane of the given width. Only whitespace changes: tabs become four spaces, a
 	/// JOIN's ON moves to its own line, a short parenthesized list, UPDATE SET and a nested clause with a single
 	/// item each share a line when they fit, and a wider line breaks after a comma or an opening parenthesis, or
-	/// before an operator. The one exception is a long VALUES list, which is cut to its first and last rows.
+	/// before an operator. The lines of a string stay as they are, except for their tabs. The one exception is a long
+	/// VALUES list, which is cut to its first and last rows.
 	/// </summary>
 	sealed partial class SqlLayout(int maxWidth)
 	{
-		const int MaxRows = 5;
+		const int    MaxRows = 5;
+		const string Tab     = "    ";
 
 		static readonly string[] _clauses      = ["SELECT", "FROM", "WHERE", "ORDER BY", "GROUP BY"];
 		static readonly string[] _breaksBefore = ["= ", "AND ", "OR ", "* ", "+ ", "AS ", "FROM ", "ORDER BY ", "PARTITION BY ", "ROWS ", "RANGE ", "UNION "];
@@ -29,7 +31,8 @@ namespace DocsSamples.Generator
 			if (sql.Contains(@"\'", StringComparison.Ordinal))
 				return "the layout does not support a backslash before a quote";
 
-			var sent  = SqlNormalizer.GetTokens(sql);
+			// a line break and a tab look the same on the page, also in a string
+			var sent  = SqlNormalizer.GetTokens(sql.ReplaceLineEndings("\n").Replace("\t", Tab, StringComparison.Ordinal));
 			var shown = SqlNormalizer.GetTokens(string.Join("\n", Layout(sql)));
 			var cut   = shown.IndexOf("…");
 
@@ -43,11 +46,21 @@ namespace DocsSamples.Generator
 
 		List<string> Layout(string sql)
 		{
-			var lines = new List<string>();
+			var lines    = new List<string>();
+			var source   = sql.ReplaceLineEndings("\n").Trim('\n');
+			var inString = SqlNormalizer.GetLinesInStrings(source);
 
-			foreach (var raw in sql.ReplaceLineEndings("\n").Trim('\n').Split('\n'))
+			foreach (var (number, raw) in source.Split('\n').Index())
 			{
 				var trimmed = raw.TrimEnd();
+
+				// the steps below join indented lines, and see no indent in tabs
+				if (inString.Contains(number))
+				{
+					lines.Add(trimmed);
+					continue;
+				}
+
 				var text    = trimmed.TrimStart('\t');
 				var indent  = (trimmed.Length - text.Length) * 4;
 
@@ -73,7 +86,7 @@ namespace DocsSamples.Generator
 			foreach (var line in lines)
 				Wrap(line, result);
 
-			return result;
+			return result.ConvertAll(l => l.Replace("\t", Tab, StringComparison.Ordinal));
 		}
 
 		[GeneratedRegex(@"^\s*\(.*\),?$")]

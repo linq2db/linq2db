@@ -1,9 +1,15 @@
-# LINQ Video
+# Videos and Links
 
-* <a target='_blank' href='https://youtu.be/Qc-5UpMYQO0'>LINQ to SqlServer</a>
+## Videos
 
-<a href="https://www.youtube.com/watch?feature=player_embedded&v=Qc-5UpMYQO0" target="_blank"><img src="https://img.youtube.com/vi/Qc-5UpMYQO0/0.jpg" alt="LINQ to SqlServer" width="400"/></a>
+- [LINQ to SQL Server](https://youtu.be/Qc-5UpMYQO0)
+- [LINQ CRUD operations](https://youtu.be/m--oX73EGeQ)
 
-* <a target='_blank' href='https://youtu.be/m--oX73EGeQ'>LINQ CRUD Operations</a>
+The videos are from an early version. The ideas are the same, but some names have changed.
 
-<a href="https://www.youtube.com/watch?feature=player_embedded&v=m--oX73EGeQ" target="_blank"><img src="https://img.youtube.com/vi/m--oX73EGeQ/0.jpg" alt="LINQ CRUD Operations" width="400"/></a>
+## Links
+
+- [Source code](https://github.com/linq2db/linq2db)
+- [Examples](https://github.com/linq2db/linq2db/tree/master/Examples), and [older ones](https://github.com/linq2db/examples)
+- [Packages on NuGet](https://www.nuget.org/profiles/LinqToDB)
+- [Pre-release packages](https://dev.azure.com/linq2db/linq2db/_packaging?_a=feed&feed=linq2db)

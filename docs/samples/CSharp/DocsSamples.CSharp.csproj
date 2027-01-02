@@ -9,6 +9,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+
 		<ProjectReference Include="../../../Source/LinqToDB/LinqToDB.csproj" />
+		<ProjectReference Include="../../../Source/LinqToDB.Extensions/LinqToDB.Extensions.csproj" />
+		<ProjectReference Include="../../../Source/LinqToDB.Tools/LinqToDB.Tools.csproj" />
 	</ItemGroup>
 </Project>

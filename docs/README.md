@@ -1,9 +1,9 @@
 # Documentation site
 
 Sources of <https://linq2db.github.io>: articles, table of contents and the docfx configuration under
-`source/`, API reference generated from the projects under `Source/`. The Get Started overview and the
-Contributing article include the repository's `README.md` and `CONTRIBUTING.md`. Code samples with SQL come
-from the projects under `samples/`, see [Samples](#samples).
+`source/`, API reference generated from the projects under `Source/`. The Contributing article includes the
+repository's `CONTRIBUTING.md`. Code samples with SQL come from the projects under `samples/`, see
+[Samples](#samples).
 
 `source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
 the new location, `#anchor` included, published at the path it has under `redirects/`
@@ -85,8 +85,8 @@ let cheapProducts (db: ShopDb) =
 ```
 
 The page shows what is between the markers. A method returns its query, or `void` when it changes data; such a
-sample shows every command it sends. One that runs its query itself returns the rows, as `IEnumerable`: the run on
-real databases then compares those, and not the shop's tables. Name the members of a projection in alphabetical
+sample shows every command it sends. One that reads rows itself returns them, as `IEnumerable`: the run on real
+databases then compares them too, not only the shop's tables. Name the members of a projection in alphabetical
 order: F# sorts the fields of an anonymous record, and the SQL of both versions has to be the same.
 
 | Setting | Where | Meaning |
@@ -96,10 +96,19 @@ order: F# sorts the fields of an anonymous record, and the SQL of both versions 
 | `Unsupported`, `Refusal` | `[Sample]` | Databases Linq To DB refuses to generate the sample for, and a part of the exception's message. They show a text instead of SQL |
 | `UnsupportedText` | `[Sample]` | That text; `{0}` is the database |
 | `NoFSharp` | `[Sample]` | Why there is no F# version; shown instead of the code |
+| `NoRows` | `[Sample]` | The generator reads no rows: for a query that can't read its row of `NULL` |
 | `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs, for maintainers: the page doesn't show it. The SQL on the page then follows the chosen language |
 | `[KnownIssue(database, issue, error)]` | method | The database refuses the generated SQL because of a bug: a link to the issue and a part of the error |
 
 The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
+
+Code that makes no SQL, such as mapping or configuration, goes into a file under `Snippets/` of the C# or F#
+project. It is compiled, and the page shows the part between `// <name>` and `// </name>`. A new F# file also goes
+into `DocsSamples.FSharp.fsproj`:
+
+```markdown
+[!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#fluent)]
+```
 
 The demo on the landing page (`source/index.md`) has its own switches, made with CSS only, and no check covers them:
 
@@ -109,15 +118,18 @@ The demo on the landing page (`source/index.md`) has its own switches, made with
   rule. Without them its SQL is on the page, but nobody can open it.
 
 The generator fails when a version is missing, when the SQL of C# and F# differs in anything but aliases and whitespace,
-when a database marked as unsupported translates the sample or another one doesn't, and when a sample is on no
-page. `build.yml` runs the same checks on every pull request:
+when a database marked as unsupported translates the sample or another one doesn't, when a sample or a snippet is
+empty or on no page, when a page includes one that doesn't exist, and when the F# project doesn't compile a snippet
+file. `build.yml` runs the same checks on every pull request:
 
 ```powershell
 dotnet run -c Release --project docs/samples/Generator -- --check
 ```
 
 The `Run samples` job of `docs.yml` also runs every sample on real databases: they have to accept the SQL, which
-has to be the SQL shown, and return the same rows, at least one, to C# and F#. To run it locally, put the
+has to be the SQL shown, and return the same rows, at least one, to C# and F#. A sample that returns nothing has to
+change the shop's tables, in the same way in both languages. The order of the rows and the associations that
+`LoadWith` fills aren't compared, and a sample without an F# version has nothing to compare with. To run it locally, put the
 connection strings into a JSON file under `.build/`, which git ignores, as at the end of
 `Build/CI/docs-sample-databases.sh`. **It drops and creates the shop's tables**, so use a database that has none
 of your own:

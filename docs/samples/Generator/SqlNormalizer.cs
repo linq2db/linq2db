@@ -66,7 +66,7 @@ namespace DocsSamples.Generator
 			public bool                      NamesCte   { get; set; }
 		}
 
-		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>--[^\r\n]*|\d+(?:\.\d+)?|\S)")]
+		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>--[^\r\n]*|/\*(?!\+)[\s\S]*?\*/|\d+(?:\.\d+)?|\S)")]
 		private static partial Regex TokenRegex();
 
 		static readonly HashSet<string> _notAnAlias = new(StringComparer.OrdinalIgnoreCase)
@@ -115,6 +115,22 @@ namespace DocsSamples.Generator
 
 		/// <summary>The text without its whitespace.</summary>
 		public static List<string> GetTokens(string sql) => TokenRegex().Matches(sql).Select(m => m.Value).ToList();
+
+		/// <summary>The numbers of the lines that start inside a string.</summary>
+		public static HashSet<int> GetLinesInStrings(string sql)
+		{
+			var result = new HashSet<int>();
+
+			foreach (var match in TokenRegex().Matches(sql).Where(m => m.Groups["string"].Success))
+			{
+				var line = sql.Take(match.Index).Count(c => c == '\n');
+
+				for (var i = match.Value.Count(c => c == '\n'); i > 0; i--)
+					result.Add(line + i);
+			}
+
+			return result;
+		}
 
 		static List<Token> Tokenize(string sql)
 			=> TokenRegex()

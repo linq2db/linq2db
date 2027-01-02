@@ -30,8 +30,9 @@ namespace DocsSamples
 	}
 
 	/// <summary>
-	/// Marks a C# sample: a static method that takes a <c>ShopDb</c> and returns a query, or returns nothing and
-	/// runs its commands. The page shows the code between <c>// &lt;sample id&gt;</c> and <c>// &lt;/sample&gt;</c>.
+	/// Marks a C# sample: a static method that takes a <c>ShopDb</c> and returns a query, or runs its commands and
+	/// returns the rows it read, or nothing. The page shows the code between <c>// &lt;sample id&gt;</c> and
+	/// <c>// &lt;/sample&gt;</c>.
 	/// </summary>
 	[AttributeUsage(AttributeTargets.Method)]
 	public sealed class SampleAttribute(string id) : Attribute
@@ -52,6 +53,12 @@ namespace DocsSamples
 
 		/// <summary>Why the sample has no F# version. The page shows it instead of the code.</summary>
 		public string? NoFSharp { get; set; }
+
+		/// <summary>
+		/// The generator reads no rows instead of one row of <c>NULL</c>, for a query that can't read such a row.
+		/// A query that needs a row to send its next command then loses that command.
+		/// </summary>
+		public bool NoRows { get; set; }
 	}
 
 	/// <summary>Marks the F# version of the C# sample with the same id.</summary>

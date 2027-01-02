@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -29,7 +29,7 @@ namespace DocsSamples
 		public Category? Parent { get; set; }
 
 		[Association(ThisKey = nameof(Id), OtherKey = nameof(Product.CategoryId))]
-		public IQueryable<Product> Products { get; set; } = null!;
+		public List<Product> Products { get; set; } = null!;
 	}
 
 	[Table("Products")]
@@ -40,11 +40,11 @@ namespace DocsSamples
 		[Column]               public decimal Price      { get; set; }
 		[Column]               public int     CategoryId { get; set; }
 
-		[Association(ThisKey = nameof(CategoryId), OtherKey = nameof(Category.Id))]
+		[Association(ThisKey = nameof(CategoryId), OtherKey = nameof(Category.Id), CanBeNull = false)]
 		public Category Category { get; set; } = null!;
 
 		[Association(ThisKey = nameof(Id), OtherKey = nameof(OrderItem.ProductId))]
-		public IQueryable<OrderItem> OrderItems { get; set; } = null!;
+		public List<OrderItem> OrderItems { get; set; } = null!;
 	}
 
 	[Table("Customers")]
@@ -55,7 +55,7 @@ namespace DocsSamples
 		[Column]               public string? City { get; set; }
 
 		[Association(ThisKey = nameof(Id), OtherKey = nameof(Order.CustomerId))]
-		public IQueryable<Order> Orders { get; set; } = null!;
+		public List<Order> Orders { get; set; } = null!;
 	}
 
 	public enum OrderStatus
@@ -74,11 +74,11 @@ namespace DocsSamples
 		[Column]               public DateTime?   ShippedOn  { get; set; }
 		[Column]               public OrderStatus Status     { get; set; }
 
-		[Association(ThisKey = nameof(CustomerId), OtherKey = nameof(Customer.Id))]
+		[Association(ThisKey = nameof(CustomerId), OtherKey = nameof(Customer.Id), CanBeNull = false)]
 		public Customer Customer { get; set; } = null!;
 
 		[Association(ThisKey = nameof(Id), OtherKey = nameof(OrderItem.OrderId))]
-		public IQueryable<OrderItem> Items { get; set; } = null!;
+		public List<OrderItem> Items { get; set; } = null!;
 	}
 
 	[Table("OrderItems")]
@@ -90,10 +90,10 @@ namespace DocsSamples
 		[Column]               public int     Quantity  { get; set; }
 		[Column]               public decimal UnitPrice { get; set; }
 
-		[Association(ThisKey = nameof(OrderId), OtherKey = nameof(Order.Id))]
+		[Association(ThisKey = nameof(OrderId), OtherKey = nameof(Order.Id), CanBeNull = false)]
 		public Order Order { get; set; } = null!;
 
-		[Association(ThisKey = nameof(ProductId), OtherKey = nameof(Product.Id))]
+		[Association(ThisKey = nameof(ProductId), OtherKey = nameof(Product.Id), CanBeNull = false)]
 		public Product Product { get; set; } = null!;
 	}
 

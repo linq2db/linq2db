@@ -1,28 +1,26 @@
 ---
 uid: Merge-API-Migration
 ---
-# Migrating from old Merge API
+# Migrating from the Old Merge API
 
-This page contains information how to replace old Merge API calls with new API calls.  
+This page shows how to replace calls of the old merge methods with the [current API](merge-api.md).
 
 ## Breaking changes
 
-Old API consider empty source list as noop operation and returns 0 without request to database. New version allways send command to database because:
+For an empty source list, the old API returned 0 without a request to the database. The new one always sends the command, because:
 
-- it will help to find errors in your command
-- it will fix `by source` operations for SQL Server, which make sense for empty source
-
-Exception: Oracle, Sybase and SAP HANA implementations still use noop approach due to too aggressive type checking.
+- an error in the command shows up right away;
+- the `BySource` operations make sense for an empty source too: they affect every row of the target.
 
 ## Code migration
 
-Old API has 4x2 Merge methods. One method accepts target table as first parameter, another - `DataConnection` instance. New API works only with tables as target so you will need to get table from data connection using following code:
+The old API had four `Merge` methods, each for a table and for a `DataConnection`. The new one always starts from a table, so get it from the connection:
 
 ```cs
 dataConnection.GetTable<TTable>()
 ```
 
-If you used `tableName`, `databaseName` or `schemaName` parameters, replace them with follwing calls on table:
+Replace the parameters `tableName`, `databaseName` and `schemaName` with calls on the table:
 
 ```cs
 db.GetTable<T>()
