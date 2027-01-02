@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -616,6 +619,150 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			FSharp.LeftJoinTests.ChainedGroupJoinWithCorrelatedInnerSequenceIsRefused(db);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void CapturedQueryWithReorderedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child.Select(c => Tuple.Create(c.ChildID, c.ParentID + c.ChildID, Child.Count(x => x.ParentID == c.ParentID))),
+				FSharp.RewriteStageTests.CapturedQueryWithReorderedRecord(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void CapturedQueryWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.CapturedQueryWithCorrelatedLambda(db, min));
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void CapturedQueryInsideCapturedQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.CapturedQueryInsideCapturedQuery(db, min));
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void CapturedChainedGroupJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				ChainedGroupJoinCounts(),
+				FSharp.RewriteStageTests.CapturedChainedGroupJoin(db));
+		}
+
+		[ActiveIssue(5794, ErrorMessage = "(2, 2) <> (2, 0)",
+			Details = "the trailing join turns the second left join into an inner one, which drops the unmatched parents.")]
+		// SQLite only: the wrong join comes from the translation, the same for every provider, and YDB and ClickHouse refuse the sub-query
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5794")]
+		public void CapturedChainedGroupJoinFollowedByInnerJoin([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				ChainedGroupJoinCounts(),
+				FSharp.RewriteStageTests.CapturedChainedGroupJoinFollowedByInnerJoin(db));
+		}
+
+		// a left join keeps a parent without a match once
+		IEnumerable<Tuple<int, int>> ChainedGroupJoinCounts()
+		{
+			return Parent.Select(p => Tuple.Create(
+				p.ParentID,
+				Math.Max(1, Child.Count(c => c.ParentID == p.ParentID)) * Math.Max(1, Parent.Count(o => o.Value1 == p.ParentID))));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void ExpressionMethodWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child.Select(c => Tuple.Create(c.ChildID, Child.Count(x => x.ParentID == c.ParentID))),
+				FSharp.RewriteStageTests.ExpressionMethodWithCorrelatedLambda(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void AssociationQueryWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Parent.Select(p => Tuple.Create(p.ParentID, Child.Count(c => c.ParentID == p.ParentID))),
+				FSharp.RewriteStageTests.AssociationQueryWithCorrelatedLambda(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void QueryFilterWithCorrelatedLambda([DataSources] string context, [Values] bool asFunction)
+		{
+			var limit = new FSharp.RewriteStageTests.ChildLimit();
+
+			using var db = GetDataContext(context, FSharp.RewriteStageTests.ParentFilterSchema(limit, asFunction));
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				limit.Min = min;
+
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.LoadParents(db));
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void QueryFilterInCapturedQuery([DataSources] string context, [Values] bool asFunction)
+		{
+			var limit = new FSharp.RewriteStageTests.ChildLimit();
+
+			using var db = GetDataContext(context, FSharp.RewriteStageTests.ParentFilterSchema(limit, asFunction));
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				limit.Min = min;
+
+				AreEqual(
+					Child
+						.Where(c => Parent.Any(p => p.ParentID == c.ParentID && Child.Any(x => x.ParentID == p.ParentID && x.ChildID > min)))
+						.Select(c => c.ChildID),
+					FSharp.RewriteStageTests.QueryFilterInCapturedQuery(db));
+			}
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5428")]

@@ -22,6 +22,7 @@
 		<Compile Include="RecordSetterTest.fs" />
 		<Compile Include="UpdateTest.fs" />
 		<Compile Include="LeftJoinTests.fs" />
+		<Compile Include="RewriteStageTests.fs" />
 		<Compile Include="ExpressionFunctionInCteTest.fs" />
 		<Compile Include="OptionRoundtrip.fs" />
 		<Compile Include="OptionMappingPrecedence.fs" />
