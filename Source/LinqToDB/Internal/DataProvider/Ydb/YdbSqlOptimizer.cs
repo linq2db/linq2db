@@ -18,6 +18,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		public override SqlStatement TransformStatement(SqlStatement statement, DataOptions dataOptions, MappingSchema mappingSchema)
 		{
 			statement = base.TransformStatement(statement, dataOptions, mappingSchema);
+			statement = SeparateOrderByFromGroupBy(statement);
 
 			switch (statement.QueryType)
 			{
@@ -37,6 +38,24 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			}
 
 			return statement;
+		}
+
+		// After GROUP BY, YQL sorts only by columns of the select list. An order by anything else moves to a wrapping query.
+		static SqlStatement SeparateOrderByFromGroupBy(SqlStatement statement)
+		{
+			return QueryHelper.WrapQuery(
+				(object?)null,
+				statement,
+				static (_, q, _) => !q.GroupBy.IsEmpty && q.OrderBy.Items.Exists(i => !q.Select.Columns.Exists(c => c.Expression.Equals(i.Expression))),
+				static (_, p, q) =>
+				{
+					foreach (var item in q.OrderBy.Items)
+						p.OrderBy.Items.Add(new SqlOrderByItem(q.Select.AddColumn(item.Expression), item.IsDescending, item.IsPositioned, item.NullsPosition));
+
+					if (!q.IsLimited)
+						q.OrderBy.Items.Clear();
+				},
+				allowMutation: true);
 		}
 
 		private SqlStatement CorrectInsertStatement(SqlInsertStatement statement)

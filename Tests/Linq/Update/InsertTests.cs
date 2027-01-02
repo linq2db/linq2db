@@ -2927,6 +2927,67 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class InsertedGroup
+		{
+			[PrimaryKey] public int  LastChildID  { get; set; }
+			[Column]     public int? FirstChildID { get; set; }
+		}
+
+		// The order decides nothing here, but it stays in the statement, so every database has to accept it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void InsertOrderedGroups([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<InsertedGroup>();
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { LastChildID = g.Max(c => c.ChildID), FirstChildID = (int?)g.Min(c => c.ChildID) })
+				.OrderBy(r => r.LastChildID)
+				.ToList();
+
+			db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { LastChildID = g.Max(c => c.ChildID), FirstChildID = (int?)g.Min(c => c.ChildID) })
+				.Insert(table, r => new InsertedGroup { LastChildID = r.LastChildID, FirstChildID = r.FirstChildID });
+
+			table
+				.OrderBy(r => r.LastChildID)
+				.Select(r => new { r.LastChildID, r.FirstChildID })
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void InsertOrderedGroupsTake([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<InsertedGroup>();
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { LastChildID = g.Max(c => c.ChildID), FirstChildID = (int?)g.Min(c => c.ChildID) })
+				.Take(2)
+				.OrderBy(r => r.LastChildID)
+				.ToList();
+
+			db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { LastChildID = g.Max(c => c.ChildID), FirstChildID = (int?)g.Min(c => c.ChildID) })
+				.Take(2)
+				.Insert(table, r => new InsertedGroup { LastChildID = r.LastChildID, FirstChildID = r.FirstChildID });
+
+			table
+				.OrderBy(r => r.LastChildID)
+				.Select(r => new { r.LastChildID, r.FirstChildID })
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		[Table]
 		private sealed class InsertSelectAssociationRow
 		{
 			[PrimaryKey] public int Pk { get; set; }
