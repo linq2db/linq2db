@@ -9,7 +9,7 @@ namespace DocsSamples.Articles
 	[Article("eager-loading")]
 	public static class EagerLoading
 	{
-		const string NoLoadWith = "A record gets its associations from no query: select what you need instead, as below.";
+		const string NoLoadWith = "The records of this model have no fields for the associated rows, so there is nothing to fill. Select what you need instead, as above.";
 
 		[Sample("projection")]
 		public static IQueryable Projection(ShopDb db)

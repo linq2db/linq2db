@@ -66,7 +66,7 @@ namespace DocsSamples.Generator
 			public bool                      NamesCte   { get; set; }
 		}
 
-		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>--[^\r\n]*|\d+(?:\.\d+)?|\S)")]
+		[GeneratedRegex(@"(?<name>\[[^\]]*\]|""[^""]*""|`[^`]*`)|(?<string>'(?:[^']|'')*')|(?<word>[\p{L}_][\p{L}\p{N}_$#]*)|(?<other>--[^\r\n]*|/\*(?!\+)[\s\S]*?\*/|\d+(?:\.\d+)?|\S)")]
 		private static partial Regex TokenRegex();
 
 		static readonly HashSet<string> _notAnAlias = new(StringComparer.OrdinalIgnoreCase)

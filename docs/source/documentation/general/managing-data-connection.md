@@ -100,4 +100,4 @@ An application with several databases can give them names:
 
 [!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#named)]
 
-`new DataConnection()` uses the default one. In .NET Framework, the names come from `connectionStrings` in `app.config` or `web.config`. In new code, prefer `DataOptions`: it needs no global state.
+`new DataConnection()` uses the default one. In .NET Framework 4.7 and later, the names come from `connectionStrings` in `app.config` or `web.config`. On older versions and on .NET, add the package [`linq2db.Compat`](https://www.nuget.org/packages/linq2db.Compat) and its lines of startup code. In new code, prefer `DataOptions`: it needs no global state.

@@ -75,7 +75,7 @@ namespace DocsSamples.Articles
 		}
 		// </sample>
 
-		[Sample("column", NoFSharp = "It needs a property that can be set, and a record has none.")]
+		[Sample("column", NoFSharp = "F# can't use a nested lambda in a calculated column yet.")]
 		public static IQueryable Column(ShopDb db)
 		{
 			// <sample column>

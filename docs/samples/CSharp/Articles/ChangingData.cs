@@ -74,7 +74,7 @@ namespace DocsSamples.Articles
 		{
 			// <sample update-set>
 			db.Products
-				.Where(p => p.Category.Name == "Furniture")
+				.Where(p => p.Category.Name == "Accessories")
 				.Set(p => p.Price, p => p.Price * 0.9m)
 				.Update();
 			// </sample>

@@ -121,7 +121,7 @@ namespace DocsSamples.Articles
 				.Take(1);
 		// </sample>
 
-		[Sample("query", NoFSharp = "F# can't use a captured parameter in an association query yet.")]
+		[Sample("query", NoFSharp = "F# can't use a nested lambda in an association query yet.")]
 		public static IQueryable Query(ShopDb db)
 		{
 			// <sample query>

@@ -102,12 +102,19 @@ namespace DocsSamples.Generator
 			if (csharp == null || fsharp == null)
 				return;
 
-			if (RowComparer.Difference(csharp, fsharp) is { } difference)
+			if (RowComparer.Difference(csharp.Rows, fsharp.Rows) is { } difference)
 				_errors.Add($"{sample.Id}: C# and F# return different rows on {database.Name}: {difference}");
+
+			if (RowComparer.Difference(csharp.Shop, fsharp.Shop) is { } change)
+				_errors.Add($"{sample.Id}: C# and F# leave different tables on {database.Name}: {change}");
 		}
 
+		/// <param name="Rows">What the sample returned.</param>
+		/// <param name="Shop">The shop's tables after a sample that runs commands, which can return rows and change data.</param>
+		sealed record Result(IReadOnlyList<object> Rows, IReadOnlyList<object> Shop);
+
 		// null: the sample failed, or was expected to
-		IReadOnlyList<object>? Run(Sample sample, SampleCode code, string language)
+		Result? Run(Sample sample, SampleCode code, string language)
 		{
 			var issue    = sample.KnownIssue(database);
 			var expected = SqlGenerator.Generate(code, database, sample.Settings.NoRows);
@@ -120,6 +127,8 @@ namespace DocsSamples.Generator
 
 			if (runsCommands)
 				ResetShop();
+
+			var before = code.Method.ReturnType == typeof(void) ? ReadShop() : null;
 
 			try
 			{
@@ -153,14 +162,16 @@ namespace DocsSamples.Generator
 			if (rows.Count == 0 && code.Method.ReturnType != typeof(void))
 				_errors.Add($"{sample.Id}: {language} returns no rows on {database.Name}, so nothing can be compared: change the sample or ShopData");
 
-			if (runsCommands)
-			{
-				// a sample that returns rows can change data as well
-				rows = [.. rows, .. ReadShop()];
-				ResetShop();
-			}
+			if (!runsCommands)
+				return new(rows, []);
 
-			return rows;
+			var shop = ReadShop();
+			ResetShop();
+
+			if (before != null && RowComparer.Difference(before, shop) == null)
+				_errors.Add($"{sample.Id}: {language} changes nothing on {database.Name}, so nothing can be compared: change the sample or ShopData");
+
+			return new(rows, shop);
 		}
 
 		ShopDb OpenShop() => new(database.Use(new DataOptions(), connectionString));

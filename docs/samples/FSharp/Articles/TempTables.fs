@@ -50,7 +50,7 @@ let fromQuery (db: ShopDb) : System.Collections.IEnumerable =
 
     // both queries read the rows that are in the table now
     let count = sold.Count()
-    let top = sold.OrderByDescending(fun s -> s.Sold).Take(3).ToList()
+    let top = sold.OrderByDescending(fun s -> s.Sold).ThenBy(fun s -> s.ProductId).Take(3).ToList()
     // </sample>
 
     Seq.append [ box count ] (Seq.cast<obj> top)

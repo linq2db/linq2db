@@ -75,3 +75,5 @@ Access, ClickHouse, MySQL, MariaDB, SQL Server Compact, SQLite and YDB have no `
 | SQL Server | At most one update and one delete for matched rows, and the same for rows by source. The first of the two needs a condition |
 
 Associations in the match condition don't work on DB2, DuckDB, Informix and SAP ASE, and associations in an insert don't work on Informix, Oracle and SAP HANA. Join the tables in the source query instead.
+
+With a list as the source, binary columns can fail on Firebird, Informix and Oracle, above all when some of the rows have `NULL` there. Copy the list to a [temporary table](../temp-tables.md) and merge from that.

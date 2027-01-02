@@ -9,9 +9,8 @@ namespace DocsSamples.Articles
 	[Article("merge")]
 	public static class Merge
 	{
-		const string NoMerge        = "provider doesn't support SQL MERGE statement";
-		const string NoMergeText    = "{0} has no MERGE statement.";
-		const string NoRecordSetter = "Naming the columns of a record in a merge does not work yet.";
+		const string NoMerge     = "provider doesn't support SQL MERGE statement";
+		const string NoMergeText = "{0} has no MERGE statement.";
 
 		[Sample("first", Unsupported = [Db.MySql, Db.SQLite], Refusal = NoMerge, UnsupportedText = NoMergeText)]
 		public static void First(ShopDb db)
@@ -37,7 +36,7 @@ namespace DocsSamples.Articles
 			Unsupported     = [Db.MySql, Db.SQLite],
 			Refusal         = NoMerge,
 			UnsupportedText = NoMergeText,
-			NoFSharp        = NoRecordSetter)]
+			NoFSharp        = "In a merge, copying a record still writes all of its columns. Oracle refuses that for the matched one.")]
 		public static void Setter(ShopDb db)
 		{
 			// <sample setter>

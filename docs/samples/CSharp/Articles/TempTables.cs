@@ -50,7 +50,7 @@ namespace DocsSamples.Articles
 
 			// both queries read the rows that are in the table now
 			var count = sold.Count();
-			var top   = sold.OrderByDescending(s => s.Sold).Take(3).ToList();
+			var top   = sold.OrderByDescending(s => s.Sold).ThenBy(s => s.ProductId).Take(3).ToList();
 			// </sample>
 
 			return new object[] { count }.Concat(top);

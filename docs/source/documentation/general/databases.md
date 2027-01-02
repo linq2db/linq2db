@@ -15,13 +15,13 @@ To connect to a database, install the package of its ADO.NET provider beside `li
 | DuckDB | `UseDuckDB` | `DuckDB.NET.Data.Full` | |
 | Firebird | `UseFirebird` | `FirebirdSql.Data.FirebirdClient` | 2.5 and later |
 | Informix | `UseInformix` | The packages of DB2, or `IBM.Data.Informix` from the client SDK | |
-| Microsoft Access | `UseAccess` | `System.Data.OleDb`, `System.Data.Odbc` or `LibRed.Ado` | `LibRed.Ado` needs no driver and no Windows. Choose it with `AccessProvider.LibRed` |
+| Microsoft Access | `UseAccess` | `System.Data.OleDb`, `System.Data.Odbc` or `LibRed.Ado` | `LibRed.Ado` needs no driver and no Windows, but .NET 10 or later. Choose it with `AccessProvider.LibRed` |
 | MySQL, MariaDB | `UseMySql` | `MySqlConnector` or `MySql.Data` | MySQL 5.7, MariaDB 10 and later |
 | Oracle | `UseOracle` | `Oracle.ManagedDataAccess.Core` or `Devart.Data.Oracle`; for .NET Framework also `Oracle.ManagedDataAccess` | 11g and later |
 | PostgreSQL | `UsePostgreSQL` | `Npgsql` | 9.2 and later |
-| SAP HANA | `UseSapHana` | `Sap.Data.Hana.Net.v10.0` or `System.Data.Odbc` | |
+| SAP HANA | `UseSapHana` | The client of SAP for your framework, such as `Sap.Data.Hana.Net.v10.0`, or `System.Data.Odbc` | |
 | SQL Server, Azure SQL | `UseSqlServer` | `Microsoft.Data.SqlClient` or `System.Data.SqlClient` | 2005 and later |
-| SQL Server Compact | `UseSqlCe` | `System.Data.SqlServerCe` from the product | Windows |
+| SQL Server Compact | `UseSqlCe` | `Microsoft.SqlServer.Compact` for .NET Framework, or `System.Data.SqlServerCe` from the product | Windows |
 | SQLite | `UseSQLite` | `Microsoft.Data.Sqlite` or `System.Data.SQLite` | |
 | Sybase (SAP) ASE | `UseAse` | `AdoNetCore.AseClient`, or the provider of SAP | |
 | YDB | `UseYdb` | `Ydb.Sdk` | |

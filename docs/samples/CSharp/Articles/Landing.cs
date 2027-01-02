@@ -64,7 +64,7 @@ namespace DocsSamples.Articles
 		public static IQueryable ExpressionMethod(ShopDb db)
 		{
 			// <sample expression-method>
-			// let avoids duplicate subqueries
+			// let reuses the expression
 			var query =
 				from p in db.GetTable<Product>()
 				let total = TotalRevenue(p)

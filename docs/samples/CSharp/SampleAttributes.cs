@@ -30,8 +30,9 @@ namespace DocsSamples
 	}
 
 	/// <summary>
-	/// Marks a C# sample: a static method that takes a <c>ShopDb</c> and returns a query, or returns nothing and
-	/// runs its commands. The page shows the code between <c>// &lt;sample id&gt;</c> and <c>// &lt;/sample&gt;</c>.
+	/// Marks a C# sample: a static method that takes a <c>ShopDb</c> and returns a query, or runs its commands and
+	/// returns the rows it read, or nothing. The page shows the code between <c>// &lt;sample id&gt;</c> and
+	/// <c>// &lt;/sample&gt;</c>.
 	/// </summary>
 	[AttributeUsage(AttributeTargets.Method)]
 	public sealed class SampleAttribute(string id) : Attribute

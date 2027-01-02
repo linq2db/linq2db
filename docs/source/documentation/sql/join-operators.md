@@ -61,7 +61,7 @@ To find the rows without a match, ask for them with `Any`:
 
 [!include[](~/samples/joins/full.md)]
 
-MySQL, MariaDB, Access (except with `LibRed.Ado`), SQL Server Compact and SAP ASE have no `FULL JOIN`, and SQLite has it since 3.39. Linq To DB doesn't check that: the database reports the error.
+MySQL, MariaDB, Access (except with `LibRed.Ado`), SQL Server Compact and SAP ASE have no `FULL JOIN`, and SQLite has `RIGHT JOIN` and `FULL JOIN` since 3.39. Linq To DB doesn't check that: the database reports the error.
 
 ## Cross join
 

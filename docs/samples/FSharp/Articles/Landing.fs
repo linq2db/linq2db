@@ -61,7 +61,7 @@ type Revenue =
 [<FSharpSample("expression-method")>]
 let expressionMethod (db: ShopDb) : IQueryable =
     // <sample expression-method>
-    // let avoids duplicate subqueries
+    // let reuses the expression
     let query =
         query {
             for p in db.GetTable<Product>() do

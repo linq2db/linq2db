@@ -61,7 +61,7 @@ let update (db: ShopDb) : unit =
 let updateSet (db: ShopDb) : unit =
     // <sample update-set>
     db.Products
-        .Where(fun p -> p.Category.Name = "Furniture")
+        .Where(fun p -> p.Category.Name = "Accessories")
         .Set((fun p -> p.Price), (fun (p: Product) -> p.Price * 0.9m))
         .Update()
     |> ignore

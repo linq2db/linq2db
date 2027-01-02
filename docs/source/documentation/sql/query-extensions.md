@@ -67,12 +67,12 @@ These methods write the text you pass, whatever the database is. Don't build tha
 |---|---|
 | `TableHint`, `With` | one table |
 | `TablesInScopeHint` | every table of the query |
-| `IndexHint` | one table, in the position of an index hint |
+| `IndexHint` | one table, in the position of an index hint. MySQL needs it for `USE INDEX` and the like, because `TableHint` writes an optimizer hint (`/*+ … */`) there |
 | `JoinHint` | the join with this table or sub-query |
 | `SubQueryHint` | the sub-query |
 | `QueryHint` | the statement |
 
-A database that has no place for a kind of hint ignores it. The texts are also constants, such as `SqlServerHints.Table.NoLock`.
+A database that has no place for a kind of hint ignores it, except that Oracle takes only `FOR UPDATE` texts in `SubQueryHint` and throws an exception for others. The texts are also constants, such as `SqlServerHints.Table.NoLock`.
 
 ## Supported databases
 

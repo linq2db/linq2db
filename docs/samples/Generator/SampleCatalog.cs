@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace DocsSamples.Generator
 {
@@ -125,6 +126,8 @@ namespace DocsSamples.Generator
 
 					if (!fragments.Remove(name, out var text))
 						_errors.Add($"{article.Name}/{name}: {file} has no '// <sample {name}>'");
+					else if (string.IsNullOrWhiteSpace(text))
+						_errors.Add($"{article.Name}/{name}: {file} has no code between the markers");
 
 					yield return new($"{article.Name}/{name}", article, attribute, new(method, text ?? ""));
 				}
@@ -219,6 +222,18 @@ namespace DocsSamples.Generator
 			foreach (var language in new[] { "CSharp", "FSharp" })
 				foreach (var file in Directory.EnumerateFiles(Path.Combine(docsSource, "..", "samples", language, "Snippets")))
 					files[Path.GetFullPath(file)] = ReadSnippets(file);
+
+			// an F# project names its files, so one it doesn't name would be shown without being compiled
+			var project  = Path.Combine(docsSource, "..", "samples", "FSharp", "DocsSamples.FSharp.fsproj");
+			var compiled = XDocument.Load(project)
+				.Descendants("Compile")
+				.Select(c => c.Attribute("Include")?.Value.Replace('\\', '/'))
+				.OfType<string>()
+				.Select(f => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, f)))
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+			foreach (var file in files.Keys.Where(f => f.EndsWith(".fs", StringComparison.OrdinalIgnoreCase) && !compiled.Contains(f)))
+				_errors.Add($"{Path.GetFileName(file)}: DocsSamples.FSharp.fsproj does not compile this file");
 
 			var shown = new HashSet<(string File, string Id)>();
 

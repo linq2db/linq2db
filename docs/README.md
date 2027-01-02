@@ -103,7 +103,8 @@ order: F# sorts the fields of an anonymous record, and the SQL of both versions 
 The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
 
 Code that makes no SQL, such as mapping or configuration, goes into a file under `Snippets/` of the C# or F#
-project. It is compiled, and the page shows the part between `// <name>` and `// </name>`:
+project. It is compiled, and the page shows the part between `// <name>` and `// </name>`. A new F# file also goes
+into `DocsSamples.FSharp.fsproj`:
 
 ```markdown
 [!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#fluent)]
@@ -118,15 +119,17 @@ The demo on the landing page (`source/index.md`) has its own switches, made with
 
 The generator fails when a version is missing, when the SQL of C# and F# differs in anything but aliases and whitespace,
 when a database marked as unsupported translates the sample or another one doesn't, when a sample or a snippet is
-on no page, and when a page includes one that doesn't exist. `build.yml` runs the same checks on every pull
-request:
+empty or on no page, when a page includes one that doesn't exist, and when the F# project doesn't compile a snippet
+file. `build.yml` runs the same checks on every pull request:
 
 ```powershell
 dotnet run -c Release --project docs/samples/Generator -- --check
 ```
 
 The `Run samples` job of `docs.yml` also runs every sample on real databases: they have to accept the SQL, which
-has to be the SQL shown, and return the same rows, at least one, to C# and F#. To run it locally, put the
+has to be the SQL shown, and return the same rows, at least one, to C# and F#. A sample that returns nothing has to
+change the shop's tables, in the same way in both languages. The order of the rows and the associations that
+`LoadWith` fills aren't compared, and a sample without an F# version has nothing to compare with. To run it locally, put the
 connection strings into a JSON file under `.build/`, which git ignores, as at the end of
 `Build/CI/docs-sample-databases.sh`. **It drops and creates the shop's tables**, so use a database that has none
 of your own:

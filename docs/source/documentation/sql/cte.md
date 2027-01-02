@@ -37,7 +37,7 @@ PostgreSQL, SQLite and DuckDB decide on their own whether a CTE is computed once
 
 [!include[](~/samples/cte/materialized.md)]
 
-It takes effect on PostgreSQL 12, SQLite 3.35, ClickHouse 26.3 and DuckDB. The SQL for SQLite and ClickHouse is the same for older versions, which refuse it. `IsMaterialized(false)` does nothing on ClickHouse, and other databases ignore both.
+It takes effect on PostgreSQL 12, SQLite 3.35, ClickHouse 26.3 and DuckDB. ClickHouse also needs the setting `enable_materialized_cte`, and ignores the keyword without it. The SQL for SQLite and ClickHouse is the same for older versions, which refuse it. `IsMaterialized(false)` does nothing on ClickHouse, and other databases ignore both.
 
 ## CTE, sub-query or temporary table
 
@@ -62,3 +62,5 @@ It takes effect on PostgreSQL 12, SQLite 3.35, ClickHouse 26.3 and DuckDB. The S
 | YDB | not recursive ones |
 
 Access, SQL Server Compact, SAP/Sybase ASE and MySQL 5.7 have none; a query that uses one is refused.
+
+The table is about queries. An `Insert`, `Update` or `Delete` that reads a CTE fails on Informix and SAP HANA ([#3015](https://github.com/linq2db/linq2db/issues/3015)). These aren't tested: an `Update` on ClickHouse, DB2, Firebird, MariaDB and Oracle, and a `Delete` on the same databases except Oracle. Use a sub-query or a [temporary table](temp-tables.md) there.

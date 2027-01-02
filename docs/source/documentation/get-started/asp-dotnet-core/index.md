@@ -29,7 +29,7 @@ Add the connection string to `appsettings.json`:
 
 [!code-csharp[](~/../samples/CSharp/Snippets/AspNetCore.cs#program)]
 
-Each request gets its own `ShopDb`, which is disposed when the request ends. `UseDefaultLogging` writes the SQL to the log with the level *Information*, under the category `LinqToDB.Data.DataConnection`.
+Each request gets its own `ShopDb`, which is disposed when the request ends. For another lifetime, pass a `ServiceLifetime` to `AddLinqToDBContext`; the default is `Scoped`. `UseDefaultLogging` writes the SQL to the log with the level *Information*, under the category `LinqToDB.Data.DataConnection`.
 
 For the example only, create a table:
 

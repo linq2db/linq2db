@@ -65,4 +65,4 @@ Create the translator once and reuse it. With a new one for every context, no qu
 
 ## How values are written
 
-Values are sent as parameters, or as text in the SQL where parameters aren't possible. `MappingSchema.SetValueToSqlConverter` sets the text for a type. To store a type in another form, use a [conversion](mapping.md#convert-values).
+The values of variables are sent as parameters, or as text where parameters aren't possible, as on ClickHouse. Constants in the query become text in the SQL, and so do the rows of a [`MultipleRows`](../sql/bulk-copy.md) bulk copy, unless `BulkCopyOptions.UseParameters` is set. `MappingSchema.SetValueToSqlConverter` sets the text for a type. To store a type in another form, use a [conversion](mapping.md#convert-values).

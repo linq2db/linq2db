@@ -57,7 +57,7 @@ Decide on columns at run time by keeping the result of `Set`:
 
 [!include[](~/samples/changing-data/delete.md)]
 
-`Truncate` empties a table with `TRUNCATE TABLE`, where the database has it. It also restarts the identity column, except on Informix, SAP HANA and YDB. With `resetIdentity: false` the column goes on counting; SQL Server and MySQL need a `DELETE` for that, which is slow for a big table.
+`Truncate` empties a table with `TRUNCATE TABLE`, or with `DELETE` on Access, Firebird, SAP HANA, SQL Server Compact, SQLite and YDB. It also restarts the identity column, except on Informix, SAP HANA and YDB. With `resetIdentity: false` the column goes on counting; SQL Server and MySQL need a `DELETE` for that, which is slow for a big table.
 
 ## Upsert
 

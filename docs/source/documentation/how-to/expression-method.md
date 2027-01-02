@@ -40,5 +40,4 @@ The mapping is for the whole application. Pass a [provider name](../general/data
 ## Pitfalls
 
 - **The expression method takes no parameters.** Pass what changes as a parameter of the method itself.
-- **The expression is repeated for every call.** Where the same call is used in `where` and in `select`, `let total = o.Total()` avoids the second copy on databases that support it.
 - **It must be translatable.** A method inside the expression that Linq To DB doesn't know fails as it would in the query.

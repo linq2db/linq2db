@@ -103,7 +103,7 @@ namespace DocsSamples.Articles
 			return query;
 		}
 
-		[Sample("materialized", Databases = [Db.PostgreSQL, Db.SQLite])]
+		[Sample("materialized", Databases = [Db.PostgreSQL, Db.SQLite, Db.DuckDB])]
 		public static IQueryable Materialized(ShopDb db)
 		{
 			// <sample materialized>

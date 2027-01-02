@@ -80,6 +80,7 @@ These are the ones used most. [BulkCopyOptions](xref:linq2db::LinqToDB.Data.Bulk
 - **Generated keys are not returned.** The objects keep their old `Id`. If you need the new ones, use [`InsertWithOutput`](output.md) or a key you create yourself.
 - **Without a transaction, a failed copy can leave some of the rows in the table.** Every batch is sent on its own. Start a transaction around the copy. Informix and YDB then use the next copy type; on DB2, choose `MultipleRows` yourself.
 - **`ProviderSpecific` may skip constraints and triggers.** `CheckConstraints` and `FireTriggers` turn them on for SQL Server, SAP ASE, and Oracle with the Devart provider.
+- **`BulkCopyAsync` isn't always asynchronous.** With `ProviderSpecific` on DB2, DuckDB, Informix, Oracle and SAP ASE, the copy blocks the thread until it ends, because the provider has no asynchronous version.
 
 ### Column types on PostgreSQL
 
@@ -92,4 +93,5 @@ These are the ones used most. [BulkCopyOptions](xref:linq2db::LinqToDB.Data.Bulk
 | `jsonb` | `DataType = DataType.BinaryJson` |
 | `date` for a `DateTime` property | `DataType = DataType.Date` |
 | `time with time zone` | `DbType = "time with time zone"` |
+| `inet`, `cidr` for an `NpgsqlInet` property | `DbType = "inet"`, `DbType = "cidr"` |
 | `macaddr`, `macaddr8` | `DbType = "macaddr"`, `DbType = "macaddr8"` |

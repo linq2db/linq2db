@@ -34,7 +34,7 @@ For the next command only:
 
 [!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#next)]
 
-A [remote](https://github.com/linq2db/linq2db/tree/master/Examples/Remote) context has no command and no connection, so `ICommandInterceptor` and `IConnectionInterceptor` don't work there. Register them on the server.
+A [remote](https://github.com/linq2db/linq2db/tree/master/Examples/Remote) context has no command and no connection, so `ICommandInterceptor`, `IConnectionInterceptor` and `IExceptionInterceptor` don't work there. Register them on the server.
 
 ## Commands
 
