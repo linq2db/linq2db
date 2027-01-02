@@ -439,6 +439,25 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			return base.GetProviderTypeName(dataContext, parameter);
 		}
 
+		// for a (max) parameter the base method would print the length of its value
+		protected override void PrintParameterType(IDataContext dataContext, StringBuilder sb, DbParameter parameter)
+		{
+			if (parameter.Size == -1
+				&& DataProvider is SqlServerDataProvider provider
+				&& provider.TryGetProviderParameter(dataContext, parameter) is { } param
+				&& provider.Adapter.GetDbType(param) is SqlDbType.VarChar or SqlDbType.NVarChar or SqlDbType.VarBinary)
+			{
+				sb
+					.Append(GetProviderTypeName(dataContext, parameter))
+					.Append("(max) -- ")
+					.Append(parameter.DbType.ToString());
+
+				return;
+			}
+
+			base.PrintParameterType(dataContext, sb, parameter);
+		}
+
 		protected override void BuildTruncateTable(SqlTruncateTableStatement truncateTable)
 		{
 			if (truncateTable.ResetIdentity || truncateTable.Table!.IdentityFields.Count == 0)
