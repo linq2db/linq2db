@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Reflection;
 using LinqToDB.Linq;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -71,10 +73,35 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Rewrite a field-selector lambda <c>x =&gt; x.Col</c> so its body references the shared
 		/// <paramref name="entityParameter"/>. Two field selectors that referred to different source
 		/// parameters now produce structurally-equal expressions, so
-		/// <see cref="ExpressionEqualityComparer"/> can match them.
+		/// <see cref="ExpressionEqualityComparer"/> can match them. A conversion around the member access
+		/// (<c>x =&gt; (decimal?)x.Col</c>, <c>x =&gt; Sql.Property&lt;decimal?&gt;(x, "Col")</c>) is dropped.
 		/// </summary>
 		public static Expression Canonicalise(LambdaExpression fieldLambda, ParameterExpression entityParameter)
-			=> fieldLambda.GetBody(entityParameter);
+		{
+			var body = fieldLambda.GetBody(entityParameter);
+
+			while (TryUnwrapFieldSelector(body, out var inner))
+				body = inner;
+
+			return body;
+		}
+
+		/// <summary>
+		/// Removes one conversion or one <c>Sql.Alias</c> call, which an expression method wraps its expansion in, from
+		/// around the field that <paramref name="selector"/> names.
+		/// </summary>
+		public static bool TryUnwrapFieldSelector(Expression selector, [NotNullWhen(true)] out Expression? inner)
+		{
+			// Not UnwrapConvert: it keeps a conversion made by an operator (int to decimal).
+			inner = selector switch
+			{
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert => convert.Operand,
+				MethodCallExpression call when call.IsSameGenericMethod(Methods.LinqToDB.SqlExt.Alias)         => call.Arguments[0],
+				_                                                                                             => null,
+			};
+
+			return inner != null;
+		}
 
 		/// <summary>
 		/// True when <paramref name="call"/> is the entity-builder 3-arg shape
