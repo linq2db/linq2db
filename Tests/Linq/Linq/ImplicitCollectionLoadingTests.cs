@@ -42,6 +42,45 @@ namespace Tests.Linq
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains("LoadWith").IgnoreCase);
 		}
 
+		// A collection ending in DefaultIfEmpty is still loaded eagerly: DefaultIfEmpty runs over the loaded list.
+		// The guard throws while the query is built, before any provider step, so SQLite runs it without a server.
+		[Test]
+		public void Implicit_Select_DefaultIfEmptyCollection_Throws([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseImplicitCollectionLoading(ImplicitCollectionLoading.Throw));
+
+			var listed =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Ids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID)
+						.DefaultIfEmpty()
+						.ToList(),
+				};
+
+			var bare =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Ids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID)
+						.DefaultIfEmpty(-1),
+				};
+
+			Assert.That(
+				() => listed.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_ImplicitEagerLoadingNotAllowed));
+
+			Assert.That(
+				() => bare.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_ImplicitEagerLoadingNotAllowed));
+		}
+
 		[Test]
 		public void Implicit_OptionOff_NoThrow([IncludeDataSources(ProviderName.SQLiteMS)] string context)
 		{

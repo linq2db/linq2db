@@ -186,6 +186,19 @@ namespace LinqToDB.Internal.Linq.Builder
 				return _notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues) ?? throw new InvalidOperationException();
 			}
 
+			// An eager-loaded collection is read by its own query, also under the DefaultIfEmpty that HandleSubquery leaves for
+			// the client, so a missing row does not make it null. Under ForSetProjection HandleSubquery keeps DefaultIfEmpty in
+			// SQL, so one met there wraps a collection SQL could not build, and a missing row makes it null.
+			static bool IsLoadedCollection(Expression expr, ProjectFlags flags)
+			{
+				var unwrapped = expr.UnwrapConvert();
+
+				if (!flags.IsForSetProjection() && SequenceHelper.IsBclDefaultIfEmpty(unwrapped, out var defaultIfEmpty))
+					unwrapped = defaultIfEmpty.Arguments[0].UnwrapConvert();
+
+				return unwrapped is SqlEagerLoadExpression;
+			}
+
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
@@ -229,7 +242,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				expr = SequenceHelper.CorrectTrackingPath(Builder, expr, path);
 
 				if (!IsNullValidationDisabled
-					&& expr.UnwrapConvert() is not SqlEagerLoadExpression
+					&& !IsLoadedCollection(expr, flags)
 					&& !flags.IsAssociationRoot())
 				{
 					if (expr is SqlPlaceholderExpression placeholder)

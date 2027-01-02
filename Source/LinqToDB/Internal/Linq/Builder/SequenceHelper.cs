@@ -797,6 +797,23 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
+		/// Whether the expression is <c>Queryable.DefaultIfEmpty</c> or <c>Enumerable.DefaultIfEmpty</c>, with or without a
+		/// default value. A user method of that name marked <see cref="IsQueryableAttribute"/> is not one of them.
+		/// </summary>
+		public static bool IsBclDefaultIfEmpty(Expression expression, [NotNullWhen(true)] out MethodCallExpression? call)
+		{
+			if (expression is MethodCallExpression { Method: { Name: nameof(Enumerable.DefaultIfEmpty), DeclaringType: var declaringType } } methodCall
+				&& (declaringType == typeof(Queryable) || declaringType == typeof(Enumerable)))
+			{
+				call = methodCall;
+				return true;
+			}
+
+			call = null;
+			return false;
+		}
+
+		/// <summary>
 		/// Whether the expression projects a constructed object, seen through a <c>Convert</c> / <c>ConvertChecked</c>
 		/// chain carrying no conversion operator, or a <c>SqlAdjustTypeExpression</c>. A set operation unifies branch
 		/// projections of differing but assignable types by converting one of them, so a branch is a constructor with
