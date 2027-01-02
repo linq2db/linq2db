@@ -350,7 +350,8 @@ let InsertFromQueryFieldsThatDifferInCase (db : IDataContext) =
     withNamePartsRows db [ first ]
         (fun () ->
             let table = db.GetTable<FieldsThatDifferInCase>()
-            table.Insert(table, (fun (row: FieldsThatDifferInCase) -> { row with ID = row.ID + 1 })) |> ignore)
+            // without the filter Firebird 2.5 also reads the rows that it inserts, and never ends
+            table.Where(fun row -> row.ID = 1).Insert(table, (fun (row: FieldsThatDifferInCase) -> { row with ID = row.ID + 1 })) |> ignore)
         [ first; { first with ID = 2 } ]
 
 let private updateRecordInRecord (db : IDataContext) (assertSql : bool) (update : IQueryable<RecordInRecord> -> int) (title : string) =
