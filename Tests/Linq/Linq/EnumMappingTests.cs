@@ -2322,6 +2322,51 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		[Table]
+		sealed class NullableGenderRow
+		{
+			[Column] public int Id { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 1)]
+			public Gender? Gender { get; set; }
+		}
+
+		// SQLite only: providers without a boolean type write the comparison as CASE WHEN ... THEN 1 ELSE 0 END, which loses UNKNOWN.
+		[Test]
+		public void NullableEnumColumnComparisonAsConditionalResult(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(
+			[
+				new NullableGenderRow { Id = 1, Gender = Gender.Male },
+				new NullableGenderRow { Id = 2, Gender = Gender.Female },
+				new NullableGenderRow { Id = 3 },
+			]);
+
+			var gender = Gender.Female;
+
+			// NULL = 'F' is UNKNOWN for row 3, and both forms keep it.
+			tb
+				.Where(r => !(r.Id > 0 ? r.Gender == gender : false))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			tb
+				.Where(r => (r.Id > 0 ? r.Gender == gender : false) == false)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			tb
+				.Where(r => !(r.Id > 0 ? r.Gender == Gender.Female : false))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
 		enum ByteMappedToStringEnum : byte
 		{
 			[MapValue("A")] A = 1,
