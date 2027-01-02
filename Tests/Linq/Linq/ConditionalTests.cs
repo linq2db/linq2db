@@ -727,10 +727,355 @@ namespace Tests.Linq
 			inList.ShouldBe([1, 2, 3, 4]);
 
 			// In a CASE condition UNKNOWN is FALSE again, so the comparison there still folds.
-			db.Parent
+			var sql = db.Parent
 				.Where(p => !(p.ParentID > 0 ? ((p.ParentID % 2 == 0 ? 2 : (int?)null) == value ? 5 : 6) == p.Value1 : false))
-				.ToSqlQuery().Sql
-				.ShouldNotContain("NULL");
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("NULL");
+		}
+
+		[Table]
+		sealed class NullableBoolEntity
+		{
+			[PrimaryKey]          public int     Id    { get; set; }
+			[Column]              public bool?   Value { get; set; }
+			[Column(Length = 10)] public string? Text  { get; set; }
+
+			public static readonly NullableBoolEntity[] Data =
+			[
+				new() { Id = 1, Value = false, Text = "cat" },
+				new() { Id = 2, Value = true,  Text = "dog" },
+				new() { Id = 3, Value = false, Text = "cat" },
+				new() { Id = 4, Value = false, Text = null },
+				new() { Id = 5, Value = null,  Text = "dog" },
+				new() { Id = 6, Value = null,  Text = null },
+				new() { Id = 7, Value = null,  Text = "cow" },
+			];
+		}
+
+		// SQLite only: providers without a boolean type write the comparison as CASE WHEN ... THEN 1 ELSE 0 END, which loses UNKNOWN.
+		[Test]
+		public void ComparisonWithNullResultAsPredicateOperand(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var table = db.CreateLocalTable(NullableBoolEntity.Data);
+
+			db.InlineParameters = true;
+
+			var value = 2;
+
+			// The comparison is FALSE for 1-4, TRUE for 6 and UNKNOWN for 5 and 7.
+			var inSubquery = table
+				.Where(r => table.Where(x => x.Id == 1).Select(x => x.Value).Contains(r.Id > 4 ? (r.Id % 2 == 0 ? 2 : (int?)null) == value : false))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			inSubquery.ShouldBe([1, 2, 3, 4]);
+
+			var notInSubquery = table
+				.Where(r => !table.Where(x => x.Id == 2).Select(x => x.Value).Contains(r.Id > 4 ? (r.Id % 2 == 0 ? 2 : (int?)null) == value : false))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			notInSubquery.ShouldBe([1, 2, 3, 4]);
+
+			var distinct = table
+				.Where(r => ((bool?)(r.Id > 4 ? (r.Id % 2 == 0 ? 2 : (int?)null) == value : false)).IsDistinctFrom(r.Value))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			distinct.ShouldBe([2, 6]);
+
+			var notDistinct = table
+				.Where(r => ((bool?)(r.Id > 4 ? (r.Id % 2 == 0 ? 2 : (int?)null) == value : false)).IsNotDistinctFrom(r.Value))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			notDistinct.ShouldBe([1, 3, 4, 5, 7]);
+		}
+
+		[Test]
+		public void ConditionalNullResultNotEqualToFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// NULL != false is true.
+			var notEqual = db.Parent
+				.Where(p => (p.ParentID > 2 ? (bool?)null : true) != false);
+
+			AssertQuery(notEqual);
+
+			var negated = db.Parent
+				.Where(p => !((p.ParentID > 2 ? (bool?)null : p.ParentID > 1) == false));
+
+			AssertQuery(negated);
+
+			var constantFirst = db.Parent
+				.Where(p => false != (p.ParentID > 2 ? (bool?)null : p.ParentID > 1));
+
+			AssertQuery(constantFirst);
+
+			var multiBranch = db.Parent
+				.Where(p => (p.ParentID > 4 ? (bool?)null : p.ParentID > 2 ? true : false) != false);
+
+			AssertQuery(multiBranch);
+
+			var insideNot = db.Parent
+				.Where(p => !((p.ParentID > 4 ? (bool?)null : p.ParentID > 2) != false && p.ParentID != 6));
+
+			AssertQuery(insideNot);
+		}
+
+		// A Sybase bit column can't hold NULL.
+		[Test]
+		public void ConditionalNullableColumnResultNotEqualToFalse([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolEntity.Data);
+
+			var notEqualToFalse = table
+				.Where(r => (r.Id > 2 ? r.Value : true) != false);
+
+			AssertQuery(notEqualToFalse);
+
+			var notEqualToTrue = table
+				.Where(r => (r.Id > 2 ? r.Value : true) != true);
+
+			AssertQuery(notEqualToTrue);
+
+			// Unlike a comparison, the negated column is NULL in C# too.
+			var negatedColumn = table
+				.Where(r => (r.Id > 2 ? !r.Value : r.Value) != false);
+
+			AssertQuery(negatedColumn);
+
+			var negatedColumnOrNull = table
+				.Where(r => (r.Id > 5 ? (bool?)null : !r.Value) != false);
+
+			AssertQuery(negatedColumnOrNull);
+		}
+
+		[Test]
+		public void CaseWithComparisonResultNotEqualToFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var value = 1;
+
+			// The comparison is false for a NULL Value1, which != false must tell from the NULL result.
+			var query = db.Parent
+				.Where(p => (p.ParentID <= 4 ? (p.Value1 > 4 ? 1 : p.Value1 > 2 ? 2 : 3) == value : p.ParentID > 5 ? (bool?)null : true) != false);
+
+			AssertQuery(query);
+		}
+
+		[Table]
+		sealed class NullableTextEntity
+		{
+			[PrimaryKey]          public int     Id   { get; set; }
+			[Column(Length = 10)] public string? Text { get; set; }
+
+			public static readonly NullableTextEntity[] Data =
+			[
+				new() { Id = 1, Text = null },
+				new() { Id = 2, Text = "cat" },
+				new() { Id = 3, Text = "dog" },
+				new() { Id = 4, Text = null },
+				new() { Id = 5, Text = "cat" },
+				new() { Id = 6, Text = null },
+				new() { Id = 7, Text = "cow" },
+			];
+		}
+
+		[Test]
+		public void ConditionalWithUnknownResultNotEqualToFalse([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableTextEntity.Data);
+
+			// Only the NULL result differs from false, not the UNKNOWN that StartsWith gives for a NULL text.
+			var query = table
+				.Where(r => (r.Id > 5 ? (bool?)null : r.Text!.StartsWith("c")) != false)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			query.ShouldBe([2, 5, 6, 7]);
+
+			var multiBranch = table
+				.Where(r => (r.Id > 5 ? (bool?)null : r.Id > 3 ? true : r.Text!.StartsWith("c")) != false)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			multiBranch.ShouldBe([2, 4, 5, 6, 7]);
+		}
+
+		[Test]
+		public void ConditionalOverNotEqualToTrue([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableTextEntity.Data);
+
+			// StartsWith is UNKNOWN for a NULL text, so != true is true for it.
+			var notEqual = table
+				.Where(r => ((r.Id == 1 ? true : r.Text!.StartsWith("c")) != true ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			notEqual.ShouldBe([1, 2, 5, 7]);
+
+			var underNot = table
+				.Where(r => (!((r.Id == 1 ? true : r.Text!.StartsWith("c")) == true && r.Id > 0) ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			underNot.ShouldBe([1, 2, 5, 7]);
+		}
+
+		// SQLite and DuckDB only: other providers write a boolean result differently, and some lose its UNKNOWN.
+		[Test]
+		public void ConditionalOverUnknownResult([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableTextEntity.Data);
+
+			var negatedResult = table
+				.Where(r => ((r.Id != 1 ? !r.Text!.StartsWith("c") : false) ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			negatedResult.ShouldBe([1, 2, 5, 7]);
+
+			var negatedResultNotEqual = table
+				.Where(r => ((r.Id != 1 ? !r.Text!.StartsWith("c") : false) != true ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			negatedResultNotEqual.ShouldBe([3, 4, 6]);
+
+			// Here the UNKNOWN stands for false, so the CASE has to stay.
+			var equal = table
+				.Where(r => ((r.Id == 1 ? true : r.Text!.StartsWith("c")) == true ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			equal.ShouldBe([3, 4, 6]);
+		}
+
+		// The SQL shape doesn't depend on the provider, so SQLite stands for all.
+		[Test]
+		public void ConditionalOverKnownConditionFolds(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var guarded = db.Parent
+				.Where(p => (p.Value1 != null && !(p.Value1 > 2) ? 1 : 2) == 1);
+
+			AssertQuery(guarded);
+
+			var guardedSql = guarded.ToSqlQuery().Sql;
+			guardedSql.ShouldNotContain("CASE");
+
+			var exists = db.Parent
+				.Where(p => (db.Child.Any(c => c.ParentID == p.ParentID && !(p.Value1 > 2)) ? 1 : 2) == 1);
+
+			var existsSql = exists.ToSqlQuery().Sql;
+			existsSql.ShouldNotContain("CASE");
+
+			// Without the check the condition is UNKNOWN for a NULL Value1.
+			var unguarded = db.Parent
+				.Where(p => (!(p.Value1 > 2) ? 1 : 2) == 2)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			unguarded.ShouldContain(2);
+		}
+
+		// The SQL shape doesn't depend on the provider, so SQLite stands for all.
+		[Test]
+		public void ConditionalOverNullableResultNotEqualToTrueFolds([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolEntity.Data);
+
+			// != true is true for the UNKNOWN of StartsWith, so the outer conditional isn't needed.
+			var query = table
+				.Where(r => ((r.Id < 3 ? r.Value : r.Text!.StartsWith("c")) != true ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.OrderBy(id => id);
+
+			var ids = query.ToArray();
+			ids.ShouldBe([2, 3, 7]);
+
+			var sql = query.ToSqlQuery().Sql;
+			var branches = sql.Split("THEN").Length - 1;
+			branches.ShouldBe(1);
+		}
+
+		[Test]
+		public void CaseOverNullableEqualityConditionEqual([DataSources] string context, [Values(1, 2, 3)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.Value1 == 5 ? 1 : p.Value1 == 3 ? 2 : 3) == value);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ValueNotGreaterThanConditionalNullResult([DataSources] string context, [Values(4, 5, 6)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => !(value <= (p.ParentID > 3 ? (int?)null : 5)));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CaseWithNullResultNotEqualNullParameter([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSqlExceptParameters));
+
+			db.InlineParameters = true;
+
+			int? value = null;
+
+			// LikeSqlExceptParameters compares with a NULL parameter as IS NOT NULL.
+			var query = db.Parent
+				.Where(p => (p.ParentID > 4 ? 1 : p.ParentID > 2 ? (int?)null : 3) != value);
+
+			AssertQuery(query);
+
+			// No result is NULL, so every row matches.
+			var withoutNullResult = db.Parent
+				.Where(p => (p.ParentID > 4 ? 1 : p.ParentID > 2 ? 2 : 3) != value);
+
+			AssertQuery(withoutNullResult);
 		}
 
 		// A CASE condition takes UNKNOWN as FALSE, so the parent with a NULL Value1 gets 0.
