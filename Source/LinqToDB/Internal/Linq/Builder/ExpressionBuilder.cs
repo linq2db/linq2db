@@ -171,6 +171,15 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
+		/// Whether <paramref name="operand"/>, an argument of a function whose result is compared, holds the stored values of the
+		/// column below <paramref name="written"/>, a cast to a registered enum. A selected result is converted back by the reader.
+		/// </summary>
+		public bool IsComparedStoredEnumArgument(Expression written, SqlPlaceholderExpression operand)
+		{
+			return _buildVisitor.IsBuildingForKeys && _buildVisitor.IsStoredEnumArgument(written, operand);
+		}
+
+		/// <summary>
 		/// Remove captured OrderBy entries matching <paramref name="shouldRemove"/>. Used by
 		/// <see cref="DistinctBuilder"/> to drop entries that don't survive a <c>Distinct</c>
 		/// projection, so downstream eager-load strategies don't try to use them.

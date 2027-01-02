@@ -750,6 +750,25 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region Build Mapper
 
+		// The type a column's value is read as, before the mapping schema converts it to the type it is wanted in.
+		public Type GetReadValueType(ISqlExpression sql, Type type, bool canBeNull)
+		{
+			var valueType = QueryHelper.GetDbDataType(sql, MappingSchema).SystemType;
+
+			if (canBeNull && valueType != type && !valueType.IsNullableOrReferenceType)
+			{
+				valueType = valueType.AsNullable();
+			}
+
+			if (type != valueType && valueType.IsNullableType && type == valueType.UnwrapNullableType())
+			{
+				// let ConvertFromDataReaderExpression handle default value
+				valueType = type;
+			}
+
+			return valueType;
+		}
+
 		public Expression ToReadExpression(
 			ExpressionGenerator expressionGenerator,
 			NullabilityContext  nullability,
@@ -807,22 +826,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						throw new InvalidOperationException();
 
 					var columnDescriptor = QueryHelper.GetColumnDescriptor(placeholder.Sql);
-					var sqlType          = QueryHelper.GetDbDataType(placeholder.Sql, MappingSchema);
-
-					var valueType = sqlType.SystemType;
-
-					var canBeNull = nullability.CanBeNull(placeholder.Sql) || placeholder.Type.IsNullableType;
-
-					if (canBeNull && valueType != placeholder.Type && !valueType.IsNullableOrReferenceType)
-					{
-						valueType = valueType.AsNullable();
-					}
-
-					if (placeholder.Type != valueType && valueType.IsNullableType && placeholder.Type == valueType.UnwrapNullableType())
-					{
-						// let ConvertFromDataReaderExpression handle default value
-						valueType = placeholder.Type;
-					}
+					var canBeNull        = nullability.CanBeNull(placeholder.Sql) || placeholder.Type.IsNullableType;
+					var valueType        = GetReadValueType(placeholder.Sql, placeholder.Type, canBeNull);
 
 					var readerExpression = (Expression)new ConvertFromDataReaderExpression(valueType, placeholder.Index.Value,
 						columnDescriptor?.ValueConverter, Expression.Property(QueryRunnerParam, QueryRunner.DataContextInfo), DataReaderParam, canBeNull);

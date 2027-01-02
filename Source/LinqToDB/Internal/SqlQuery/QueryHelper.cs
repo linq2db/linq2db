@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Diagnostics.CodeAnalysis;
@@ -281,6 +282,82 @@ namespace LinqToDB.Internal.SqlQuery
 				return read;
 
 			return GetColumnDescriptorForTyping(expr) is { ValueConverter: null, DurationUnit: null } typing ? typing : null;
+		}
+
+		// The enum's own conversion to DataParameter, asked as a column-less value of it is stored: typed by its own DbDataType,
+		// for the database, for E and E?.
+		internal static bool HasDataParameterConverter(MappingSchema mappingSchema, Type enumType)
+		{
+			foreach (var type in new[] { enumType, enumType.MakeNullable() })
+			{
+				var dbType = mappingSchema.GetDbDataType(type);
+
+				if (mappingSchema.GetConvertExpression(dbType, dbType.WithSystemType(typeof(LinqToDB.Data.DataParameter)), false, false, ConversionType.ToDatabase) != null)
+					return true;
+			}
+
+			return false;
+		}
+
+		// S and S? have different schema defaults, so a value of S? is written by its number beside a column that holds names, or by its
+		// name beside one that holds numbers. A value converter or a DataParameter converter still writes S? in the column's terms.
+		internal static bool WritesNullableEnumDifferently(MappingSchema mappingSchema, ColumnDescriptor descriptor, Type sourceEnum)
+		{
+			if (descriptor.ValueConverter != null || HasDataParameterConverter(mappingSchema, sourceEnum))
+				return false;
+
+			var nullableDefault = LinqToDB.Common.Converter.GetDefaultMappingFromEnumType(mappingSchema, sourceEnum.MakeNullable())?.UnwrapNullableType();
+
+			return LinqToDB.Common.Converter.GetDefaultMappingFromEnumType(mappingSchema, sourceEnum)?.UnwrapNullableType() != nullableDefault
+				&& !(nullableDefault is { IsNumberType: true } && StoresEnumNumbers(descriptor, sourceEnum));
+		}
+
+		static readonly ConditionalWeakTable<ColumnDescriptor, ConcurrentDictionary<Type, bool>> _storesEnumNumbers = new();
+
+		// A column of the enum stores each member's own number unchanged. Asked of the column's own conversion to the database,
+		// the one a value compared with it goes through: map values, defaults, converters (typed, ToDatabase, nullable), a value
+		// converter and a DataParameter converter all show in what it produces.
+		internal static bool StoresEnumNumbers(ColumnDescriptor descriptor, Type sourceEnum)
+		{
+			// The enum can be another column's, so it is part of the key.
+			return _storesEnumNumbers
+				.GetValue(descriptor, static _ => new ())
+				.GetOrAdd(sourceEnum, static (type, d) => ConvertsToEnumNumbers(d, type), descriptor);
+		}
+
+		static bool ConvertsToEnumNumbers(ColumnDescriptor descriptor, Type sourceEnum)
+		{
+			try
+			{
+				var value     = System.Linq.Expressions.Expression.Parameter(typeof(object), "value");
+				var member    = System.Linq.Expressions.Expression.Convert(value, descriptor.MemberType);
+				var converted = descriptor.ApplyConversions(member, descriptor.GetDbDataType(true), true);
+				var toStored  = LinqToDB.Common.Compilation.CompileExpression(
+					System.Linq.Expressions.Expression.Lambda<Func<object, object?>>(System.Linq.Expressions.Expression.Convert(converted, typeof(object)), value));
+
+				foreach (var field in Enum.GetValues(sourceEnum))
+				{
+					var stored = toStored(field);
+
+					if (stored is LinqToDB.Data.DataParameter parameter)
+						stored = parameter.Value;
+
+					if (stored == null
+						|| stored is Enum
+						|| !stored.GetType().IsNumberType
+						|| Convert.ToDecimal(stored, CultureInfo.InvariantCulture) != Convert.ToDecimal(field, CultureInfo.InvariantCulture))
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}
+			catch (Exception)
+			{
+				// A conversion that cannot run on a bare member stores something other than its number.
+				return false;
+			}
 		}
 
 		/// <summary>

@@ -249,6 +249,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					var updateType = true;
 
+					// Set when a value of a registered enum is cast to the column's enum below.
+					var castFromRegistered = false;
+
+					// Behind Distinct or Concat the column is the projected member: a value of S cast to its registered enum E keeps S's value and type.
+					var keepsSourceTerms = false;
+
 					if (valueType != columnDescriptor.MemberType)
 					{
 						var memberType = columnDescriptor.MemberType;
@@ -285,14 +291,36 @@ namespace LinqToDB.Internal.Linq.Builder
 								}
 							}
 
-							if (providerValueGetter.Type.IsNullableType && providerValueGetter.Type.UnwrapNullableType() != memberType)
+							keepsSourceTerms = providerValueGetter.Type.IsEnum
+								&& providerValueGetter.Type == Converter.GetDefaultMappingFromEnumType(mappingSchema, memberType.UnwrapNullableType())?.UnwrapNullableType();
+
+							if ((providerValueGetter.Type.IsNullableType && providerValueGetter.Type.UnwrapNullableType() != memberType)
+								|| (!keepsSourceTerms && providerValueGetter.Type.IsEnum && memberType.UnwrapNullableType().IsEnum && providerValueGetter.Type != memberType.UnwrapNullableType()))
 							{
 								var toType = !memberType.IsNullableOrReferenceType
 									? memberType.MakeNullable()
 									: memberType;
 
-								var convertLambda   = MappingSchema.GenerateSafeConvert(providerValueGetter.Type, toType);
-								providerValueGetter = InternalExtensions.ApplyLambdaToExpression(convertLambda, providerValueGetter);
+								// An enum registered onto the column's enum takes C#'s numeric cast, refusing a value the column's enum cannot hold.
+								// A value that cannot be null stays non-nullable: cast to S?, an enum stored by name through a schema default was written as its number.
+								if (providerValueGetter.Type.UnwrapNullableType() is { IsEnum: true } fromEnum
+									&& toType.UnwrapNullableType() is { IsEnum: true } toEnum
+									&& fromEnum != toEnum
+									&& Converter.GetDefaultMappingFromEnumType(mappingSchema, fromEnum)?.UnwrapNullableType() == toEnum)
+								{
+									providerValueGetter = !providerValueGetter.Type.IsNullableType && !memberType.IsNullableType
+										? Expression.Call(ExpressionBuildVisitor.CastEnumMethod.MakeGenericMethod(fromEnum, toEnum), providerValueGetter)
+										: Expression.Call(
+											ExpressionBuildVisitor.CastNullableEnumMethod.MakeGenericMethod(fromEnum, toEnum),
+											providerValueGetter.Type.IsNullableType ? providerValueGetter : Expression.Convert(providerValueGetter, fromEnum.MakeNullable()));
+
+									castFromRegistered = true;
+								}
+								else
+								{
+									var convertLambda   = MappingSchema.GenerateSafeConvert(providerValueGetter.Type, toType);
+									providerValueGetter = InternalExtensions.ApplyLambdaToExpression(convertLambda, providerValueGetter);
+								}
 							}
 						}
 					}
@@ -306,6 +334,18 @@ namespace LinqToDB.Internal.Linq.Builder
 						var newType = mappingSchema.GetDbDataType(paramType);
 						if (!newType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
 							paramDataType = newType;
+						else if (keepsSourceTerms)
+							paramDataType = mappingSchema.GetUnderlyingDataType(paramType, out _).Type.WithSystemType(paramType);
+					}
+
+					// A registered E? cast to S? beside a non-nullable S column, where S? is not written as that column is. Refused, as master does.
+					if (!columnDescriptor.MemberType.IsNullableType
+						&& providerValueGetter.Type.IsNullableType
+						&& providerValueGetter.Type.UnwrapNullableType() is { IsEnum: true } storedEnum
+						&& QueryHelper.WritesNullableEnumDifferently(mappingSchema, columnDescriptor, storedEnum)
+						&& (castFromRegistered || paramExpression.Find(static e => e is MethodCallExpression { Method.IsGenericMethod: true } call && call.Method.GetGenericMethodDefinition() == ExpressionBuildVisitor.CastNullableEnumMethod.GetGenericMethodDefinition()) != null))
+					{
+						return null;
 					}
 
 					providerValueGetter = columnDescriptor.ApplyConversions(providerValueGetter, paramDataType, true);

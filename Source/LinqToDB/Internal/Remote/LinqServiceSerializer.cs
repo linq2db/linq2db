@@ -829,6 +829,10 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							var rows  = table.BuildRows(evaluationContext);
 							EnumerableData.Add(table, rows);
 
+							foreach (var field in table.Fields)
+								if (field.ColumnDescriptor is { } column)
+									GetType(column.EntityDescriptor.ObjectType);
+
 							foreach (var row in rows)
 							foreach (var item in row)
 							{
@@ -1765,6 +1769,20 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							Append(rows.Count);
 							foreach (var row in rows)
 								Append(row);
+
+							// The fields written in a column's terms (EnumerableContext) are read through that column on the server too.
+							// Keyed by index, so a table's fields carry nothing.
+							Append(elem.Fields.Count(static f => f.ColumnDescriptor != null));
+
+							for (var i = 0; i < elem.Fields.Count; i++)
+							{
+								if (elem.Fields[i].ColumnDescriptor is { } column)
+								{
+									Append(i);
+									Append(column.EntityDescriptor.ObjectType);
+									Append(column.MemberName);
+								}
+							}
 
 							break;
 						}
@@ -3106,6 +3124,25 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 							for (var i = 0; i < rowsCount; i++)
 								rows.Add(ReadList<ISqlExpression>()!);
+
+							var described = ReadInt();
+
+							for (var i = 0; i < described; i++)
+							{
+								var index  = ReadInt();
+								var entity = ReadType();
+								var member = ReadString()!;
+
+								if (entity == null)
+									throw new LinqToDBException($"Column '{member}', which a VALUES table is read through, names no entity type.");
+
+								if (index < 0 || index >= fields.Length)
+									throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Column '{member}' of '{entity.FullName}', which a VALUES table is read through, names field {index} of {fields.Length}."));
+
+								// Only a member the client found in its entity descriptor is written: one this schema does not know is a mismatch.
+								fields[index].ColumnDescriptor = _contextSchema.GetEntityDescriptor(entity, _options.ConnectionOptions.OnEntityDescriptorCreated)[member]
+									?? throw new LinqToDBException($"Column '{member}' of '{entity.FullName}', which a VALUES table is read through, is not mapped on the server.");
+							}
 
 							obj = new SqlValuesTable(fields, rows);
 
