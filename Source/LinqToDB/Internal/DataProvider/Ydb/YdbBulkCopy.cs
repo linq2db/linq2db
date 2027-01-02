@@ -137,14 +137,14 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var columns     = ed.Columns.Where(c => !c.SkipOnInsert || (options.BulkCopyOptions.KeepIdentity == true && c.IsIdentity)).ToList();
 			var command     = dataConnection.GetOrCreateCommand();
 
-			// table name shouldn't be escaped
+			// table name shouldn't be escaped; YdbSqlBuilder puts the database between slashes itself: /local/table
 			var tableName   = GetTableName(sqlBuilder, options.BulkCopyOptions, table, escaped: false, defaultDatabaseName: dbConnection.Database.Trim('/'));
 			var fields      = columns.Select(column => column.ColumnName).ToArray();
 
 			var batchSize   = options.BulkCopyOptions.MaxBatchSize ?? 10_000;
 
-			// Ydb.Sdk adds the connection's database to a path that doesn't start with it,
-			// and compares it as written in the connection string: with or without the leading slash
+			// Ydb.Sdk adds the connection's database to a path that doesn't start with it as written
+			// in the connection string, so for "Database=local" the builder's leading slash has to go
 			var path        = dbConnection.Database.StartsWith('/') ? tableName : tableName.Substring(1);
 
 			var rd = createDataReader(columns);
