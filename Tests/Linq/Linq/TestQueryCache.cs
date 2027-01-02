@@ -649,5 +649,133 @@ namespace Tests.Linq
 				.GetCacheMissCount()
 				.ShouldBe(missCount);
 		}
+
+		[Table]
+		sealed class ShapeRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Group { get; set; }
+
+			// one row in group 1, two in group 2, ...: a shape built for group n returns n rows
+			public static ShapeRow[] Data(int groups)
+			{
+				return Enumerable.Range(1, groups)
+					.SelectMany(g => Enumerable.Range(0, g).Select(_ => g))
+					.Select((g, i) => new ShapeRow { Id = i + 1, Group = g })
+					.ToArray();
+			}
+		}
+
+		// More shapes than a bucket of the query cache compares in full.
+		const int ShapeCount = 24;
+
+		// Each shape inlines its own constant into the SQL, so the shapes are separate cached queries that share their
+		// method chain; the second pass must find every one of them.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6297")]
+		[QueryCacheTest]
+		public void ShapesDifferingInInlinedConstantsKeepTheirEntries([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ShapeRow.Data(ShapeCount));
+
+			var row     = Expression.Parameter(typeof(ShapeRow), "r");
+			var filters = Enumerable.Range(1, ShapeCount)
+				.Select(g => Expression.Lambda<Func<ShapeRow, bool>>(
+					Expression.Equal(Expression.Property(row, nameof(ShapeRow.Group)), Expression.Constant(g)), row))
+				.ToArray();
+
+			t.ClearCache();
+
+			var start = t.GetCacheMissCount();
+
+			for (var pass = 1; pass <= 2; pass++)
+			{
+				for (var g = 1; g <= ShapeCount; g++)
+				{
+					t.Where(filters[g - 1])
+						.ToArray()
+						.Length
+						.ShouldBe(g);
+				}
+
+				(t.GetCacheMissCount() - start)
+					.ShouldBe(ShapeCount, $"pass {pass}");
+			}
+		}
+
+		// The bucket key follows the source chain of a query, which a root db.Select has none of: every root db.Select of one
+		// result type shares one bucket, where only the selector tells the queries apart.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6297")]
+		[QueryCacheTest]
+		public void RootSelectShapesKeepTheirEntries([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ShapeRow.Data(ShapeCount));
+
+			var row       = Expression.Parameter(typeof(ShapeRow), "r");
+			var selectors = Enumerable.Range(1, ShapeCount)
+				.Select(g => Expression.Lambda<Func<long>>(
+					Expression.Call(
+						typeof(Queryable), nameof(Queryable.LongCount), [typeof(ShapeRow)],
+						t.Expression,
+						Expression.Quote(Expression.Lambda<Func<ShapeRow, bool>>(
+							Expression.Equal(Expression.Property(row, nameof(ShapeRow.Group)), Expression.Constant(g)), row)))))
+				.ToArray();
+
+			// db.Select<long> queries count their misses with every other query of long
+			var probe = t.Select(r => (long)r.Id);
+
+			probe.ClearCache();
+
+			var start = probe.GetCacheMissCount();
+
+			for (var pass = 1; pass <= 2; pass++)
+			{
+				for (var g = 1; g <= ShapeCount; g++)
+				{
+					db.Select(selectors[g - 1])
+						.ShouldBe(g);
+				}
+
+				(probe.GetCacheMissCount() - start)
+					.ShouldBe(ShapeCount, $"pass {pass}");
+			}
+		}
+
+		// The captured value of a shape is still a parameter: one cached query serves every value, also when more shapes
+		// share its bucket.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6297")]
+		[QueryCacheTest]
+		public void ParameterValuesShareOneEntryBesideManyShapes([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ShapeRow.Data(ShapeCount));
+
+			var row     = Expression.Parameter(typeof(ShapeRow), "r");
+			var filters = Enumerable.Range(1, ShapeCount)
+				.Select(g => Expression.Lambda<Func<ShapeRow, bool>>(
+					Expression.Equal(Expression.Property(row, nameof(ShapeRow.Group)), Expression.Constant(g)), row))
+				.ToArray();
+
+			t.ClearCache();
+
+			foreach (var filter in filters)
+				_ = t
+					.Where(filter)
+					.ToArray();
+
+			var start = t.GetCacheMissCount();
+
+			for (var g = 1; g <= ShapeCount; g++)
+			{
+				t.Where(r => r.Group == g)
+					.ToArray()
+					.Length
+					.ShouldBe(g);
+			}
+
+			(t.GetCacheMissCount() - start)
+				.ShouldBe(1);
+		}
 	}
 }

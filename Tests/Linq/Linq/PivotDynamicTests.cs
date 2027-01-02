@@ -4393,5 +4393,62 @@ namespace Tests.Linq
 
 			return count;
 		}
+
+		/// <summary>
+		/// The value set decides the cells, so every set is its own cached query, and all of them share one method chain;
+		/// with more sets than a bucket of the query cache compares in full, the second pass must still find every one.
+		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6297")]
+		[QueryCacheTest]
+		public void ManyValueSetsKeepTheirCachedQueries([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(Sales.Data);
+
+			// one set per shape, kept: the sets differ in content, not only in identity; one more than the 16 queries a
+			// bucket compares in full, as every set is a costly build
+			var sets = Enumerable.Range(0, 17)
+				.Select(i => new[] { 2000, 2010, 3000 + i })
+				.ToArray();
+
+			IQueryable<SalesDto> Build(int[] years)
+			{
+				return t
+					.GroupBy(x => x.Category)
+					.Select(g => new SalesDto
+					{
+						Category = g.Key,
+						Cells    = g
+							.Pivot(x => x.Year, years)
+							.Cell(rows => rows.Sum(x => x.Amount), Year)
+							.AsDictionary(),
+					});
+			}
+
+			var probe = Build(sets[0]);
+
+			probe.ClearCache();
+
+			var start = probe.GetCacheMissCount();
+
+			for (var pass = 1; pass <= 2; pass++)
+			{
+				foreach (var years in sets)
+				{
+					var rows = Build(years)
+						.ToList();
+
+					rows.Count.ShouldBe(2);
+					rows
+						.Sum(r => (decimal?)r.Cells[Year(2000)])
+						.ShouldBe(15m);
+					rows.ShouldAllBe(r => r.Cells[Year(years[2])] == null);
+				}
+
+				(probe.GetCacheMissCount() - start)
+					.ShouldBe(sets.Length, $"pass {pass}");
+			}
+		}
 	}
 }
