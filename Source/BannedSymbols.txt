@@ -312,6 +312,19 @@ M:System.Data.Common.DbCommand.DisposeAsync; use IDataProvider.DisposeCommandAsy
 M:System.ComponentModel.Component.Dispose; use IDataProvider.DisposeCommand
 M:AdoAsyncDispose.DisposeAsync(System.Data.Common.DbCommand); use IDataProvider.DisposeCommandAsync
 
+# issue 6051 (no link: the analyzer cuts a line at the double slash, so a second link line is reported as a duplicate, RS0031)
+# the x86 .NET Framework JIT faults on these constants and compares when the host unmasks FP exceptions
+F:System.Double.NaN; Use FloatingPointHelper.DoubleNaN
+F:System.Double.PositiveInfinity; Use FloatingPointHelper.DoublePositiveInfinity or IsPositiveInfinity
+F:System.Double.NegativeInfinity; Use FloatingPointHelper.DoubleNegativeInfinity or IsNegativeInfinity
+F:System.Single.NaN; Use FloatingPointHelper.SingleNaN
+F:System.Single.PositiveInfinity; Use FloatingPointHelper.SinglePositiveInfinity or IsPositiveInfinity
+F:System.Single.NegativeInfinity; Use FloatingPointHelper.SingleNegativeInfinity or IsNegativeInfinity
+M:System.Double.IsPositiveInfinity(System.Double); Use FloatingPointHelper.IsPositiveInfinity
+M:System.Double.IsNegativeInfinity(System.Double); Use FloatingPointHelper.IsNegativeInfinity
+M:System.Single.IsPositiveInfinity(System.Single); Use FloatingPointHelper.IsPositiveInfinity
+M:System.Single.IsNegativeInfinity(System.Single); Use FloatingPointHelper.IsNegativeInfinity
+
 # https://github.com/linq2db/linq2db/issues/5188
 # avoid calls to CurrentCulture IndexOf overloads
 M:System.String.IndexOf(System.String,System.Int32,System.Int32); Use overload with char parameter or specify StringComparison
