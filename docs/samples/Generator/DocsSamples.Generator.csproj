@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<RootNamespace>DocsSamples.Generator</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="ClickHouse.Driver" />
+		<PackageReference Include="DuckDB.NET.Data.Full" />
+		<PackageReference Include="FirebirdSql.Data.FirebirdClient" />
+		<PackageReference Include="Microsoft.Data.SqlClient" />
+		<PackageReference Include="Microsoft.Data.Sqlite" />
+		<!--the native library of Microsoft.Data.Sqlite; explicit because transitive pinning is off-->
+		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
+		<PackageReference Include="MySqlConnector" />
+		<PackageReference Include="Npgsql" />
+		<PackageReference Include="Oracle.ManagedDataAccess.Core" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="../CSharp/DocsSamples.CSharp.csproj" />
+		<ProjectReference Include="../FSharp/DocsSamples.FSharp.fsproj" />
+	</ItemGroup>
+</Project>

@@ -318,6 +318,8 @@
 			// `Applies to` on EF Core pages lists EF Core versions without their frameworks
 			"_disableApiAppliesToFrameworks": true,
 			"_enableApiImplementingTypes": true,
+			// databases of the samples that name none, in the order of the picker, see docs/README.md
+			"_sampleDatabases": [ "sqlserver", "postgresql", "mysql", "oracle", "sqlite" ],
 			"_gitContribute": {
 				"repo": "https://github.com/linq2db/linq2db",
 				"branch": "master"
