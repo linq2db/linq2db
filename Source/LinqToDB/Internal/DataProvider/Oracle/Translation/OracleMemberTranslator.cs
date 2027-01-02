@@ -421,6 +421,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Trunc", value, factory.Value(0));
+			}
 		}
 
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)

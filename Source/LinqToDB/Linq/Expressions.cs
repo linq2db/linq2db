@@ -810,8 +810,6 @@ namespace LinqToDB.Linq
 					{ M(() => Sql.Log  ((double)0,0)), N(() => L<double?,double?,double?>((m,n) => (double?)Sql.Log((decimal)m!,(decimal)n!)!.Value)) },
 					{ M(() => Sql.Sinh (0)          ), N(() => L<double?,double?>        (v     => (Sql.Exp(v) - Sql.Exp(-v)) / 2)) },
 					{ M(() => Sql.Tanh (0)          ), N(() => L<double?,double?>        (v     => (Sql.Exp(v) - Sql.Exp(-v)) / (Sql.Exp(v) + Sql.Exp(-v)))) },
-
-					{ M(() => Sql.Truncate(0.0)     ), N(() => L<double?,double?>(v => (double?)Sql.Truncate((decimal)v!))) },
 				}},
 
 				#endregion
@@ -825,9 +823,6 @@ namespace LinqToDB.Linq
 
 					{ M(() => Sql.Log (0m, 0)), N(() => L<decimal?,decimal?,decimal?>((m,n) => Sql.Log(n) / Sql.Log(m))) },
 					{ M(() => Sql.Log (0.0,0)), N(() => L<double?,double?,double?>   ((m,n) => Sql.Log(n) / Sql.Log(m))) },
-
-					{ M(() => Sql.Truncate(0m)),  N(() => L<decimal?,decimal?>(v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
-					{ M(() => Sql.Truncate(0.0)), N(() => L<double?,double?>  (v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
 				}},
 
 				{ ProviderName.SQLiteMS, new Dictionary<MemberHelper.MemberInfoWithType,IExpressionInfo> {
@@ -858,9 +853,6 @@ namespace LinqToDB.Linq
 
 					{ M(() => Sql.Sinh(0)), N(() => L<double?,double?>(v => (Sql.Exp(v) - Sql.Exp(-v)) / 2)) },
 					{ M(() => Sql.Tanh(0)), N(() => L<double?,double?>(v => (Sql.Exp(v) - Sql.Exp(-v)) / (Sql.Exp(v) + Sql.Exp(-v)))) },
-
-					{ M(() => Sql.Truncate(0m)),  N(() => L<decimal?,decimal?>(v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
-					{ M(() => Sql.Truncate(0.0)), N(() => L<double?,double?>  (v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
 				}},
 
 				#endregion
@@ -891,9 +883,6 @@ namespace LinqToDB.Linq
 
 					{ M(() => Sql.Sinh(0)), N(() => L<double?,double?>( v => (Sql.Exp(v) - Sql.Exp(-v)) / 2)) },
 					{ M(() => Sql.Tanh(0)), N(() => L<double?,double?>( v => (Sql.Exp(v) - Sql.Exp(-v)) / (Sql.Exp(v) + Sql.Exp(-v)))) },
-
-					{ M(() => Sql.Truncate(0m)),  N(() => L<decimal?,decimal?>(v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
-					{ M(() => Sql.Truncate(0.0)), N(() => L<double?,double?>  (v => v >= 0 ? Sql.Floor(v) : Sql.Ceiling(v))) },
 				}},
 
 				#endregion

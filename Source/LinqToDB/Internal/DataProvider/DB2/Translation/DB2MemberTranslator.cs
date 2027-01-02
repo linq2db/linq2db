@@ -318,6 +318,13 @@ namespace LinqToDB.Internal.DataProvider.DB2.Translation
 				// not the value's own type: a DECIMAL(3,2) given only as DbType cannot hold 10
 				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Cast(factory.Value(10), factory.GetDbDataType(typeof(double))));
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Truncate", value, factory.Value(0));
+			}
 		}
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase

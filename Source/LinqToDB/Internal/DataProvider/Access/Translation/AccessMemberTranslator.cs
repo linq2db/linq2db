@@ -304,6 +304,11 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 				return factory.Multiply(valueType, factory.Function(valueType, "Sgn", value), unscaled);
 			}
 
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				return TranslateTruncateAsFloorOrCeiling(translationContext, methodCall);
+			}
+
 			protected override ISqlExpression? TranslatePow(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression xValue, ISqlExpression yValue)
 			{
 				var factory = translationContext.ExpressionFactory;

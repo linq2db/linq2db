@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -3513,6 +3515,405 @@ namespace Tests.Linq
 				.Select(r => Sql.AsSql(Sql.Round(r.F, r.P)))
 				.ToList()
 				.ShouldBe([1230, 1234.5678, 0.5, 0, 4503599627370497, -3]);
+		}
+
+		sealed class TruncateValues
+		{
+			[PrimaryKey] public int      Id { get; set; }
+			[Column    ] public decimal? D  { get; set; }
+			[Column    ] public double?  F  { get; set; }
+			[Column    ] public decimal  N  { get; set; }
+			[Column    ] public double   G  { get; set; }
+		}
+
+		[Test]
+		public void SqlTruncateOverloads([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, D =  2.7m, F =  2.7, N =  2.7m, G =  2.7 },
+				new TruncateValues { Id = 2, D = -2.7m, F = -2.7, N = -2.7m, G = -2.7 },
+				new TruncateValues { Id = 3, D =  0.5m, F =  0.5, N =  0.5m, G =  0.5 },
+				new TruncateValues { Id = 4, D = -0.5m, F = -0.5, N = -0.5m, G = -0.5 },
+				new TruncateValues { Id = 5, D =  null, F =  null, N = 0m,    G = 0    },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					SqlDecimal         = Sql.AsSql(Sql.Truncate(r.D)),
+					SqlDouble          = Sql.AsSql(Sql.Truncate(r.F)),
+					MathDecimal        = Sql.AsSql(Math.Truncate(r.N)),
+					MathDouble         = Sql.AsSql(Math.Truncate(r.G)),
+					SqlDecimalNoAsSql  = Sql.Truncate(r.D),
+					SqlDoubleNoAsSql   = Sql.Truncate(r.F),
+				});
+
+			AssertQuery(query);
+		}
+
+		// PostgreSQL only: its cast of a double to numeric keeps 15 significant digits, so the call must not go through it.
+		[Test]
+		public void SqlTruncateKeepsAllDigitsOfDouble([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, F =  4503599627370495.5, G =  4503599627370495.5 },
+				new TruncateValues { Id = 2, F = -4503599627370495.5, G = -4503599627370495.5 },
+				new TruncateValues { Id = 3, F =  123456789012345.67, G =  123456789012345.67 },
+				new TruncateValues { Id = 4, F =  12345678901234567 , G =  12345678901234567  },
+				new TruncateValues { Id = 5, F =  1e300             , G =  1e300              },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					SqlDouble  = Sql.Truncate(r.F),
+					MathDouble = Math.Truncate(r.G),
+				});
+
+			AssertQuery(query);
+		}
+
+		// PostgreSQL only: it cannot choose an overload for trunc(NULL).
+		[Test]
+		public void SqlTruncateOfNullDoubleLiteralIsNull([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				where p.ID == 1
+				select new { p.ID, Empty = Sql.AsSql((double?)null) } into r
+				select new
+				{
+					Direct = Sql.AsSql(Sql.Truncate(r.Empty)),
+					Cast   = Sql.AsSql(Sql.Truncate((double?)(decimal?)r.Empty)),
+				};
+
+			var row = query.Single();
+
+			row.Direct.ShouldBeNull();
+			row.Cast.ShouldBeNull();
+		}
+
+		// A null stays null, on the client and in SQL.
+		[Test]
+		public void SqlTruncateOfNullDoubleIsNull([DataSources] string context, [Values] bool preferClient)
+		{
+			// The first F has a value because SQL CE cannot bulk copy a double column that holds only nulls (#4436).
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, F = 2.7 },
+				new TruncateValues { Id = 2 },
+			};
+
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var t  = db.CreateLocalTable(data);
+
+			double? captured = null;
+
+			var rows = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Captured = Sql.Truncate(captured),
+					Column   = Sql.Truncate(r.F),
+				})
+				.ToArray();
+
+			rows
+				.Select(r => r.Captured)
+				.ShouldBe([null, null]);
+
+			rows
+				.Select(r => r.Column)
+				.ShouldBe([2, null]);
+		}
+
+		[Test]
+		public void MathTruncateOverMissedLeftJoinIsNull([DataSources] string context)
+		{
+			// F has values because SQL CE cannot bulk copy a double column that holds only nulls (#4436).
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, F =  2.7, G =  2.7 },
+				new TruncateValues { Id = 2, F = -2.7, G = -2.7 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from a in t
+				from b in t.LeftJoin(b => b.Id == a.Id + 1)
+				orderby a.Id
+				select (double?)Math.Truncate(b.G);
+
+			// Not AssertQuery: its expected side reads the missed row's G as 0.
+			query
+				.ToArray()
+				.ShouldBe([-2, null]);
+		}
+
+		sealed class TruncateScales
+		{
+			[PrimaryKey                       ] public int      Id     { get; set; }
+			[Column                           ] public int      Flag   { get; set; }
+			[Column(Precision = 18, Scale = 0)] public decimal? Whole  { get; set; }
+			[Column(Precision = 18, Scale = 4)] public decimal? Amount { get; set; }
+		}
+
+		// The parameter's declared scale is what is under test: DuckDB, PostgreSQL and SQL Server bind the captured value as a
+		// parameter and report its scale.
+		[Test]
+		public void SqlTruncateArgumentIsNotTypedByComparedColumn([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateScales { Id = 1, Flag = 1, Whole = 2m, Amount = 9.9m },
+				new TruncateScales { Id = 2, Flag = 1, Whole = 3m, Amount = 9.9m },
+				new TruncateScales { Id = 3, Flag = 0, Whole = 9m, Amount = 9.9m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			decimal? captured = 2.7m;
+
+			var query = t
+				.Where(r => r.Whole == Sql.Truncate(r.Flag == 1 ? captured : r.Amount))
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			AssertQuery(query);
+
+			var parameter = query
+				.ToSqlQuery()
+				.Parameters
+				.Single();
+
+			// 0 is the scale of the compared column
+			parameter.Scale.ShouldNotBe(0);
+		}
+
+		// Whole is stored multiplied by ten.
+		static MappingSchema TenfoldWholeSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TruncateScales>()
+				.Property(r => r.Whole)
+				.HasConversion(v => v * 10, v => v / 10)
+				.Build();
+
+			return ms;
+		}
+
+		// DuckDB truncates with a function of one argument, and a column's converter is seen through such a function.
+		[Test]
+		public void SqlTruncateOfConvertedColumn([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateScales { Id = 1, Whole = 2m, Amount = 2m },
+				new TruncateScales { Id = 2, Whole = 3m, Amount = 3m },
+			};
+
+			using var db = GetDataContext(context, TenfoldWholeSchema());
+			using var t  = db.CreateLocalTable(data);
+
+			var projected =
+				from r in t
+				orderby r.Id
+				select new { r.Id, Truncated = Sql.Truncate(r.Whole) };
+
+			AssertQuery(projected);
+
+			var compared =
+				from r in t
+				where Sql.Truncate(r.Whole) == 2m
+				select r.Id;
+
+			AssertQuery(compared);
+
+			var combined =
+				from r in t
+				where r.Whole == Sql.Truncate(r.Amount)
+				select r.Id;
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(TruncateScales.Whole),
+				nameof(TruncateScales.Amount));
+
+			Assert.That(() => combined.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(refusal));
+		}
+
+		sealed class TruncateDoubles
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			[Column    ] public double? Tenths { get; set; }
+			[Column    ] public double? Plain  { get; set; }
+		}
+
+		// Tenths is stored multiplied by ten. Both providers truncate a double with a function of one argument. The columns are
+		// nullable, as the result of the call is: a converter is seen only through an expression of its column's type.
+		[Test]
+		public void SqlTruncateOfConvertedDoubleColumn([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL)] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TruncateDoubles>()
+				.Property(r => r.Tenths)
+				.HasConversion(v => v * 10, v => v / 10)
+				.Build();
+
+			var data = new[]
+			{
+				new TruncateDoubles { Id = 1, Tenths = 2, Plain = 2 },
+				new TruncateDoubles { Id = 2, Tenths = 3, Plain = 3 },
+			};
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable(data);
+
+			var projected =
+				from r in t
+				orderby r.Id
+				select new { r.Id, Truncated = Sql.Truncate(r.Tenths) };
+
+			AssertQuery(projected);
+
+			var compared =
+				from r in t
+				where Sql.Truncate(r.Tenths) == 2
+				select r.Id;
+
+			AssertQuery(compared);
+
+			var combined =
+				from r in t
+				where r.Tenths == Sql.Truncate(r.Plain)
+				select r.Id;
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(TruncateDoubles.Tenths),
+				nameof(TruncateDoubles.Plain));
+
+			Assert.That(() => combined.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(refusal));
+		}
+
+		// Only the parameter is checked: the comparison itself sets a stored value against an unconverted one. PostgreSQL, SQL Server
+		// and SQL CE build it; DuckDB, SQLite and Access refuse to combine the two columns.
+		[Test]
+		public void SqlTruncateArgumentIsNotConvertedByComparedColumn([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context)
+		{
+			using var db = GetDataContext(context, TenfoldWholeSchema());
+
+			decimal? captured = 2.7m;
+
+			var parameter = db
+				.GetTable<TruncateScales>()
+				.Where(r => r.Whole == Sql.Truncate(r.Flag == 1 ? captured : r.Amount))
+				.ToSqlQuery()
+				.Parameters
+				.Single();
+
+			parameter.Value.ShouldBe(2.7m);
+		}
+
+		// A Sql.Truncate call over constants is evaluated on the client, in a projection and in a predicate alike: it
+		// never reaches SQL as a function call.
+		[Test]
+		public void SqlTruncateConstantArgumentIsClientSide([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var projection = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Truncate(2.7m));
+
+			projection
+				.ToList()
+				.ShouldBe([2m]);
+
+			projection
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("2.7");
+
+			var predicate = db.Person
+				.Where(p => p.ID == 1 && Sql.Truncate(2.7m) == 2m);
+
+			predicate
+				.Count()
+				.ShouldBe(1);
+
+			// compared with a column, so the predicate is not folded whole before translation
+			var compared = db.Person
+				.Where(p => p.ID == Sql.Truncate(1.7m));
+
+			compared
+				.Count()
+				.ShouldBe(1);
+
+			compared
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("1.7");
+		}
+
+		// The folded value of a literal argument is a literal too, not a parameter.
+		[Test]
+		public void SqlTruncateOfLiteralIsLiteral([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, D = 2.7m, F = 2.7, N = 2.7m, G = 2.7 },
+				new TruncateValues { Id = 2, D = 1.5m, F = 1.5, N = 1.5m, G = 1.5 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var queries = new[]
+			{
+				t.Where(r => r.N      > Sql.Truncate(2.7m)),
+				t.Where(r => r.N + 0m > Sql.Truncate(2.7m)),
+				t.Where(r => r.N      > Math.Truncate(2.7m)),
+				t.Where(r => r.N + 0m > Math.Truncate(2.7m)),
+				t.Where(r => r.G      > Sql.Truncate(2.7)),
+				t.Where(r => r.G      > Math.Truncate(2.7)),
+			};
+
+			foreach (var query in queries)
+			{
+				query
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+
+				query
+					.ToSqlQuery()
+					.Parameters
+					.ShouldBeEmpty();
+			}
 		}
 	}
 }

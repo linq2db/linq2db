@@ -51,6 +51,13 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 
 				return RoundThroughDecimal(translationContext, value, v => base.TranslateSqlRoundToEven(translationContext, methodCall, v, precision));
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Trunc", value, factory.Value(0));
+			}
 		}
 
 		protected class SqlTypesTranslation : SqlTypesTranslationDefault

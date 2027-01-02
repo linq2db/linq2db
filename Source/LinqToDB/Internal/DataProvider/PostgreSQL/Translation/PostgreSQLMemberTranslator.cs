@@ -417,6 +417,25 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 				return RoundThroughDecimal(translationContext, value, v => TranslateRoundAwayFromZero(translationContext, methodCall, v, precision));
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory    = translationContext.ExpressionFactory;
+				var resultType = factory.GetDbDataType(methodCall.Type);
+
+				// trunc(double precision, int) does not exist, and a cast to numeric keeps only 15 significant digits.
+				// The cast is mandatory because trunc(NULL) is ambiguous: PostgreSQL also has trunc(macaddr).
+				if (methodCall.Type != typeof(decimal?))
+				{
+					var doubleValue = value is SqlCastExpression cast && cast.ToType.EqualsDbOnly(resultType)
+						? cast.MakeMandatory()
+						: factory.Cast(value, resultType, isMandatory: true);
+
+					return factory.Function(resultType, "Trunc", doubleValue);
+				}
+
+				return factory.Function(resultType, "Trunc", value, factory.Value(0));
+			}
 		}
 
 		protected class GuidMemberTranslator : GuidMemberTranslatorBase
