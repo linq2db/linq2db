@@ -64,7 +64,7 @@
 
 	<ItemGroup Label="Nuget">
 		<None Include="readme.md"             Pack="true" PackagePath="readme.md"        />
-		<None Include="..\..\Nuget\icon.png"  Pack="true" PackagePath="icon.png"         />
+		<None Include="..\..\NuGet\icon.png"  Pack="true" PackagePath="icon.png"         />
 
 		<!--
 		Two items, because a tool package needs the notices in two places and Pack alone reaches only one
