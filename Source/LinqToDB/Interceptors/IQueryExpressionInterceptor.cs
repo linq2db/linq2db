@@ -11,8 +11,9 @@ namespace LinqToDB.Interceptors
 	/// <see cref="QueryExpressionArgs.ExpressionKind.Query"/> stage on every query cache lookup of a LINQ query, and, whether
 	/// or not the interceptor implements <see cref="Internal.Interceptors.IInterceptorCacheKey"/>, the
 	/// <see cref="QueryExpressionArgs.ExpressionKind.QueryFilter"/> stage of a query filter given as a function and the
-	/// <see cref="QueryExpressionArgs.ExpressionKind.AssociationExpression"/> stage of an association with a query method,
-	/// which a LINQ query compares on every lookup. Compiled queries (<see cref="CompiledQuery"/>) do not call the
+	/// <see cref="QueryExpressionArgs.ExpressionKind.AssociationExpression"/> stage of an association with a
+	/// <see cref="Mapping.AssociationAttribute.QueryExpressionMethod"/>, which a query, a compiled one included, compares
+	/// whenever it is reused. Compiled queries (<see cref="CompiledQuery"/>) do not call the
 	/// <see cref="QueryExpressionArgs.ExpressionKind.Query"/> and <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/>
 	/// stages.
 	/// </para>
@@ -29,8 +30,8 @@ namespace LinqToDB.Interceptors
 	/// instances as a parameter - read through a member of the interceptor or a closure - rather than as a literal: a literal
 	/// gives each instance its own translated query, and a compiled query keeps only a few of them per call site. One that
 	/// implements it returns a different key for each such value: a query is reused for it without some of its rewrites being
-	/// checked again - the <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/> stage, a query filter given as a
-	/// lambda, and every stage of a compiled query.
+	/// checked again - the <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/> stage, and a query filter or an
+	/// association query given as a lambda.
 	/// </para>
 	/// </remarks>
 	public interface IQueryExpressionInterceptor : IInterceptor

@@ -22,6 +22,9 @@ namespace LinqToDB.Internal.Linq.Builder
 	{
 		static readonly MethodInfo[] DefaultIfEmptyMethods = new [] { Methods.Queryable.DefaultIfEmpty, Methods.Queryable.DefaultIfEmptyValue };
 
+		// Stands for a predicate member that returned null.
+		static readonly Expression _noPredicate = Expression.Constant(null, typeof(LambdaExpression));
+
 		// Returns
 		// (ParentType p) => dc.GetTable<ObjectType>().Where(...)
 		// (ParentType p) => dc.GetTable<ObjectType>().Where(...).DefaultIfEmpty
@@ -54,7 +57,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Closure should handle only association, objectType and parentType.
 				// Here we tell for EqualsToVisitor to compare optimized Association expressions
-				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _) =>
+				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _, out isFixed) =>
 				{
 					var associationExpression = association.GetQueryMethod(parentType, objectType) ?? throw new InvalidOperationException();
 
@@ -65,7 +68,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 
 					var optimizationContext = new ExpressionTreeOptimizationContext(dc);
-					associationExpression = (LambdaExpression)ExpressionBuilder.ExposeExpression(associationExpression, dc, optimizationContext, null, optimizeConditions : true, compactBinary : true);
+					associationExpression = (LambdaExpression)ExpressionBuilder.ExposeExpression(associationExpression, dc, optimizationContext, optimizeConditions : true, compactBinary : true, out var readsState);
+
+					// a lambda given in the mapping stays the same, a member that returns one is asked for each execution
+					isFixed = string.IsNullOrEmpty(association.ExpressionQueryMethod) && !readsState && !dc.HasUntrustedQueryInterceptor();
+
 					return associationExpression;
 				});
 
@@ -154,7 +161,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					predicate = predicate == null ? current : Expression.AndAlso(predicate, current);
 				}
 
-				var expressionPredicate = association.GetPredicate(parentType, objectType);
+				var expressionPredicate = GetPredicate(builder, mappingSchema, association, parentType, objectType);
 
 				if (expressionPredicate != null)
 				{
@@ -230,12 +237,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// here we tell for Expression Comparer to compare optimized Association expressions
 				//
-				var closureExpr    = definedQueryMethod;
-				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(closureExpr, builder.DataContext, mappingSchema, (dc, ms) =>
+				var closureExpr        = definedQueryMethod;
+				var hasPredicateMember = !string.IsNullOrEmpty(association.ExpressionPredicate);
+				definedQueryMethod = (LambdaExpression)builder.ParametersContext.RegisterDynamicExpressionAccessor(closureExpr, builder.DataContext, mappingSchema, (dc, ms, out isFixed) =>
 				{
 					var optimizationContext = new ExpressionTreeOptimizationContext(dc);
-					var optimizedExpr       = ExpressionBuilder.ExposeExpression(closureExpr, dc, optimizationContext, null, optimizeConditions : true, compactBinary : true);
-					optimizedExpr = optimizedExpr.OptimizeExpression(optimizationContext.CanBeEvaluatedOnClient);
+					var optimizedExpr       = ExpressionBuilder.ExposeExpression(closureExpr, dc, optimizationContext, optimizeConditions : true, compactBinary : true, out var readsState);
+
+					optimizedExpr = optimizedExpr.OptimizeExpression(e =>
+					{
+						// closureExpr holds what the predicate member captured when the query was built: a constant made of it would
+						// stay, where a parameter reads the value from the predicate of the executing context
+						if (!optimizationContext.CanBeEvaluatedOnClient(e) || hasPredicateMember && ReadsCapturedValue(e, ms))
+							return false;
+
+						readsState |= !ExpressionCacheHelpers.IsFixedValue(e);
+
+						return true;
+					});
+
+					isFixed = !readsState;
+
 					return optimizedExpr;
 				});
 			}
@@ -387,6 +409,30 @@ namespace LinqToDB.Internal.Linq.Builder
 			definedQueryMethod = (LambdaExpression)builder.ConvertExpressionTree(definedQueryMethod);
 
 			return definedQueryMethod;
+		}
+
+		// The member the predicate comes from can capture another value, or return another lambda or none, for another
+		// execution. It is asked again when a cached query is looked up, as the member of a query method is.
+		static LambdaExpression? GetPredicate(ExpressionBuilder builder, MappingSchema mappingSchema, AssociationDescriptor association, Type parentType, Type objectType)
+		{
+			if (string.IsNullOrEmpty(association.ExpressionPredicate))
+				return association.GetPredicate(parentType, objectType);
+
+			return builder.ParametersContext.RegisterDynamicExpressionAccessor(Expression.Constant(association), builder.DataContext, mappingSchema, (dc, _, out isFixed) =>
+			{
+				isFixed = false;
+
+				var predicate = association.GetPredicate(parentType, objectType);
+
+				return predicate == null
+					? _noPredicate
+					: ExpressionBuilder.ExposeExpression(predicate, dc, new ExpressionTreeOptimizationContext(dc), null, optimizeConditions : true, compactBinary : true);
+			}) as LambdaExpression;
+		}
+
+		static bool ReadsCapturedValue(Expression expression, MappingSchema mappingSchema)
+		{
+			return expression.Find(mappingSchema, static (ms, e) => e is ConstantExpression constant && ExpressionCacheHelpers.ShouldRemoveConstantFromCache(constant, ms)) != null;
 		}
 
 		public static Expression BuildAssociationQuery(ExpressionBuilder builder, ContextRefExpression tableContext,

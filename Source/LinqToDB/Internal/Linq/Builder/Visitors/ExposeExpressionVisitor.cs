@@ -34,6 +34,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		bool                              _compactBinary;
 		bool                              _isSingleConvert;
 		List<int>?                        _materializedArgumentSlots;
+		bool                              _readsState;
 
 		// Where a pivot terminal may stand: its cells need an object to land in, so it must be a member value, a
 		// constructor argument or a lambda body, possibly through a conversion.
@@ -49,6 +50,12 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		/// caching the result cannot know these up front - it has to be told which ones were used.
 		/// </summary>
 		public int[] MaterializedArgumentSlots => _materializedArgumentSlots is null ? [] : _materializedArgumentSlots.ToArray();
+
+		/// <summary>
+		/// Whether this pass evaluated something that can give another value next time, such as a captured variable or the
+		/// member an <see cref="ExpressionMethodAttribute"/> names. If not, exposing the same tree again gives the same result.
+		/// </summary>
+		public bool ReadsState => _readsState;
 
 		Stack<ReadOnlyCollection<ParameterExpression>>? _allowedParameters;
 
@@ -81,6 +88,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_optimizeConditions  = default;
 			_compactBinary       = false;
 			_isSingleConvert     = false;
+			_readsState          = false;
 
 			_materializedArgumentSlots = null;
 			_parameterValues           = null;
@@ -140,7 +148,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			if (string.Equals(node.Method.Name, "Compile", StringComparison.Ordinal) &&
 				typeof(LambdaExpression).IsSameOrParentOf(node.Method.DeclaringType!))
 			{
-				if (node.Object.EvaluateExpression() is LambdaExpression lambda)
+				if (EvaluateAsIs(node.Object) is LambdaExpression lambda)
 				{
 					return Visit(lambda);
 				}
@@ -154,7 +162,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			if (string.Equals(node.Method.Name, nameof(DataExtensions.QueryFromExpression), StringComparison.Ordinal) &&
 				node.Method.DeclaringType == typeof(DataExtensions))
 			{
-				if (node.Arguments[1].EvaluateExpression() is LambdaExpression lambda)
+				if (EvaluateAsIs(node.Arguments[1]) is LambdaExpression lambda)
 				{
 					return Visit(lambda.Body);
 				}
@@ -352,7 +360,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 				var entity               = Visit(node.Arguments[0].UnwrapConvertToObject());
 				var memberNameExpression = Visit(node.Arguments[1]);
-				var memberName           = memberNameExpression.EvaluateExpression<string>();
+				var memberName           = (string?)EvaluateAsIs(memberNameExpression);
 				if (memberName == null)
 					throw new InvalidOperationException(
 						$"Could not retrieve member name from expression '{memberNameExpression}'");
@@ -554,7 +562,16 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				return e;
 			});
 
-			return expr.EvaluateExpression();
+			return EvaluateAsIs(expr);
+		}
+
+		// Every evaluation of this visitor ends here, so that ReadsState misses none.
+		object? EvaluateAsIs(Expression? expression)
+		{
+			if (expression != null && !ExpressionCacheHelpers.IsFixedValue(expression))
+				_readsState = true;
+
+			return expression.EvaluateExpression();
 		}
 
 		bool TryConvertIQueryable(Expression node, out Expression converted)
@@ -715,7 +732,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 			// Evaluated without the visitor's ps substitution: that one rewrites the array parameter inside the
 			// quote too, which would bind the expansion to the invocation that first built the cached query.
-			return call.Update(call.Object, args).EvaluateExpression() is IQueryable expanded ? expanded.Expression : null;
+			return EvaluateAsIs(call.Update(call.Object, args)) is IQueryable expanded ? expanded.Expression : null;
 		}
 
 		Expression ConvertIQueryable(Expression expression)
@@ -945,7 +962,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				if (string.Equals(mc.Method.Name, "Compile", StringComparison.Ordinal) &&
 				    typeof(LambdaExpression).IsSameOrParentOf(mc.Method.DeclaringType!))
 				{
-					if (mc.Object.EvaluateExpression() is LambdaExpression lambda)
+					if (EvaluateAsIs(mc.Object) is LambdaExpression lambda)
 					{
 						var newBody = lambda.GetBody(node.Arguments);
 						return Visit(newBody);
@@ -1473,7 +1490,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 						expr = Expression.Call(mi.DeclaringType!, attr.MethodName!, []);
 					}
 
-					var evaluated = (LambdaExpression?)expr.EvaluateExpression();
+					var evaluated = (LambdaExpression?)EvaluateAsIs(expr);
 					return evaluated;
 				}
 			}

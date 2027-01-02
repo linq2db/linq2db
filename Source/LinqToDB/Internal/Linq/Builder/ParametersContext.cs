@@ -53,10 +53,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Used for comparing query in cache to resolve whether generated expressions are equal.
 		/// </summary>
-		/// <param name="forExpression">Expression which is used as key to do not generate duplicate comparers.</param>
+		/// <param name="forExpression">Expression which is used as key to do not generate duplicate comparers. It stands for one
+		/// function of the context: every reference registered with an equal key gets the same tree.</param>
 		/// <param name="dataContext">DataContext which is used to execute <paramref name="accessorFunc"/>.</param>
 		/// <param name="accessorFunc">Function, which will used for retrieving current expression during cache comparison.</param>
-		/// <returns>Result of execution of accessorFunc</returns>
+		/// <returns>Result of execution of accessorFunc for the first reference with this key.</returns>
 		public Expression RegisterDynamicExpressionAccessor(Expression forExpression, IDataContext dataContext, MappingSchema mappingSchema, QueryCacheCompareInfo.ExpressionAccessorFunc accessorFunc)
 		{
 			var result = CacheManager.RegisterDynamicExpressionAccessor(forExpression, dataContext, mappingSchema, accessorFunc);

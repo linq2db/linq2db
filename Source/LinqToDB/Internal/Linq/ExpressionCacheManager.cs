@@ -11,7 +11,6 @@ using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
-using LinqToDB.Internal.Expressions.ExpressionVisitors;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Linq.Builder;
@@ -59,33 +58,27 @@ namespace LinqToDB.Internal.Linq
 		/// <summary>
 		/// Used for comparing query in cache to resolve whether generated expressions are equal.
 		/// </summary>
-		/// <param name="forExpression">Expression which is used as key to do not generate duplicate comparers.</param>
+		/// <param name="forExpression">Expression which is used as key to do not generate duplicate comparers. It stands for one
+		/// function of the context: every reference registered with an equal key gets the same tree.</param>
 		/// <param name="dataContext">DataContext which is used to execute <paramref name="accessorFunc"/>.</param>
 		/// <param name="accessorFunc">Function, which will used for retrieving current expression during cache comparison.</param>
-		/// <returns>Result of execution of accessorFunc</returns>
+		/// <returns>Result of execution of accessorFunc for the first reference with this key.</returns>
 		public Expression RegisterDynamicExpressionAccessor(Expression forExpression, IDataContext dataContext, MappingSchema mappingSchema,
 			ExpressionAccessorFunc           accessorFunc)
 		{
-			var result = accessorFunc(dataContext, mappingSchema);
-
 			DynamicAccessors ??= new(ExpressionEqualityComparer.Instance);
 
-			if (!DynamicAccessors.TryGetValue(forExpression, out var info))
-			{
-				info = new DynamicExpressionInfo(_generator.GetNext(), forExpression, ExpressionEqualityComparer.Instance.GetHashCode(forExpression), result, mappingSchema, accessorFunc);
-				DynamicAccessors.Add(forExpression, info);
+			// Running the function again could give a tree with other constants, such as a new closure of a filter that captures
+			// a local. A reused query evaluates the key once, so nothing would replace them: they would stay as built.
+			if (DynamicAccessors.TryGetValue(forExpression, out var info))
+				return info.Used;
 
-				AccessorsMapping.Add(info.ExpressionId, result.GetExpressionAccessors(GetDynamicExpressionRoot(info.ExpressionId)));
-			}
-			else if (!ReferenceEquals(info.Used, result) && info.Used.EqualsTo(result))
-			{
-				// Another reference with the same key gets a new tree of the same shape. Its constants map to the same paths,
-				// so that they are read from the executing context, as the first reference's are, instead of kept as built.
-				var mapping = AccessorsMapping[info.ExpressionId];
+			var result = accessorFunc(dataContext, mappingSchema, out var isFixed);
 
-				foreach (var pair in result.GetExpressionAccessors(GetDynamicExpressionRoot(info.ExpressionId)))
-					mapping.TryAdd(pair.Key, pair.Value);
-			}
+			info = new DynamicExpressionInfo(_generator.GetNext(), forExpression, ExpressionEqualityComparer.Instance.GetHashCode(forExpression), result, isFixed, mappingSchema, accessorFunc);
+			DynamicAccessors.Add(forExpression, info);
+
+			AccessorsMapping.Add(info.ExpressionId, result.GetExpressionAccessors(GetDynamicExpressionRoot(info.ExpressionId)));
 
 			return result;
 		}

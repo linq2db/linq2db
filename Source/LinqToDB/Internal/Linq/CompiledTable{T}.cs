@@ -32,6 +32,10 @@ namespace LinqToDB.Internal.Linq
 
 		readonly Lock _learnLock = new();
 
+		// Whether a query built here has dynamic accessors to ask again: most have none, and Create then needs one cache
+		// lookup only.
+		volatile bool _hasStatefulAccessors;
+
 		// Expose materialises a [SqlQueryDependent] argument read from the argument array, so the cached query
 		// belongs to those values and not just to this fold site.
 		static DependentArgumentValues GetDependentArgumentValues(int[] indexes, object?[] parameterValues)
@@ -64,9 +68,10 @@ namespace LinqToDB.Internal.Linq
 			}
 		}
 
-		// Queries kept for one cache key, which does not tell query interceptor instances apart: contexts whose interceptors
-		// need different queries each keep their own instead of rebuilding on every switch.
-		const int MaxQueriesPerKey = 4;
+		// Queries kept for one cache key, which does not tell apart what query interceptors, filter functions and association
+		// members return: contexts that need different queries each keep their own instead of rebuilding on every switch. As
+		// many as the query cache keeps in a bucket.
+		const int MaxQueriesPerKey = 16;
 
 		IStructuralEquatable GetCacheKey(IDataContext dataContext, DependentArgumentValues dependent)
 		{
@@ -91,7 +96,7 @@ namespace LinqToDB.Internal.Linq
 
 			if (cached != null)
 			{
-				// Queries of one key share the exposed tree, so only the dynamic accessors tell them apart.
+				// Queries of one key share the exposed tree: the dynamic accessors and the compared values tell them apart.
 				var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: cached.Length > 1);
 
 				foreach (var candidate in cached)
@@ -177,6 +182,9 @@ namespace LinqToDB.Internal.Linq
 			query.CompiledExpressions = expressions;
 			query.CompiledSource      = this;
 
+			if (query.CompareInfo is { HasStatefulAccessors: true })
+				_hasStatefulAccessors = true;
+
 			return query;
 		}
 
@@ -206,10 +214,9 @@ namespace LinqToDB.Internal.Linq
 		{
 			var db = (IDataContext)parameters[0];
 
-			// A query interceptor without IInterceptorCacheKey may rewrite differently by the time the IQueryable is
-			// enumerated: a kept query only lends its tree here, and without expressions handed over the first
-			// enumeration resolves the query.
-			if (db.HasUntrustedQueryInterceptor() && TryGetKept(db, parameters, out var kept))
+			// What the dynamic accessors return may differ by the time the IQueryable is enumerated: a kept query only
+			// lends its tree here, and without expressions handed over the first enumeration resolves the query.
+			if ((_hasStatefulAccessors || db.HasUntrustedQueryInterceptor()) && TryGetKept(db, parameters, out var kept))
 			{
 				return new Table<T>(db, kept.CompiledExpressions!.MainExpression)
 				{

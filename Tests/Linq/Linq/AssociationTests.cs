@@ -10,7 +10,10 @@ using JetBrains.Annotations;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Expressions;
+using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -1004,6 +1007,462 @@ namespace Tests.Linq
 			{
 				new NotNullChild { ParentID = 1 },
 			};
+		}
+
+		public enum PredicateMember
+		{
+			// the method captures a list
+			Captured,
+			// the lambda reads a captured number through an expression
+			Number,
+			// the method returns another lambda when there is no limit
+			OtherLambda,
+			// the method returns no lambda when there is no limit
+			NoLambda,
+			// a captured value chooses a branch of the lambda
+			Condition,
+			// a captured value can make the whole condition true
+			Operand,
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfLimitedChildren
+		{
+			public static PredicateMember Member { get; set; }
+			public static int?            Limit  { get; set; }
+
+			[Column] public int ParentID { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID), ExpressionPredicate = nameof(IsReadable))]
+			public List<Child> ReadableChildren { get; set; } = null!;
+
+			static Expression<Func<ParentOfLimitedChildren, Child, bool>>? IsReadable()
+			{
+				var limit = Limit;
+				var last  = (limit ?? 100) - 1;
+				var ids   = new List<int>(Enumerable.Range(1, last + 1));
+
+				return Member switch
+				{
+					PredicateMember.OtherLambda when limit == null => (p, c) => true,
+					PredicateMember.NoLambda    when limit == null => null,
+					PredicateMember.Condition                      => (p, c) => limit == null ? true : ids.Contains(c.ParentID),
+					PredicateMember.Operand                        => (p, c) => limit == null || ids.Contains(c.ParentID),
+					PredicateMember.Number                         => (p, c) => c.ParentID <= last + 1,
+					_                                              => (p, c) => ids.Contains(c.ParentID),
+				};
+			}
+		}
+
+		public enum PredicateUse
+		{
+			OneRoot,
+			TwoRoots,
+			Projection,
+			Compiled,
+		}
+
+		static readonly Func<IDataContext, IQueryable<int>> _compiledReadableChildren = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<ParentOfLimitedChildren>()
+			.SelectMany(p => p.ReadableChildren)
+			.Select(c => c.ChildID));
+
+		static int[] ReadableChildren(IDataContext db, PredicateUse use)
+		{
+			var parents = db.GetTable<ParentOfLimitedChildren>();
+
+			var oneRoot =
+				from p in parents
+				from c in p.ReadableChildren
+				select c.ChildID;
+
+			var twoRoots =
+				from p in parents
+				from o in parents
+				from c in p.ReadableChildren
+				where p.ParentID == o.ParentID && o.ReadableChildren.Any()
+				select c.ChildID;
+
+			var projection =
+				from p in parents
+				select p.ReadableChildren
+					.Select(c => c.ChildID)
+					.ToList();
+
+			return use switch
+			{
+				PredicateUse.OneRoot    => oneRoot.ToArray(),
+				PredicateUse.TwoRoots   => twoRoots.ToArray(),
+				PredicateUse.Projection => projection
+					.AsEnumerable()
+					.SelectMany(ids => ids)
+					.ToArray(),
+				_                       => _compiledReadableChildren(db)
+					.ToArray(),
+			};
+		}
+
+		// The member an association predicate comes from is asked for each execution, as the member of a query method is: a
+		// cached query keeps neither the value it captured nor the lambda it chose for another call.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationPredicateMemberFollowsState(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string          context,
+			[Values]                                           PredicateMember member,
+			[Values]                                           PredicateUse    use)
+		{
+			Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			ParentOfLimitedChildren.Member = member;
+
+			AssertRows(null);
+			AssertRows(2);
+
+			var misses = GetMissCount();
+
+			AssertRows(3);
+			AssertRows(null);
+			AssertRows(2);
+
+			GetMissCount()
+				.ShouldBe(misses, "a limit seen or not, the query for its predicate is built already");
+
+			void AssertRows(int? limit)
+			{
+				ParentOfLimitedChildren.Limit = limit;
+
+				var expected = Child
+					.Where(c => limit == null || c.ParentID <= limit)
+					.Select(c => c.ChildID);
+
+				ReadableChildren(db, use)
+					.ShouldBe(expected, ignoreOrder: true, $"limit {limit}");
+			}
+
+			static long GetMissCount() => Query<int>.CacheMissCount + Query<List<int>>.CacheMissCount;
+		}
+
+		public enum FluentLambda
+		{
+			// an expression over a captured value
+			Number,
+			// a captured value chooses a branch
+			Condition,
+			// a captured value can make the whole condition true
+			Operand,
+			// an expression method of the predicate captures a list
+			ExpressionMethod,
+			// the predicate calls a captured lambda
+			CapturedLambda,
+			// an operator of a user type reads a state
+			Conversion,
+			Operator,
+			// the same conditions in a query lambda
+			QueryCondition,
+			QueryExpressionMethod,
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfFluentChildren
+		{
+			[Column] public int ParentID { get; set; }
+
+			public IEnumerable<Child> Children { get; set; } = null!;
+		}
+
+		sealed class ChildLimit
+		{
+			public static ChildLimit Current { get; } = new();
+
+			public int? Value { get; set; }
+
+			public Expression<Func<int, bool>> Filter
+			{
+				get
+				{
+					var ids = GetIds();
+					return id => ids.Contains(id);
+				}
+			}
+
+			public List<int> GetIds() => [.. Enumerable.Range(1, Value ?? 100)];
+		}
+
+		// Has no value of its own: its operators read the current limit.
+		readonly struct CurrentLimit
+		{
+			public static explicit operator int(CurrentLimit limit) => ChildLimit.Current.Value ?? 100;
+
+			public static int operator +(CurrentLimit limit, int value) => (int)limit + value;
+		}
+
+		[ExpressionMethod(nameof(IsWithinLimitImpl))]
+		static bool IsWithinLimit(Child child) => throw new ServerSideOnlyException(nameof(IsWithinLimit));
+
+		static Expression<Func<Child, bool>> IsWithinLimitImpl()
+		{
+			var ids = ChildLimit.Current.GetIds();
+			return c => ids.Contains(c.ParentID);
+		}
+
+		static MappingSchema GetFluentChildrenSchema(FluentLambda form, ChildLimit limit)
+		{
+			var entity = new FluentMappingBuilder(new MappingSchema())
+				.Entity<ParentOfFluentChildren>();
+
+			var property = form switch
+			{
+				FluentLambda.Number =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && c.ParentID <= (limit.Value ?? 100) - 1 + 1),
+
+				FluentLambda.Condition =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && (limit.Value == null ? true : c.ParentID <= limit.Value)),
+
+				FluentLambda.Operand =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && (limit.Value == null || c.ParentID <= limit.Value)),
+
+				FluentLambda.ExpressionMethod =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && IsWithinLimit(c)),
+
+				FluentLambda.CapturedLambda =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && limit.Filter.Compile()(c.ParentID)),
+
+				FluentLambda.Conversion =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && c.ParentID <= (int)default(CurrentLimit)),
+
+				FluentLambda.Operator =>
+					entity.Association(p => p.Children, (p, c) => p.ParentID == c.ParentID && c.ParentID <= default(CurrentLimit) + 0),
+
+				FluentLambda.QueryCondition =>
+					entity.Association(p => p.Children, (p, db) => db
+						.GetTable<Child>()
+						.Where(c => p.ParentID == c.ParentID && (limit.Value == null ? true : c.ParentID <= limit.Value))),
+
+				FluentLambda.QueryExpressionMethod =>
+					entity.Association(p => p.Children, (p, db) => db
+						.GetTable<Child>()
+						.Where(c => p.ParentID == c.ParentID && IsWithinLimit(c))),
+
+				_ => throw new ArgumentOutOfRangeException(nameof(form), form, message: null),
+			};
+
+			return property
+				.Build()
+				.MappingSchema;
+		}
+
+		static readonly Func<IDataContext, IQueryable<int>> _compiledFluentChildren = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<ParentOfFluentChildren>()
+			.SelectMany(p => p.Children)
+			.Select(c => c.ChildID));
+
+		// The lambda of a fluent association is fixed, what it reads is not: a cached query follows a captured value that
+		// decides how the lambda is translated.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationFluentLambdaFollowsState(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string       context,
+			[Values]                                           FluentLambda form,
+			[Values]                                           bool         compiled)
+		{
+			Query.ClearCaches();
+
+			var limit = ChildLimit.Current;
+
+			using var db = GetDataContext(context, GetFluentChildrenSchema(form, limit));
+
+			foreach (var value in new int?[] { null, 2, 3, null, 2 })
+			{
+				limit.Value = value;
+
+				var query = compiled
+					? _compiledFluentChildren(db)
+					: db.GetTable<ParentOfFluentChildren>()
+						.SelectMany(p => p.Children)
+						.Select(c => c.ChildID);
+
+				var expected = Child
+					.Where(c => value == null || c.ParentID <= value)
+					.Select(c => c.ChildID);
+
+				query
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, $"limit {value}");
+			}
+		}
+
+		// Counts how often the association that holds the marked argument is translated again.
+		[AttributeUsage(AttributeTargets.Parameter)]
+		sealed class CountTranslationsAttribute : SqlQueryDependentAttribute
+		{
+			public static int Count { get; set; }
+
+			public override Expression PrepareForCache(Expression expression, IExpressionEvaluator evaluator)
+			{
+				Count++;
+				return expression;
+			}
+
+			public override bool ExpressionsEqual<TContext>(TContext context, Expression expr1, Expression expr2, Func<TContext, Expression, Expression, bool> comparer)
+			{
+				return comparer(context, expr1, expr2);
+			}
+		}
+
+		[Sql.Expression("{0}", ServerSideOnly = true)]
+		static int Counted([CountTranslations] int value) => throw new ServerSideOnlyException(nameof(Counted));
+
+		// A compiled query reuses an association whose lambda reads nothing that can change as it is: only the values of its
+		// parameters are read again.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationFixedLambdaNotTranslatedAgain(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   queryLambda)
+		{
+			Query.ClearCaches();
+
+			var limit  = new ChildLimit { Value = 2 };
+			var entity = new FluentMappingBuilder(new MappingSchema())
+				.Entity<ParentOfFluentChildren>();
+
+			var property = queryLambda
+				? entity.Association(p => p.Children, (p, dc) => dc
+					.GetTable<Child>()
+					.Where(c => p.ParentID == Counted(c.ParentID) && c.ParentID <= limit.Value!.Value))
+				: entity.Association(p => p.Children, (p, c) => p.ParentID == Counted(c.ParentID) && c.ParentID <= limit.Value!.Value);
+
+			using var db = GetDataContext(context, property.Build().MappingSchema);
+
+			CountTranslationsAttribute.Count = 0;
+
+			AssertRows();
+			CountTranslationsAttribute.Count.ShouldBeGreaterThan(0, "the first call translates the lambda");
+
+			CountTranslationsAttribute.Count = 0;
+
+			AssertRows();
+			limit.Value = 3;
+			AssertRows();
+
+			CountTranslationsAttribute.Count.ShouldBe(0);
+
+			void AssertRows()
+			{
+				var expected = Child
+					.Where(c => c.ParentID <= limit.Value)
+					.Select(c => c.ChildID);
+
+				_compiledFluentChildren(db)
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, $"limit {limit.Value}");
+			}
+		}
+
+		// Has no IInterceptorCacheKey: each instance rewrites the same association query with its own limit.
+		sealed class ChildLimitInterceptor(int limit) : IQueryExpressionInterceptor
+		{
+			public const int NoLimit = 100;
+
+			public Expression ProcessExpression(Expression expression, QueryExpressionArgs args)
+			{
+				return args.Kind == QueryExpressionArgs.ExpressionKind.AssociationExpression
+					? expression.Transform(e => e is ConstantExpression { Value: NoLimit } ? Expression.Constant(limit) : e)
+					: expression;
+			}
+		}
+
+		// Such an interceptor is asked about a fixed query lambda again on every call of a compiled query.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationFixedLambdaFollowsInterceptor([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<ParentOfFluentChildren>()
+					.Association(p => p.Children, (p, dc) => dc
+						.GetTable<Child>()
+						.Where(c => p.ParentID == c.ParentID && c.ParentID <= ChildLimitInterceptor.NoLimit))
+				.Build()
+				.MappingSchema;
+
+			using var db2 = Create(2);
+			using var db3 = Create(3);
+
+			AssertRows(db2, 2);
+			AssertRows(db3, 3);
+			AssertRows(db2, 2);
+
+			IDataContext Create(int limit) => GetDataContext(context, o => o
+				.UseMappingSchema(ms)
+				.UseInterceptor(new ChildLimitInterceptor(limit)));
+
+			void AssertRows(IDataContext db, int limit)
+			{
+				var expected = Child
+					.Where(c => c.ParentID <= limit)
+					.Select(c => c.ChildID);
+
+				_compiledFluentChildren(db)
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, $"limit {limit}");
+			}
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfShiftedChildren
+		{
+			public static int Shift { get; set; }
+
+			[Column] public int ParentID { get; set; }
+
+			[ExpressionMethod(nameof(ShiftedIdImpl))]
+			public int ShiftedId => throw new ServerSideOnlyException(nameof(ShiftedId));
+
+			static Expression<Func<ParentOfShiftedChildren, int>> ShiftedIdImpl()
+			{
+				return Shift == 1
+					? p => p.ParentID + 1
+					: p => p.ParentID + 2;
+			}
+
+			[Association(ThisKey = nameof(ShiftedId), OtherKey = nameof(Model.Child.ParentID), ExpressionPredicate = nameof(IsFirst))]
+			public List<Child> FirstChildren { get; set; } = null!;
+
+			static Expression<Func<ParentOfShiftedChildren, Child, bool>> IsFirst => (p, c) => c.ChildID % 10 == 1;
+		}
+
+		// The predicate is not the only part of the association that can change: a key can be an expression method.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationKeyMethodFollowsState([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			foreach (var shift in new[] { 1, 2, 1 })
+			{
+				ParentOfShiftedChildren.Shift = shift;
+
+				var query =
+					from p in db.GetTable<ParentOfShiftedChildren>()
+					from c in p.FirstChildren
+					select new { p.ParentID, c.ChildID };
+
+				var expected =
+					from p in Parent
+					from c in Child
+					where c.ParentID == p.ParentID + shift && c.ChildID % 10 == 1
+					select new { p.ParentID, c.ChildID };
+
+				query
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, $"shift {shift}");
+			}
 		}
 
 		[Test]

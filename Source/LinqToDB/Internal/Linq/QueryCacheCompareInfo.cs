@@ -16,13 +16,16 @@ namespace LinqToDB.Internal.Linq
 			DynamicAccessors     = dynamicAccessors;
 			ComparisionFunctions = comparisionFunctions;
 			DependentValueChecks = dependentValueChecks;
+			HasStatefulAccessors = dynamicAccessors?.Exists(static da => !da.IsFixed) == true;
 		}
 
-		public delegate Expression ExpressionAccessorFunc(IDataContext dataContext,      MappingSchema mappingSchema);
+		/// <param name="isFixed">Whether another call for a context of the same configuration returns the same tree: the
+		/// function called no user code and evaluated nothing that can change.</param>
+		public delegate Expression ExpressionAccessorFunc(IDataContext dataContext,      MappingSchema mappingSchema, out bool isFixed);
 		public delegate object?    ValueAccessorFunc(IQueryExpressions queryExpressions, IDataContext  dataContext, object?[]? compiledParameters);
 		public delegate bool       ValueCompareFunc(IQueryExpressions queryExpressions, IDataContext  dataContext, object?[]? compiledParameters);
 
-		public sealed record DynamicExpressionInfo(int ExpressionId, Expression Key, int KeyHashCode, Expression Used, MappingSchema MappingSchema, ExpressionAccessorFunc AccessorFunc);
+		public sealed record DynamicExpressionInfo(int ExpressionId, Expression Key, int KeyHashCode, Expression Used, bool IsFixed, MappingSchema MappingSchema, ExpressionAccessorFunc AccessorFunc);
 
 		/// <summary>
 		/// The dynamic accessors evaluated for one context in one cache lookup. The queries cached for one shape register their
@@ -40,7 +43,7 @@ namespace LinqToDB.Internal.Linq
 			public Expression Get(IDataContext dataContext, DynamicExpressionInfo info)
 			{
 				if (!_memoize)
-					return info.AccessorFunc(dataContext, info.MappingSchema);
+					return info.AccessorFunc(dataContext, info.MappingSchema, out _);
 
 				if (_firstInfo != null)
 				{
@@ -57,7 +60,7 @@ namespace LinqToDB.Internal.Linq
 					}
 				}
 
-				var current = info.AccessorFunc(dataContext, info.MappingSchema);
+				var current = info.AccessorFunc(dataContext, info.MappingSchema, out _);
 
 				if (_firstInfo == null)
 				{
@@ -92,6 +95,11 @@ namespace LinqToDB.Internal.Linq
 		/// Contains functions for retrieving satellite expressions.
 		/// </summary>
 		public readonly List<DynamicExpressionInfo>? DynamicAccessors;
+
+		/// <summary>
+		/// Whether some of <see cref="DynamicAccessors"/> can return another tree than the one the query was built with.
+		/// </summary>
+		public readonly bool HasStatefulAccessors;
 
 		/// <summary>
 		/// Contains functions comparing a value the query was built with against the current one (typed, without boxing value types).
