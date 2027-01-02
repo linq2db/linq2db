@@ -80,6 +80,11 @@ namespace LinqToDB.Internal.DataProvider
 
 		public bool SuppressCloseAfterUse { get; set; }
 
+		/// <summary>
+		/// Returns the type a <c>NULL</c> literal of a column must be cast to, or <see langword="null"/> to leave it bare.
+		/// </summary>
+		internal Func<DataOptions, DbDataType, DbDataType?>? GetNullLiteralCastType { get; set; }
+
 		protected Func<DataOptions, DbDataType, object?, bool> ConvertToParameter { get; } = _defaultConvertToParameter;
 
 		public void SetHeader()
@@ -127,6 +132,11 @@ namespace LinqToDB.Internal.DataProvider
 						Scale     = type.Scale,
 					});
 				}
+				else if (GetNullLiteralCastType != null && IsNullLiteral(position) && GetNullLiteralCastType(Options, type) is { } nullType)
+				{
+					StringBuilder.Length = position;
+					AddValueCasted("NULL", nullType);
+				}
 				else if (castFirstRowLiteralOnUnionAll && CurrentCount == 0 && castLiteral?.Invoke(Columns[i]) != false)
 				{
 					var literal          = StringBuilder.ToString(position, StringBuilder.Length - position);
@@ -138,6 +148,12 @@ namespace LinqToDB.Internal.DataProvider
 			}
 
 			StringBuilder.Length--;
+		}
+
+		private bool IsNullLiteral(int position)
+		{
+			return StringBuilder.Length - position == 4
+				&& string.Equals(StringBuilder.ToString(position, 4), "NULL", StringComparison.Ordinal);
 		}
 
 		private void AddValueCasted(string sql, DbDataType type)
