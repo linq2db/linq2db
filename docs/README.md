@@ -126,6 +126,23 @@ of your own:
 dotnet run -c Release --project docs/samples/Generator -- --live .build/databases.json --only postgresql,sqlite
 ```
 
+## Command-line tool reference
+
+The pages in `source/documentation/cli/reference/` are generated from the options that `linq2db.cli` defines
+in code, so don't edit them. The tests of the tool fail when a page doesn't match the code. After changing an
+option or its help text, regenerate the pages and commit them:
+
+```powershell
+$env:LINQ2DB_UPDATE_CLI_DOCS = '1'
+dotnet test --project Tests/LinqToDB.CLI/Tests.LinqToDB.CLI.csproj -c Testing --filter "FullyQualifiedName~CliReferenceDocsTests"
+Remove-Item Env:LINQ2DB_UPDATE_CLI_DOCS
+```
+
+`-c Testing` builds one target framework, so that two test runs don't write the same files at the same time.
+
+The other pages in `source/documentation/cli/` are written by hand, and so is the `toc.yml` there: add an entry for a
+new command.
+
 ## Publishing
 
 `.github/workflows/docs.yml` builds the site on every pull request that touches `docs/`, `README.md`,

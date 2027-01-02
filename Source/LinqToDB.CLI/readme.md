@@ -1,5 +1,5 @@
 <!-- omit in toc -->
-# LINQ to DB CLI tools
+# Linq To DB CLI tools
 
 <!-- mcp-name: io.github.linq2db/linq2db.cli -->
 
@@ -7,7 +7,7 @@
 > **NOTE**: This is not a library you could reference from your project, but command line utility, installed using `dotnet tool` command (see [installation notes](#installation)).
 ***
 
-> See [this page](https://linq2db.github.io/documentation/cli.html) for more detailed help.
+> See the [documentation](https://linq2db.github.io/documentation/cli/index.html) for guides and the full option reference.
 
 - [Installation](#installation)
   - [Choosing 32-bit vs 64-bit (Windows)](#choosing-32-bit-vs-64-bit-windows)
@@ -32,7 +32,7 @@ Update:
 
 `dotnet tool update -g linq2db.cli`
 
-General information on .NET Tools could be found [here](https://docs.microsoft.com/en-us/dotnet/core/tools/global-tools)
+See also [general information on .NET tools](https://learn.microsoft.com/en-us/dotnet/core/tools/global-tools).
 
 ### Choosing 32-bit vs 64-bit (Windows)
 
@@ -94,7 +94,7 @@ db2cli.exe validate -connect -connstring "DATABASE=mydb;HOSTNAME=localhost;PORT=
 
 ## Use
 
-To invoke tool use `dotnet-linq2db <PARAMETERS>` or `dotnet linq2db <PARAMETERS>` command.
+To invoke the tool, use the `dotnet-linq2db <PARAMETERS>` or `dotnet linq2db <PARAMETERS>` command.
 
 Available commands:
 
@@ -209,19 +209,19 @@ The MCP host configuration and linq2db configuration have different roles. The h
 
 For multiple projects or database groups, register the same CLI executable more than once and pass a different config file to each process. For example, an enterprise environment could register `ERP Databases` with `--config C:\mcp\erp.json` and `Analytics Databases` with `--config C:\mcp\analytics.json`. Each file should have its own top-level `mcp` metadata and only the profiles relevant to that project. This gives agents a clear project boundary while reusing the same linq2db CLI installation.
 
-For list of available options, use `dotnet linq2db help <command>` command.
+For the list of available options, use the `dotnet linq2db help <command>` command, or see the [option reference](https://linq2db.github.io/documentation/cli/index.html).
 
 ### Usage Examples
 
 #### Generate SQLite database model in current folder
 
-This command uses minimal set of options, required for scaffolding (database provider and connection string) and generates database model classes in current folder.
+This command uses the minimal set of options required for scaffolding (database provider and connection string) and generates database model classes in the current folder.
 
 `dotnet linq2db scaffold -p SQLite -c "Data Source=c:\Databases\MyDatabase.sqlite"`
 
 #### Generate SQLite database model using response file
 
-This command demonstrates use of configuration file with scaffold options combined with command line options.
+This command combines a configuration file with scaffold options and command line options.
 
 `dotnet linq2db scaffold -i database.json -c "Data Source=c:\Databases\MyDatabase.sqlite"`
 
@@ -238,13 +238,13 @@ database.json file:
 }
 ```
 
-Here you can see that connection string passed using both command line and `json` config file. In such cases option passed in command line takes precedence.
+Here the connection string is passed both on the command line and in the `json` config file. In such cases the option from the command line takes precedence.
 
 Scaffold configs (response files) are convenient in many ways:
 
 - you can store scaffolding options for your project in source control and share with other developers
 - with many options it is hard to work with command line
-- some options not available from CLI or hard to use due to CLI nature (e.g. various issues with escaping of parameters)
+- some options are not available from the CLI or are hard to use there (e.g. because of parameter escaping)
 
 ### Target language (C# / F#)
 

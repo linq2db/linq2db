@@ -287,17 +287,17 @@
 					"images/**",
 					"**.png",
 					"**.jpg",
-					"documentation/cli-help.txt",
 					".nojekyll"
 				]
 			},
 			{
-				// Redirect stubs: one page per article that moved from articles/ to documentation/, so the
-				// old URLs keep working. Plain HTML copied as is (a `redirect_url` page would drop the
-				// #anchor); `src` keeps them out of the content folders, they are published under
-				// articles/ all the same.
+				// Redirect stubs: one page per article that moved, from articles/ to documentation/ or inside
+				// documentation/, so the old URLs keep working. Plain HTML copied as is (a `redirect_url` page
+				// would drop the #anchor); `src` keeps them out of the content folders, they are published
+				// under the old URL all the same.
 				"files": [
-					"articles/**/*.html"
+					"articles/**/*.html",
+					"documentation/**/*.html"
 				],
 				"src": "redirects"
 			}

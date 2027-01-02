@@ -2213,7 +2213,7 @@ namespace Tests.LinqToDB.CLI
 				result.Output.  ShouldContain("SQL command timeout in seconds; 0 disables the option");
 				result.Output.  ShouldContain("SQL Server, PostgreSQL, MySQL/MariaDB, and SQLite");
 				result.Output.  ShouldContain("unsupported providers report a diagnostic");
-				result.Output.  ShouldContain("maximum number of result rows to read; 0 disables the limit");
+				result.Output.  ShouldContain("maximum number of result rows to read, 1000 by default; 0 disables the limit");
 				result.Output.  ShouldContain("Examples:");
 				result.Output.  ShouldContain("dotnet linq2db query --provider SQLite --connection-string \"Data Source=data.db\" --sql \"select * from Person\"");
 				result.Output.  ShouldContain("dotnet linq2db query --provider SQLite --connection-string \"Data Source=data.db\" --sql-file query.sql");

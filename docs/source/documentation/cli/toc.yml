@@ -1,0 +1,32 @@
+- name: Overview
+  href: index.md
+- name: Generate a data model
+  href: scaffold.md
+- name: Customize generated code
+  href: customization.md
+- name: Query a database
+  href: query.md
+- name: MCP server
+  href: mcp.md
+- name: Credentials
+  href: credentials.md
+- name: Command reference
+  items:
+  - name: scaffold
+    href: reference/scaffold.md
+  - name: template
+    href: reference/template.md
+  - name: query
+    href: reference/query.md
+  - name: execute
+    href: reference/execute.md
+  - name: schema
+    href: reference/schema.md
+  - name: config-init
+    href: reference/config-init.md
+  - name: credentials
+    href: reference/credentials.md
+  - name: mcp
+    href: reference/mcp.md
+  - name: skill
+    href: reference/skill.md
