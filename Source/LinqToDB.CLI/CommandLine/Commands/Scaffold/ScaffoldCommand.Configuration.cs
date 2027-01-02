@@ -19,7 +19,7 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 		/// </summary>
 		/// <param name="options">CLI options.</param>
 		/// <returns>Scaffold settings.</returns>
-		private static ScaffoldOptions ProcessScaffoldOptions(Dictionary<CliOption, object?> options)
+		internal static ScaffoldOptions ProcessScaffoldOptions(Dictionary<CliOption, object?> options)
 		{
 			ScaffoldOptions settings;
 
@@ -126,6 +126,10 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			// stored procedure signatures
 			if (options.Remove(DataModel.StoredProcedureTypes, out value))
 			{
+				// the list replaces the defaults
+				settings.GenerateProcedureSync  = false;
+				settings.GenerateProcedureAsync = false;
+
 				foreach (var strVal in (string[])value!)
 				{
 					switch (strVal)

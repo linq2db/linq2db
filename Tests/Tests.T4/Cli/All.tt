@@ -10,7 +10,7 @@
 	{
 		"--prefer-provider-types true",
 		"--ignore-duplicate-fk false",
-		"--safe-schema-only false",
+		"--safe-schema-only true",
 		"--load-sproc-schema true",
 		"--include-datatype true",
 		"--include-db-type true",

@@ -9,7 +9,7 @@
 	var options = new string[]
 	{
 		"--metadata none",
-		"--safe-schema-only false",
+		"--safe-schema-only true",
 		"--load-sproc-schema true",
 		"--add-association-extensions true",
 		"--add-init-context false", // use for option testing

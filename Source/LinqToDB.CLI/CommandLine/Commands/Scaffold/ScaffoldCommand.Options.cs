@@ -950,7 +950,7 @@ static class CustomFluentExtensions
 					null,
 					false,
 					true,
-					"enables generation of sync and async versions of stored procedure mapping",
+					"kinds of stored procedure call mappings to generate; replaces the default list",
 					null,
 					null,
 					null,

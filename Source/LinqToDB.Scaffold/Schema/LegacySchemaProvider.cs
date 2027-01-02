@@ -726,7 +726,7 @@ namespace LinqToDB.Schema
 			};
 
 			legacyOptions.LoadTable                 = t => options.LoadTableOrView(new SqlObjectName(t.Name, Schema: t.Schema), t.IsView);
-			legacyOptions.UseSchemaOnly             = options.UseSafeSchemaLoad;
+			legacyOptions.UseSchemaOnly             = !options.UseSafeSchemaLoad;
 			legacyOptions.IgnoreSystemHistoryTables = options.IgnoreSystemHistoryTables;
 
 			return legacyOptions;
