@@ -48,32 +48,31 @@ $failures = @()
 # --retry-failed-tests writes each attempt as its own .trx under Retries/<id>/<attempt>/: the first holds
 # the full run, the later ones only the tests they re-ran. The last attempt is then published at the top
 # of the results directory. Summing them all counts a test that failed and then passed as a failure.
+# run-provider-tests also re-runs a failed suite as a whole, which adds another Retries/<id>/.
 #
-# So group by file name, which is suite+TFM, and replay the attempts in order: a test's outcome is the
-# one from the last attempt that contains it. Attempt order is the numeric directory under Retries/,
-# with the top-level file last.
-$attemptOrder = {
-    # Sort-Object passes the item as $_, not as an argument.
-    if ($_.FullName -match '[/\\]Retries[/\\][^/\\]+[/\\](\d+)[/\\]') { [int] $Matches[1] } else { [int]::MaxValue }
-}
-
+# So group by file name, which is suite+TFM, keep the newest suite run (its attempts share the TestRun id)
+# and replay its attempts by start time: a test's outcome is the one from the last attempt that contains it.
 foreach ($group in $trx | Group-Object Name) {
-    $outcome = [ordered]@{}   # test name -> last outcome seen
-    $message = @{}            # test name -> failure message from that attempt
-    $baseCounters = $null
+    $attempts = @($group.Group | ForEach-Object {
+        [xml] $doc = Get-Content -LiteralPath $_.FullName -Raw
+        [pscustomobject]@{ Run = $doc.TestRun; Start = [datetimeoffset]::Parse($doc.TestRun.Times.start, [cultureinfo]::InvariantCulture) }
+    } | Sort-Object Start)
+    $attempts = @($attempts | Where-Object { $_.Run.id -eq $attempts[-1].Run.id })
 
-    foreach ($file in $group.Group | Sort-Object @{ Expression = $attemptOrder }) {
-        [xml] $doc = Get-Content -LiteralPath $file.FullName -Raw
-        # MTP writes the VSTest schema, so counters are on ResultSummary/Counters.
-        if ($null -eq $baseCounters) { $baseCounters = $doc.TestRun.ResultSummary.Counters }
+    # Keyed by test id: names repeat, because they don't include the class.
+    $outcome = [ordered]@{}   # test id -> last outcome seen
+    $message = @{}            # test id -> failure message from that attempt
+    $name    = @{}            # test id -> test name
 
-        foreach ($r in @($doc.TestRun.Results.UnitTestResult)) {
+    foreach ($attempt in $attempts) {
+        foreach ($r in @($attempt.Run.Results.UnitTestResult)) {
             # A remote-vs-direct SQL mismatch (BaselinesWriter.Write) needs both cases in one process. A retry
             # runs only the failed one, so it always passes and proves nothing: the failure stands.
-            if ($message[$r.testName] -like '*Baselines for remote context*') { continue }
+            if ($message[$r.testId] -like '*Baselines for remote context*') { continue }
 
-            $outcome[$r.testName] = $r.outcome
-            $message[$r.testName] = ($r.Output.ErrorInfo.Message -join ' ').Trim()
+            $outcome[$r.testId] = $r.outcome
+            $message[$r.testId] = ($r.Output.ErrorInfo.Message -join ' ').Trim()
+            $name[$r.testId]    = $r.testName
         }
     }
 
@@ -84,23 +83,25 @@ foreach ($group in $trx | Group-Object Name) {
     $skipped     = @($outcome.Keys | Where-Object { $outcome[$_] -eq 'NotExecuted' }).Count
     $total       = $outcome.Count
 
+    $baseCounters = $attempts[0].Run.ResultSummary.Counters
+
     # The counters summarise the same rows, so a disagreement means one of the two is being read
     # wrongly - say so rather than quietly reporting a different number from Azure's.
-    if ($null -ne $baseCounters -and [int] $baseCounters.total -ne $total) {
+    if ([int] $baseCounters.total -ne $total) {
         Write-Host "::warning::report-trx: $($group.Name) lists $total results but its counters say $([int] $baseCounters.total)"
     }
 
     $rows += [pscustomobject]@{
         File     = $group.Name
-        Attempts = $group.Count
+        Attempts = $attempts.Count
         Total    = $total
         Passed   = $total - $skipped - $stillFailed.Count
         Failed   = $stillFailed.Count
         Skipped  = $skipped
     }
 
-    foreach ($name in $stillFailed) {
-        $failures += [pscustomobject]@{ Test = $name; Message = "[$($outcome[$name])] $($message[$name])".Trim() }
+    foreach ($id in $stillFailed) {
+        $failures += [pscustomobject]@{ Test = $name[$id]; Message = "[$($outcome[$id])] $($message[$id])".Trim() }
     }
 }
 
