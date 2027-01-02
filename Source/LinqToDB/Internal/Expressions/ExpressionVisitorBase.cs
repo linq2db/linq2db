@@ -135,5 +135,10 @@ namespace LinqToDB.Internal.Expressions
 		{
 			return node;
 		}
+
+		internal virtual Expression VisitCompiledParameterExpression(CompiledParameterExpression node)
+		{
+			return node;
+		}
 	}
 }

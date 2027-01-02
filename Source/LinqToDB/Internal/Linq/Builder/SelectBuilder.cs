@@ -81,7 +81,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (!Builder.DataContext.SqlProviderFlags.IsWindowFunctionsSupported)
 						{
-							if (flags.IsExpression())
+							// Counted on the client, the rows of a DISTINCT would be numbered after it.
+							if (flags.IsExpression() && !flags.IsRowReadLater())
 							{
 								return ExpressionBuilder.RowCounterParam;
 							}

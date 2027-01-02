@@ -2737,6 +2737,29 @@ namespace Tests.Linq
 				.Select(x => x.Cents - operand)
 				.Single()
 				.ShouldBe(1);
+
+			// The client calculates the values above. In SQL a factor is not a stored value, a term is.
+			row
+				.Select(x => new { Product = Sql.AsSql(x.Cents * operand), Sum = Sql.AsSql(x.Cents + operand), Rest = Sql.AsSql(x.Cents - operand) })
+				.Single()
+				.ShouldBe(new { Product = 6, Sum = 5, Rest = 1 });
+
+			group
+				.Select(g => new { Product = Sql.AsSql(g.Sum(x => x.Cents) * operand), Quotient = Sql.AsSql(g.Sum(x => x.Cents) / operand), Sum = Sql.AsSql(g.Sum(x => x.Cents) + operand) })
+				.Single()
+				.ShouldBe(new { Product = 14, Quotient = 3, Sum = 9 });
+
+			table
+				.Where(x => x.Cents * operand == 6)
+				.Select(x => x.Id)
+				.Single()
+				.ShouldBe(1);
+
+			group
+				.Where(g => g.Sum(x => x.Cents) * operand == 14)
+				.Select(g => g.Key)
+				.Single()
+				.ShouldBe(1);
 		}
 
 		/// <summary>

@@ -162,6 +162,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
+		/// What is built within is calculated by the server, also where the client could do it.
+		/// </summary>
+		internal ExpressionBuildVisitor.StateHolder<BuildFlags> UsingServerCalculation()
+		{
+			return _buildVisitor.UsingServerCalculation();
+		}
+
+		/// <summary>
 		/// Reads <paramref name="operand"/>, which a calculation consumes, the way the reader reads a value of the projection into
 		/// .NET; <paramref name="written"/> is the operand as the query writes it.
 		/// </summary>

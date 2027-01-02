@@ -103,7 +103,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				switch (expression)
 				{
 					// Expose turns a captured data context into a query root.
-					case ConstantExpression or ParameterExpression or SqlQueryRootExpression:
+					case ConstantExpression or ParameterExpression or CompiledParameterExpression or SqlQueryRootExpression:
 						return true;
 
 					case MemberExpression { Member: FieldInfo } field:

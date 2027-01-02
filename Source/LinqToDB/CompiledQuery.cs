@@ -72,7 +72,7 @@ namespace LinqToDB
 		{
 			public Expression CallTable(Expression expr, ParameterExpression ps, Expression? token, MethodType type)
 			{
-				var table = new CompiledTable<T>(expr, CollectDependentArgumentIndexes(expr, ps));
+				var table = new CompiledTable<T>(expr, CollectDependentArgumentIndexes(expr));
 
 				if (type == MethodType.ElementAsync)
 					return Expression.Call(
@@ -92,11 +92,11 @@ namespace LinqToDB
 		// Expose materialises a [SqlQueryDependent] argument that reads the argument array, so the query the
 		// compiled table caches is only valid for the values it was built from. Collect the slots those
 		// arguments read - once, here - so the table can key its cache on them.
-		static int[] CollectDependentArgumentIndexes(Expression expression, ParameterExpression ps)
+		static int[] CollectDependentArgumentIndexes(Expression expression)
 		{
 			var indexes = new List<int>();
 
-			expression.Visit((ps, indexes), static (context, e) =>
+			expression.Visit(indexes, static (indexes, e) =>
 			{
 				if (e is not MethodCallExpression mc)
 					return;
@@ -117,15 +117,10 @@ namespace LinqToDB
 					if (dependent[i] is SqlQueryDependentFormatAttribute && FormattableStringHelper.TrySplit(argument, out var format, out _))
 						argument = format;
 
-					argument.Visit(context, static (c, a) =>
+					argument.Visit(indexes, static (c, a) =>
 					{
-						if (a is BinaryExpression { NodeType: ExpressionType.ArrayIndex } arrayIndex
-							&& arrayIndex.Left == c.ps
-							&& arrayIndex.Right is ConstantExpression { Value: int idx }
-							&& !c.indexes.Contains(idx))
-						{
-							c.indexes.Add(idx);
-						}
+						if (a is CompiledParameterExpression { Index: var idx } && !c.Contains(idx))
+							c.Add(idx);
 					});
 				}
 			});
@@ -235,16 +230,16 @@ namespace LinqToDB
 		{
 			var ps = ExpressionBuilder.ParametersParam;
 
-			var info = query.Body.Transform((query, ps), static (context, pi) =>
+			var info = query.Body.Transform(query, static (query, pi) =>
 			{
 				switch (pi.NodeType)
 				{
 					case ExpressionType.Parameter :
 					{
-						var idx = context.query.Parameters.IndexOf((ParameterExpression)pi);
+						var idx = query.Parameters.IndexOf((ParameterExpression)pi);
 
 						if (idx >= 0)
-							return Expression.Convert(Expression.ArrayIndex(context.ps, ExpressionInstances.Int32(idx)), pi.Type);
+							return new CompiledParameterExpression(idx, pi.Type);
 
 						break;
 					}

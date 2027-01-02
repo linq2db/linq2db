@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -38,6 +39,28 @@ namespace LinqToDB.Internal.Expressions
 			if (visitor is ExpressionVisitorBase baseVisitor)
 				return baseVisitor.VisitSqlDefaultIfEmptyExpression(this);
 			return base.Accept(visitor);
+		}
+
+		public override bool Equals([NotNullWhen(true)] object? obj)
+		{
+			if (ReferenceEquals(this, obj))
+				return true;
+
+			return obj is SqlDefaultIfEmptyExpression other
+				&& ExpressionEqualityComparer.Instance.Equals(InnerExpression, other.InnerExpression)
+				&& NotNullExpressions.SequenceEqual(other.NotNullExpressions, ExpressionEqualityComparer.Instance);
+		}
+
+		public override int GetHashCode()
+		{
+			var hashCode = new HashCode();
+
+			hashCode.Add(InnerExpression, ExpressionEqualityComparer.Instance);
+
+			foreach (var notNull in NotNullExpressions)
+				hashCode.Add(notNull, ExpressionEqualityComparer.Instance);
+
+			return hashCode.ToHashCode();
 		}
 
 		public override string ToString()

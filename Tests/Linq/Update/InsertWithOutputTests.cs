@@ -1316,6 +1316,32 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public int      Count { get; set; }
+			[Column]     public DateTime Date  { get; set; }
+
+			public static readonly ShiftedRow[] Data = [new() { Id = 1, Count = 1, Date = new DateTime(2026, 5, 4, 10, 0, 0) }];
+		}
+
+		// The statement returns the shifted date itself, not what the client could shift.
+		[Test]
+		public void InsertWithOutputOfShiftedDate([IncludeDataSources(true, FeatureInsertOutputSingleWithExpressions)] string context)
+		{
+			var date = new DateTime(2026, 5, 4, 10, 0, 0);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			table
+				.InsertWithOutput(
+					() => new ShiftedRow { Id = 2, Count = 1, Date = date },
+					inserted => new { Shifted = inserted.Date.AddDays(0.5), inserted.Count })
+				.ShouldBe(new { Shifted = new DateTime(2026, 5, 4, 22, 0, 0), Count = 1 });
+		}
+
+		[Table]
 		sealed class OutputComplexColumnTable
 		{
 			[PrimaryKey] public int Id { get; set; }

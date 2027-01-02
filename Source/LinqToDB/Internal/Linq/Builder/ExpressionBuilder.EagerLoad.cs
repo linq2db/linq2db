@@ -64,6 +64,15 @@ namespace LinqToDB.Internal.Linq.Builder
 						ctx.dependencies.Add(binary.Right);
 						return false;
 					}
+
+					// The NULL of a row that is not there is read as the default of the type, which can be a key of another
+					// row. So a key that the load tests is read as a nullable one too.
+					if (GetTestedForNull(binary) is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsNullableType: true, Operand: MemberExpression { Type.IsNullableType: false } key } tested
+						&& ctx.builder.BuildSqlExpression(ctx.context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression)
+					{
+						ctx.dependencies.Add(tested);
+						return false;
+					}
 				}
 				else if (e is SqlPlaceholderExpression placeholder)
 				{
@@ -73,6 +82,62 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				return true;
 			});
+		}
+
+		/// <summary>
+		/// Builds the keys that the eager loads in <paramref name="expression"/> read from <paramref name="context"/>
+		/// as columns of that context. A key that a load only tests for <see langword="null"/> stands as that test.
+		/// </summary>
+		/// <returns><paramref name="expression"/> with the keys in place of the eager loads.</returns>
+		internal Expression BuildEagerLoadKeys(IBuildContext context, Expression expression)
+		{
+			return expression.Transform(e =>
+			{
+				if (e is not SqlEagerLoadExpression eagerLoad)
+					return new TransformInfo(e);
+
+				var dependencies = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+
+				var sequence = ExpandContexts(context, eagerLoad.SequenceExpression);
+
+				CollectDependencies(context, sequence, dependencies);
+
+				var read = CollectReadDependencies(sequence, dependencies);
+				var keys = dependencies
+					.Select(d => (IsRead: read.Contains(d), Key: BuildSqlExpression(context, d, BuildPurpose.Sql, BuildFlags.ForKeys)))
+					.Select(k => k.IsRead || k.Key is not SqlPlaceholderExpression ? k.Key : SequenceHelper.MakeNotNullCondition(k.Key))
+					.Select(k => Expression.Convert(k, typeof(object)));
+
+				return new TransformInfo(new SqlAdjustTypeExpression(Expression.NewArrayInit(typeof(object), keys), eagerLoad.Type, MappingSchema), true);
+			});
+		}
+
+		// The dependencies that a load reads the value of. The rest it only tests for null.
+		static HashSet<Expression> CollectReadDependencies(Expression sequence, HashSet<Expression> dependencies)
+		{
+			var read = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+
+			sequence.Visit((read, dependencies), static (ctx, e) =>
+			{
+				if (GetTestedForNull(e) is { } tested && (ctx.dependencies.Contains(tested) || ctx.dependencies.Contains(tested.UnwrapConvert())))
+					return false;
+
+				if (!ctx.dependencies.Contains(e))
+					return true;
+
+				ctx.read.Add(e);
+
+				return false;
+			});
+
+			return read;
+		}
+
+		static Expression? GetTestedForNull(Expression expression)
+		{
+			return expression is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
+				? test.Right.IsNullValue ? test.Left : test.Left.IsNullValue ? test.Right : null
+				: null;
 		}
 
 		private static readonly Type[] ValueTupleTypes =

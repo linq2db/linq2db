@@ -56,6 +56,62 @@ namespace Tests.Exceptions
 		}
 
 		[Test]
+		public void NonNullableMax2InConcat(
+			// ClickHouse and YDB refuse the correlated aggregate.
+			[DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					max = p.Children
+						.Where(_ => _.ParentID < 0)
+						.Max(_ => _.ParentID)
+				};
+
+			Assert.That(() => q.Concat(q).ToList(), Throws.InvalidOperationException);
+		}
+
+		[Test]
+		public void NonNullableMax2InUnion(
+			// ClickHouse and YDB refuse the correlated aggregate.
+			[DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				from p in db.Parent
+				select p.Children
+					.Where(_ => _.ParentID < 0)
+					.Max(_ => _.ParentID);
+
+			Assert.That(() => q.Union(q).ToList(), Throws.InvalidOperationException);
+		}
+
+		[Test]
+		public void NonNullableMax2InDistinct(
+			// ClickHouse and YDB refuse the correlated aggregate.
+			[DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					max = p.Children
+						.Where(_ => _.ParentID < 0)
+						.Max(_ => _.ParentID)
+				};
+
+			Assert.That(() => q.Distinct().ToList(), Throws.InvalidOperationException);
+		}
+
+		[Test]
 		public void NonNullableAverage([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

@@ -309,7 +309,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			foreach (var map in _fieldsMap)
 			{
-				if (map.Value.placeholder.Equals(placeholder))
+				// The type is the one the field is read at, see GetOrCreateVirtualField.
+				if (map.Value.placeholder.Equals(placeholder.WithType(map.Value.placeholder.Type)))
 				{
 					if (map.Value.field.Column is { } innerColumn)
 					{
@@ -410,7 +411,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resolvedFieldPlaceholder == null)
 				throw new InvalidOperationException();
 
-			return GetOrCreateVirtualField(resolvedFieldPlaceholder, placeholder.Type);
+			return GetOrCreateVirtualField(resolvedFieldPlaceholder.WithType(placeholder.Type), placeholder.Type);
 		}
 
 		// A field is identified by its SqlCteField, not by the placeholder: the same field can be read at another

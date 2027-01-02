@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
 
@@ -586,7 +586,7 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 			{
 				// Exact type match: a derived node could add children.
 				return node.GetType() == typeof(SqlQueryRootExpression)
-					|| node is ConstantPlaceholderExpression or DefaultValueExpression;
+					|| node is ConstantPlaceholderExpression or DefaultValueExpression or CompiledParameterExpression;
 			}
 
 			bool IsDeclared(ParameterExpression parameter)

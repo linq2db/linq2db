@@ -3125,6 +3125,55 @@ namespace Tests.xUpdate
 						(d, i) => new { i.Id, i.Key, i.Payload }));
 		}
 
+		[Table]
+		sealed class ShiftedRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public int      Count { get; set; }
+			[Column]     public DateTime Date  { get; set; }
+
+			public static readonly ShiftedRow[] Data = [new() { Id = 1, Count = 1, Date = new DateTime(2026, 5, 4, 10, 0, 0) }];
+		}
+
+		// The statement returns the shifted date itself, not what the client could shift.
+		[Test]
+		public void UpdateWithOutputOfShiftedDate([IncludeDataSources(true, FeatureUpdateOutputWithoutOldMultipleWithExpressions)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ShiftedRow.Data);
+
+			var shifted = new DateTime(2026, 5, 4, 22, 0, 0);
+
+			table
+				.Where(r => r.Id == 1)
+				.UpdateWithOutput(
+					r => new ShiftedRow { Count = r.Count + 1 },
+					(deleted, inserted) => new { Shifted = inserted.Date.AddDays(0.5) })
+				.ToList()
+				.ShouldBe([new { Shifted = shifted }]);
+
+			table
+				.Where(r => r.Id == 1)
+				.UpdateWithOutput(
+					r => new ShiftedRow { Count = r.Count + 1 },
+					(deleted, inserted) => new { Inner = new { Shifted = inserted.Date.AddDays(0.5) }, inserted.Count })
+				.ToList()
+				.ShouldBe([new { Inner = new { Shifted = shifted }, Count = 3 }]);
+
+			table
+				.Where(r => r.Id == 1)
+				.UpdateWithOutput(
+					r => new ShiftedRow { Count = r.Count + 1 },
+					(deleted, inserted) => inserted.Date.AddDays(0.5))
+				.ToList()
+				.ShouldBe([shifted]);
+
+			table
+				.Select(r => r.Count)
+				.Single()
+				.ShouldBe(4);
+		}
+
 		[Table("OutputOrderedMessage")]
 		class OutputOrderedMessage
 		{

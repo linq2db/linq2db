@@ -279,6 +279,74 @@ namespace Tests.Linq
 			Assert.That(res[0].Id, Is.EqualTo(2));
 		}
 
+		struct ClockHour
+		{
+			public int Value;
+
+			public static implicit operator ClockHour(int value) => new() { Value = value };
+			// long conversion needed for sqlite, decimal - for oracle
+			public static implicit operator ClockHour(long value) => new() { Value = (int)value };
+			public static implicit operator ClockHour(decimal value) => new() { Value = (int)value };
+
+			public static ClockHour operator +(ClockHour left, int right) => new() { Value = (left.Value + right) % 24 };
+		}
+
+		sealed class ClockTable
+		{
+			[PrimaryKey]                        public int       Id   { get; set; }
+			[Column(DataType = DataType.Int32)] public ClockHour Hour { get; set; }
+		}
+
+		// An operator of the type itself need not be the operator SQL has.
+		[Test]
+		public void BinaryOperator_Unmapped_CompiledParameter([DataSources(WITH_REMOTE)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<ClockHour, DataParameter>(v => new DataParameter(null, v.Value, DataType.Int32, null));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable([new ClockTable { Id = 1, Hour = 23 }]);
+
+			var query = CompiledQuery.Compile((IDataContext dc, int hours) => dc
+				.GetTable<ClockTable>()
+				.Select(r => r.Hour + hours));
+
+			query(db, 3)
+				.Single()
+				.Value
+				.ShouldBe(2);
+
+			// The parameter is an operand of the operand.
+			var nested = CompiledQuery.Compile((IDataContext dc, int hours) => dc
+				.GetTable<ClockTable>()
+				.Select(r => r.Hour + r.Id * hours));
+
+			nested(db, 3)
+				.Single()
+				.Value
+				.ShouldBe(2);
+
+			// A captured value is no different.
+			var captured = 3;
+
+			tb
+				.Select(r => new { Direct = r.Hour + captured, Nested = r.Hour + r.Id * captured })
+				.Single()
+				.ShouldBe(new { Direct = new ClockHour { Value = 2 }, Nested = new ClockHour { Value = 2 } });
+
+			var distinct = CompiledQuery.Compile((IDataContext dc, int hours) => dc
+				.GetTable<ClockTable>()
+				.Select(r => new { r.Id, r.Hour, Later = r.Hour + r.Id * hours })
+				.Distinct());
+
+			distinct(db, 3)
+				.Single()
+				.Later
+				.Value
+				.ShouldBe(2);
+		}
+
 		#region Generic operator registration — open-definition fallback
 
 		// RegisterBinaryInternal(..., isGenericTypeMatch: true) stores extra open-generic-definition

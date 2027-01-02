@@ -168,7 +168,7 @@ namespace Tests.Linq
 		/// Providers that refuse a date shifted by a <em>declared</em> duration.
 		/// </summary>
 		/// <remarks>
-		/// The shift list plus two that reach it only from a declaration. Access and Informix cannot turn a difference
+		/// The shift list plus one that reaches it only from a declaration. Access cannot turn a difference
 		/// into a value, so a shift built from one is refused before the SQL builder ever sees it - but a declared
 		/// column hands the amount over directly, and then the refusal is the shift's own.
 		/// <para>
@@ -178,8 +178,7 @@ namespace Tests.Linq
 		/// </remarks>
 		const string UnsupportedDeclaredShiftProviders =
 			UnsupportedShiftProviders         + "," +
-			TestProvName.AllNativeAccess      + "," +
-			TestProvName.AllInformix;
+			TestProvName.AllNativeAccess;
 
 		/// <summary>
 		/// Providers that refuse the shift one step earlier, while the expression is still being built.

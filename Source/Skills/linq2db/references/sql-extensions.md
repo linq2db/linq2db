@@ -11,8 +11,9 @@ know, a reusable expression, or a computed property that must translate.
   `Precedence = LinqToDB.SqlQuery.Precedence.Additive`, or it gets no parentheses inside `*`. Both take a first
   argument with a provider name to give each database its own form; repeat the attribute per provider.
 - `ServerSideOnly = true`: the method is never evaluated on the client; its body throws `ServerSideOnlyException`
-  (analyzer L2DB1004). Without it, a call
-  whose arguments are all known on the client may be computed there.
+  (analyzer L2DB1004). Set it as well when the body returns something else than the SQL. Without it, a call
+  whose arguments are all known on the client may be computed there. In the final projection one argument that the
+  client calculates is enough, also when it reads a column and also with `PreferServerSide = true`.
 - `IsPredicate = true` lets a `bool` expression stand alone in `Where`.
 - `[Sql.Extension(typeof(Builder))]` with an `Sql.IExtensionCallBuilder` builds SQL with variable structure.
 - Many SQL functions already exist under `Sql.*` (`Sql.DateDiff`, `Sql.Like`, `Sql.Between`, `Sql.Lower`, ...); check

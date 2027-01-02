@@ -2233,6 +2233,30 @@ namespace Tests.Linq
 			documentCombinedJson.ToArray();
 		}
 
+		[Test]
+		public void LegacyAnalyticInSetProjection(
+			[SupportsAnalyticFunctionsContext(false, TestProvName.AllSqlServer2008Minus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				select Sql.Ext
+					.Max(c.ChildID)
+					.Over()
+					.PartitionBy(c.ParentID)
+					.ToValue();
+
+			var expected =
+				from c in Child
+				select Child
+					.Where(x => x.ParentID == c.ParentID)
+					.Max(x => x.ChildID);
+
+			AreEqual(expected.Distinct(), query.Distinct());
+			AreEqual(expected.Concat(expected), query.Concat(query));
+		}
+
 		// These legacy-analytic NULLS tests run on the full analytic provider set (SupportsAnalyticFunctionsContext),
 		// excluding SQL Server 2005/2008 which have no aggregate window functions (SUM() OVER (ORDER BY ...)). A
 		// requested NULLS FIRST surfaces differently per provider, so the assertion is gated on the provider's

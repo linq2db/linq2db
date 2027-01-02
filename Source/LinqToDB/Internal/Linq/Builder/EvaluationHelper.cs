@@ -27,18 +27,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						return Expression.Constant(dataContext, e.Type);
 					}
 				}
-				else if (e.NodeType == ExpressionType.ArrayIndex)
+				else if (e is CompiledParameterExpression parameter && parameterValues != null)
 				{
-					if (parameterValues != null)
-					{
-						var arrayIndexExpr = (BinaryExpression)e;
-
-						var index = EvaluateExpression(arrayIndexExpr.Right, dataContext, parameterValues) as int?;
-						if (index != null)
-						{
-							return Expression.Constant(parameterValues[index.Value]);
-						}
-					}
+					return parameter.ReadFrom(Expression.Constant(parameterValues));
 				}
 				else if (e.NodeType == ExpressionType.Parameter)
 				{

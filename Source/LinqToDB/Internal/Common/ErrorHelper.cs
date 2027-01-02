@@ -27,6 +27,12 @@
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
 		public const string Error_DistinctByOrderingInCte          = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead.";
+		public const string Error_Distinct_ClientValue             =
+			"Distinct() cannot be applied to a value that is computed on the client from columns the row does not contain: "
+			+ "DISTINCT in SQL would compare those columns, not the value. Rewrite the query in one of these ways:\n"
+			+ "  - compare the values on the client:   .AsEnumerable().Select(x => F(x.Id)).Distinct()\n"
+			+ "  - keep the columns in the row:        .Select(x => new { x.Id, Value = F(x.Id) }).Distinct() (one row per distinct Id)\n"
+			+ "  - compute the value after Distinct(): .Select(x => x.Id).Distinct().Select(id => F(id)) (one value per distinct Id)";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 		public const string Error_EnumerableSource_NullRecord      = "An enumerable source cannot hold null records.";
@@ -103,6 +109,7 @@
 		/// </summary>
 		public const string Error_Interval_UndeclaredOperand                      = "Cannot combine a duration whose unit is declared with one stored through a value converter, which does not say what its number counts. Declare that column with DurationAttribute, or combine the two in .NET.";
 		public const string Error_Interval_Shift                                  = "Adding a TimeSpan to a date/time value is not supported by current provider.";
+		public const string Error_Interval_ShiftConverted                         = "Adding a TimeSpan to a column that has a value converter cannot be translated to SQL.";
 		/// <summary><c>{0}</c> - the requested component unit, <c>{1}</c> - the finest unit the provider resolves.</summary>
 		public const string Error_Interval_ComponentBelowResolution               = "Current provider measures elapsed time to the {1}, so the {0} component of an interval is always zero and is not translated.";
 

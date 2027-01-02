@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB.Internal.Common;
@@ -150,9 +151,24 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (_inExpression || selectQuery.Select.IsDistinct || (selectQuery.HasSetOperators && HasNonUnionAllSetOperators(selectQuery)))
 				{
+					// A column that the other columns of a DISTINCT decide has one value for each distinct row, so it is left
+					// to those that read it.
+					var decided = !_inExpression
+						&& selectQuery.Select.IsDistinct
+						&& !selectQuery.Select.IsDistinctOn
+						&& !selectQuery.HasSetOperators
+						&& selectQuery.OrderBy.IsEmpty
+						&& selectQuery.GroupBy.IsEmpty
+						&& selectQuery.Select.Columns.Count > 1
+							? FindDecidedColumns(selectQuery)
+							: null;
+
 					// Collect columns when query is used in expression context or has non-UNION-ALL set operators
 					foreach (var column in selectQuery.Select.Columns)
 					{
+						if (decided?.Contains(column) == true)
+							continue;
+
 						MarkColumnUsed(column);
 					}
 				}
@@ -379,6 +395,91 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return _currentExistsPredicate?.SubQuery != selectQuery 
 			       && _currentSqlTableLikeSource?.SourceQuery != selectQuery
 			       && _currentUpdateQuery != selectQuery;
+		}
+
+		// The columns of a DISTINCT query that its other columns decide: a column that has one value for each row of them, and
+		// an expression over such columns. Taken in order, so that of two equal columns one stays.
+		static HashSet<SqlColumn>? FindDecidedColumns(SelectQuery selectQuery)
+		{
+			HashSet<SqlColumn>? decided = null;
+
+			var held = new HeldColumns(selectQuery);
+
+			if (!held.HasEqualities && selectQuery.Select.Columns.TrueForAll(static c => QueryHelper.UnwrapNullablity(c.Expression) is SqlColumn or SqlFieldBase))
+				return null;
+
+			foreach (var column in selectQuery.Select.Columns)
+			{
+				held.Clear();
+
+				var isEmpty = true;
+
+				foreach (var other in selectQuery.Select.Columns)
+				{
+					if (!ReferenceEquals(other, column)
+						&& decided?.Contains(other) != true
+						&& QueryHelper.UnwrapNullablity(other.Expression) is var selected and (SqlColumn or SqlFieldBase))
+					{
+						held.Add(selected);
+						isEmpty = false;
+					}
+				}
+
+				if (!isEmpty && IsDecided(column, held))
+					(decided ??= new(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default)).Add(column);
+			}
+
+			return decided;
+		}
+
+		static bool IsDecided(SqlColumn column, HeldColumns held)
+		{
+			var expression = QueryHelper.UnwrapNullablity(column.Expression);
+
+			if (expression is SqlColumn or SqlFieldBase)
+				return held.ContainsByCondition(expression);
+
+			if (QueryHelper.ContainsAggregationOrWindowFunction(expression))
+				return false;
+
+			var readsColumn = false;
+
+			// A DISTINCT takes values that are equal for one. A string can be equal to another in a different case, a decimal
+			// in a different scale, and an expression over them tells such values apart.
+			var isOutside = false;
+
+			expression.VisitParentFirst(e =>
+			{
+				if (isOutside)
+					return false;
+
+				if (held.IsRowTestHeld(e))
+				{
+					readsColumn = true;
+					return false;
+				}
+
+				switch (e)
+				{
+					case SelectQuery:
+					case SqlParameterizedExpressionBase { IsPure: false }:
+					{
+						isOutside = true;
+						break;
+					}
+
+					case SqlColumn or SqlFieldBase:
+					{
+						readsColumn = true;
+						isOutside   = !held.ContainsByCondition((ISqlExpression)e) || !HeldColumns.IsStoredAsNumber((ISqlExpression)e);
+						break;
+					}
+				}
+
+				return !isOutside;
+			});
+
+			return !isOutside && readsColumn;
 		}
 
 		private bool HasNonUnionAllSetOperators(SelectQuery selectQuery)

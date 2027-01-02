@@ -105,7 +105,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			ColumnDescriptor?  columnDescriptor,
 			bool               doNotCheckCompatibility = false,
 			string?            alias                   = null,
-			BuildParameterType buildParameterType      = BuildParameterType.Default)
+			BuildParameterType buildParameterType      = BuildParameterType.Default,
+			bool               keepsValueType          = false)
 		{
 			if (columnDescriptor is null && expr is ConstantExpression { Value: null })
 				return null;
@@ -136,7 +137,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// value is read from the store dictionary instead.
 			expr = ReplaceDynamicColumnGetters(expr, mappingSchema);
 
-			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType);
+			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType, keepsValueType);
 
 			if (entry is null)
 				return null;
@@ -211,7 +212,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
-		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType)
+		/// <summary>
+		/// The type of a value that is written as the values of <paramref name="columnDescriptor"/> are and is compared with a
+		/// date computed from them, which the column may not hold: what is stored in the column is a date, and the type is the
+		/// one such a date has without a column.
+		/// </summary>
+		/// <remarks>
+		/// A column stored with a time zone lends that much, because it says how the value is read, but not the digits it is
+		/// declared with.
+		/// </remarks>
+		internal static DbDataType GetComputedDateType(MappingSchema mappingSchema, ColumnDescriptor columnDescriptor)
+		{
+			var columnType = columnDescriptor.GetDbDataType(true);
+
+			if (columnType.DataType == DataType.DateTimeOffset)
+				return new DbDataType(columnType.SystemType, DataType.DateTimeOffset);
+
+			var storedType = columnDescriptor.ValueConverter?.ToProviderExpression.Body.Type ?? columnType.SystemType;
+
+			return mappingSchema.GetDbDataType(storedType).WithSystemType(columnType.SystemType);
+		}
+
+		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType, bool keepsValueType = false)
 		{
 			Type? elementType     = null;
 			var   isParameterList = buildParameterType == BuildParameterType.InPredicate;
@@ -230,7 +252,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			var valueType        = elementType ?? paramExpression.Type;
 			var paramType        = elementType ?? paramExpression.UnwrapConvertToNotObject().Type;
 
-			var paramDataType = columnDescriptor?.GetDbDataType(true) ?? mappingSchema.GetDbDataType(paramType);
+			var paramDataType = columnDescriptor == null ? mappingSchema.GetDbDataType(paramType)
+				: keepsValueType                         ? GetComputedDateType(mappingSchema, columnDescriptor)
+				:                                          columnDescriptor.GetDbDataType(true);
+
 			if (paramDataType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
 				paramDataType = mappingSchema.GetUnderlyingDataType(paramType, out _).Type;
 

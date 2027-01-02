@@ -57,6 +57,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			protected override bool AddsFractionOfUnit => true;
+
+			protected override bool ShiftsByNativeInterval(ITranslationContext translationContext, Type temporalType)
+			{
+				return true;
+			}
+
 			/// <summary>
 			/// Oracle gives the offset in two pieces and signs both, so a negative offset of an hour and a half
 			/// arrives as -1 and -30 and the two simply add.
