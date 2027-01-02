@@ -935,6 +935,105 @@ namespace Tests.Linq
 				.ShouldBe(optimizeJoins ? 2 : 3);
 		}
 
+		// The rows the RIGHT JOIN adds have no first person, and the second LEFT JOIN finds none for them either.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "firstJoin", AlsoWhenValue = SqlJoinType.Inner)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "firstJoin", AlsoWhenValue = SqlJoinType.Inner)]
+		public void EqualLeftJoinAfterRightJoinIsMerged([DataSources] string context, [Values(SqlJoinType.Inner, SqlJoinType.Left)] SqlJoinType firstJoin)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.Join(firstJoin, a => a.ID == p.ParentID)
+				from c in db.Child.RightJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID)
+				select new { c.ChildID, a.FirstName, b.LastName };
+
+			var expected =
+				from c in Child
+				join a in Person on c.ParentID equals a.ID into persons
+				from a in persons.DefaultIfEmpty()
+				select new { c.ChildID, a?.FirstName, a?.LastName };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected!, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// Only the first comparison rejects NULL. One is enough: the added rows have both left columns empty.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void EqualLeftJoinOnTwoColumnsAfterRightJoinIsMerged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keyed = db.Parent.HasUniqueKey(p => p.ParentID);
+
+			var query =
+				from g in db.GrandChild
+				from a in keyed.LeftJoin(a => a.ParentID == g.ParentID && a.Value1 == g.ParentID)
+				from c in db.Child.RightJoin(c => c.ChildID == g.ChildID)
+				from b in keyed.LeftJoin(b => b.ParentID == g.ParentID && b.Value1 == g.ParentID)
+				select new { c.ChildID, ID1 = (int?)a.ParentID, ID2 = (int?)b.ParentID };
+
+			var expected =
+				from c in Child
+				join g in GrandChild on c.ChildID equals g.ChildID into grandChildren
+				from g in grandChildren.DefaultIfEmpty()
+				let id = g?.ParentID is 1 or 3 ? g.ParentID : null
+				select new { c.ChildID, ID1 = id, ID2 = id };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// Native Access runs the same SQL but does not pair the added rows with the NULL key.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void NullSafeLeftJoinAfterRightJoinStaysApart([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("LeftJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			// The second join pairs the rows that the RIGHT JOIN adds with the NULL key, the first one has nothing there.
+			var query =
+				from g in db.GrandChild
+				from a in keyed.LeftJoin(a => a.Value1 == g.ParentID)
+				from c in db.Child.RightJoin(c => c.ChildID == g.ChildID)
+				from b in keyed.LeftJoin(b => b.Value1 == g.ParentID)
+				select new { c.ChildID, ID1 = (int?)a.ParentID, ID2 = (int?)b.ParentID };
+
+			var expected =
+				from c in Child
+				join g in GrandChild on c.ChildID equals g.ChildID into grandChildren
+				from g in grandChildren.DefaultIfEmpty()
+				let id = g?.ParentID is 1 or 3 ? g.ParentID : null
+				select new { c.ChildID, ID1 = id, ID2 = g == null ? 2 : id };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
 		// Native Access runs the same SQL but does not pair the added rows with the NULL key.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]

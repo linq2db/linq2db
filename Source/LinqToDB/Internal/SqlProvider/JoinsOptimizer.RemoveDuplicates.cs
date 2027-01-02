@@ -115,8 +115,10 @@ namespace LinqToDB.Internal.SqlProvider
 			List<EqualityFields> foundPairs;
 			if (join1 != null)
 			{
-				// an earlier join cannot drop the rows that a RIGHT or FULL JOIN adds, as join2 does
-				if (HasJoinThatAddsRows(fromTable, join1, join2))
+				var addsRowsBetween = HasJoinThatAddsRows(fromTable, join1, join2);
+
+				// an earlier join cannot drop the rows that a RIGHT or FULL JOIN adds, as an inner join2 does
+				if (addsRowsBetween && (join2.JoinType != JoinType.Left || join1.JoinType is not (JoinType.Inner or JoinType.Left)))
 					return false;
 
 				var found1 = SearchForJoinEqualityFields(manySource, join1);
@@ -178,6 +180,10 @@ namespace LinqToDB.Internal.SqlProvider
 
 					// currently no dependencies in search condition allowed for left join
 					if (IsDepended(statement, join1, join2))
+						return false;
+
+					// the added rows have no join1 and an empty left side, so join2 finds nothing for them if a comparison rejects NULL
+					if (addsRowsBetween && !HasComparisonRejectingNull(found2, join2Nullability))
 						return false;
 				}
 
@@ -339,6 +345,11 @@ namespace LinqToDB.Internal.SqlProvider
 			bool HasExtraComparison(IReadOnlyList<EqualityFields> pairs1, NullabilityContext nullability1, List<EqualityFields> pairs2, NullabilityContext nullability2)
 			{
 				return pairs1.Any(f1 => !pairs2.Exists(f2 => IsSameComparison(JoinType.Left, f1, nullability1, f2, nullability2)));
+			}
+
+			bool HasComparisonRejectingNull(List<EqualityFields> pairs, NullabilityContext joinNullability)
+			{
+				return pairs.Exists(f => RejectsNull(f, joinNullability));
 			}
 
 			static bool ReadsTableJoinedAfter(SqlTableSource fromTable, SqlJoinedTable join1, SqlJoinedTable join2)
