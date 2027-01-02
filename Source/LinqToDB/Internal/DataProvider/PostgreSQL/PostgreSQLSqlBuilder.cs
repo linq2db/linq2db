@@ -497,7 +497,10 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				(SqlPrecedenceKeys.Between,         match),
 				(SqlPrecedenceKeys.Class(Precedence.Unary),       prefix),
 				(SqlPrecedenceKeys.Class(Precedence.Bitwise),     other with { Associative = false }),
-				(SqlPrecedenceKeys.Class(Precedence.Concatenate), other with { Associative = false }));
+				(SqlPrecedenceKeys.Class(Precedence.Concatenate), other with { Associative = false }),
+				// a template declared as a comparison may be any other operator (@> <@ && ~ @@): one of that level is
+				// parenthesized inside it, which a real comparison predicate does not need
+				(SqlPrecedenceKeys.Template(Precedence.Comparison), other with { Level = Math.Max(otherLevel, Precedence.Comparison), Associative = false, Groups = SqlPrecedenceTable.AllGroups }));
 		}
 
 		protected override SqlPrecedenceTable PrecedenceTable => _precedenceTable;

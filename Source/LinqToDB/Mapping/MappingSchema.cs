@@ -208,6 +208,10 @@ namespace LinqToDB.Mapping
 		/// - value SQL type descriptor;
 		/// - value.
 		/// </param>
+		/// <remarks>
+		/// The generated SQL should be a literal or a function call. A leading minus, a chain of <c>||</c> or <c>+</c> and a
+		/// <c>::</c> cast are recognized too; any other operator expression must bring its own parentheses.
+		/// </remarks>
 		public MappingSchema SetValueToSqlConverter(Type type, Action<StringBuilder, SqlDataType, object> converter)
 		{
 			ValueToSqlConverter.SetConverter(type, (sb, dt, _, v) => converter(sb, new SqlDataType(dt), v));
@@ -224,6 +228,10 @@ namespace LinqToDB.Mapping
 		/// - value SQL type descriptor;
 		/// - value.
 		/// </param>
+		/// <remarks>
+		/// The generated SQL should be a literal or a function call. A leading minus, a chain of <c>||</c> or <c>+</c> and a
+		/// <c>::</c> cast are recognized too; any other operator expression must bring its own parentheses.
+		/// </remarks>
 		public MappingSchema SetValueToSqlConverter(Type type, Action<StringBuilder,SqlDataType,DataOptions,object> converter)
 		{
 			ValueToSqlConverter.SetConverter(type, (sb, t, options, value) => converter(sb, new SqlDataType(t), options, value));

@@ -101,8 +101,9 @@ namespace LinqToDB
 			/// </summary>
 			public int[]?         ArgIndices       { get; set; }
 			/// <summary>
-			/// Determines the priority of the expression in evaluation.
-			/// Refer to <see cref="SqlQuery.Precedence"/>.
+			/// The <see cref="SqlQuery.Precedence"/> class of the expression's outermost operator. Together with the
+			/// provider's operator order it decides where parentheses are needed, around the expression and around its
+			/// arguments. Any other value means the nearest constant.
 			/// </summary>
 			public int            Precedence       { get; set; }
 			/// <summary>

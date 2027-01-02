@@ -17,7 +17,11 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>An operand that is never parenthesized: a column, a literal, a function call.</summary>
 		public static readonly SqlOperatorPrecedence Primary = new(Precedence.Primary, SqlAssociativity.Left, false, SqlPrecedenceTable.AllGroups);
 
-		/// <summary>An operand of unknown shape: always parenthesized, and it wraps every non-primary operand.</summary>
+		/// <summary>
+		/// An operand of unknown shape: always parenthesized. As a parent it parenthesizes only an operand that is itself
+		/// unknown; for an operator that must wrap its operands, leave its key out of the table
+		/// (<see cref="SqlPrecedenceTable.this[string]"/>).
+		/// </summary>
 		public static readonly SqlOperatorPrecedence Unknown = new(Precedence.Unknown, SqlAssociativity.None, false, 0);
 	}
 }

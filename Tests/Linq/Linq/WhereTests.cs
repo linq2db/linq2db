@@ -248,10 +248,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Access only: BXOR sits below BAND and BOR there, so a BAND or BOR operand of BXOR, and a BAND operand of BOR, is
-		// emitted bare; the other providers' bitwise grouping is #6243's
+		// Access: BXOR sits below BAND and BOR there, so a BAND or BOR operand of BXOR, and a BAND operand of BOR, is
+		// emitted bare
 		[Test]
-		public void BinaryAndLeftOfXor([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		public void BinaryAndLeftOfXor([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -262,7 +262,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void BinaryAndRightOfXor([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		public void BinaryAndRightOfXor([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -273,7 +273,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void BinaryOrRightOfXor([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		public void BinaryOrRightOfXor([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -284,7 +284,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void BinaryAndUnderOr([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		public void BinaryAndUnderOr([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -296,7 +296,7 @@ namespace Tests.Linq
 
 		// Access lowers ~x to -1 - x, which needs its own grouping of a compound operand
 		[Test]
-		public void BitwiseNotKeepsOperandGrouping([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		public void BitwiseNotKeepsOperandGrouping([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 

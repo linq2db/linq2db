@@ -31,5 +31,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>Key of the template class a declared <see cref="Precedence"/> constant maps to.</summary>
 		public static string Class(int precedence) => "class " + precedence.ToString(CultureInfo.InvariantCulture);
+
+		/// <summary>
+		/// Key of the entry a template of a class has as the parent of its arguments. It is optional: without it the
+		/// entry of the class (<see cref="Class"/>) is used.
+		/// </summary>
+		public static string Template(int precedence) => "template " + precedence.ToString(CultureInfo.InvariantCulture);
 	}
 }

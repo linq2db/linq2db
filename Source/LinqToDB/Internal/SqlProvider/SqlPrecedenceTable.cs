@@ -24,14 +24,21 @@ namespace LinqToDB.Internal.SqlProvider
 		readonly Dictionary<string, SqlOperatorPrecedence> _entries;
 		// ForClass for every level from Unknown to Primary: it is asked for every non-operator operand of every render
 		readonly SqlOperatorPrecedence[]                   _byClass;
+		readonly SqlOperatorPrecedence[]                   _byTemplate;
 
 		SqlPrecedenceTable(Dictionary<string, SqlOperatorPrecedence> entries)
 		{
-			_entries = entries;
-			_byClass = new SqlOperatorPrecedence[Precedence.Primary + 1];
+			_entries    = entries;
+			_byClass    = new SqlOperatorPrecedence[Precedence.Primary + 1];
+			_byTemplate = new SqlOperatorPrecedence[Precedence.Primary + 1];
 
 			for (var level = 0; level < _byClass.Length; level++)
-				_byClass[level] = this[SqlPrecedenceKeys.Class(NearestClass(level))];
+			{
+				var nearest = NearestClass(level);
+
+				_byClass[level]    = this[SqlPrecedenceKeys.Class(nearest)];
+				_byTemplate[level] = entries.TryGetValue(SqlPrecedenceKeys.Template(nearest), out var template) ? template : _byClass[level];
+			}
 		}
 
 		static readonly int[] _classes =
@@ -42,8 +49,9 @@ namespace LinqToDB.Internal.SqlProvider
 		];
 
 		/// <summary>
-		/// The conservative default, correct on any dialect: only <c>* / %</c> above <c>+ -</c> above the predicates is
-		/// ordered; prefix operators, bitwise operators, concatenation and power are unordered with every other operator.
+		/// The conservative default, correct on any dialect: only <c>* / %</c> above <c>+ -</c> above the predicates, and a
+		/// prefix minus or negative literal above the predicates, are ordered; <c>~</c>, bitwise operators, concatenation
+		/// and power are unordered with every other operator.
 		/// </summary>
 		public static SqlPrecedenceTable Default { get; } = CreateDefault();
 
@@ -114,10 +122,10 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
-		/// A copy of this table with the arithmetic order every dialect shares: prefix <c>-</c> above <c>* / %</c> above
-		/// <c>+ -</c>, left to right. Other operators keep this table's entries.
+		/// A copy of this table with the usual arithmetic order: prefix <c>-</c> above <c>* / %</c> above <c>+ -</c>, left
+		/// to right. Other operators keep this table's entries.
 		/// </summary>
-		internal SqlPrecedenceTable WithOrderedArithmetic()
+		public SqlPrecedenceTable WithOrderedArithmetic()
 		{
 			const int arithmetic = ArithmeticGroup | PrefixGroup;
 
@@ -162,6 +170,17 @@ namespace LinqToDB.Internal.SqlProvider
 				return new SqlOperatorPrecedence(precedence, SqlAssociativity.None, false, AllGroups);
 
 			return _byClass[Math.Max(precedence, Precedence.Unknown)];
+		}
+
+		/// <summary>
+		/// The entry a template declared with <paramref name="precedence"/> has as the parent of its arguments: the
+		/// <see cref="SqlPrecedenceKeys.Template"/> entry of its class, or the class entry (<see cref="ForClass"/>).
+		/// </summary>
+		public SqlOperatorPrecedence ForTemplate(int precedence)
+		{
+			return precedence > Precedence.Primary
+				? ForClass(precedence)
+				: _byTemplate[Math.Max(precedence, Precedence.Unknown)];
 		}
 
 		static int NearestClass(int precedence)

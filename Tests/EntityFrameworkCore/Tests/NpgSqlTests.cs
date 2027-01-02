@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.EntityFrameworkCore.Tests.Models.NpgSqlEntities;
@@ -43,6 +44,14 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 
 			var efResult = query.ToArray();
 			var l2dbResult = query.ToLinqToDB().ToArray();
+
+			var sql = query
+				.ToLinqToDB()
+				.ToSqlQuery()
+				.Sql;
+
+			// the call delimits its argument
+			sql.ShouldContain("isempty(e.\"Duration\" * e.\"Duration\")", Case.Insensitive, sql);
 		}
 
 		// Npgsql's range operators are + (union), * (intersect) and - (except), which PostgreSQL groups by its own
@@ -95,6 +104,29 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			exceptOfUnionSql.ShouldContain("e.\"Duration\" - (e.\"Duration\" + e.\"Duration\")", Case.Sensitive, exceptOfUnionSql);
 			unionOfExceptSql.ShouldContain("e.\"Duration\" + (e.\"Duration\" - e.\"Duration\")", Case.Sensitive, unionOfExceptSql);
 			unionOfUnionSql.ShouldContain("e.\"Duration\" + (e.\"Duration\" + e.\"Duration\")", Case.Sensitive, unionOfUnionSql);
+		}
+		// PostgreSQL reads && and || of two tsquery values at one level, left to right: an OR on the right of an AND
+		// needs its brackets
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6390")]
+		public void NestedTextSearchOperatorsKeepTheirGrouping([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db = CreateContext(provider);
+
+			var query = db.Events
+				.Where(e => EF.Functions
+					.ToTsVector("simple", e.Name)
+					.Matches(EF.Functions.ToTsQuery("fat").And(EF.Functions.ToTsQuery("cat").Or(EF.Functions.ToTsQuery("rat")))))
+				.ToLinqToDB();
+
+			query.ToArray();
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			Regex
+				.IsMatch(sql, @"to_tsquery\([^()]+\) && \(to_tsquery\([^()]+\) \|\| to_tsquery\([^()]+\)\)")
+				.ShouldBeTrue(sql);
 		}
 
 		[Test]

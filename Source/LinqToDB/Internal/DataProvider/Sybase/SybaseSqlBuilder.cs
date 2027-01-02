@@ -45,11 +45,22 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		protected override ConcatBuildStyle ConcatStyle => ConcatBuildStyle.Pipes;
 
 		// T-SQL operator precedence; the place of `||` among the operators is not documented, so it stays unordered.
+		// Unlike SQL Server, a prefix minus binds tighter than `* / %` (measured on ASE 16.1: `100 / - 10 * 5` is -50).
 		// ASE rejects a prefix minus directly over `~` (`-~x`), so the two are unordered with each other.
-		static readonly SqlPrecedenceTable _precedenceTable = SqlServer.SqlServerSqlBuilder.TransactSqlPrecedence.With(
-			(SqlPrecedenceKeys.Concatenation,   SqlPrecedenceTable.Default[SqlPrecedenceKeys.Concatenation]),
-			(SqlPrecedenceKeys.Negation,        SqlServer.SqlServerSqlBuilder.TransactSqlPrecedence[SqlPrecedenceKeys.Negation]        with { Groups = SqlPrecedenceTable.PrefixGroup }),
-			(SqlPrecedenceKeys.BitwiseNegation, SqlServer.SqlServerSqlBuilder.TransactSqlPrecedence[SqlPrecedenceKeys.BitwiseNegation] with { Groups = SqlPrecedenceTable.ArithmeticGroup }));
+		static readonly SqlPrecedenceTable _precedenceTable = CreatePrecedenceTable();
+
+		static SqlPrecedenceTable CreatePrecedenceTable()
+		{
+			var transactSql = SqlServer.SqlServerSqlBuilder.TransactSqlPrecedence;
+			var prefix      = transactSql[SqlPrecedenceKeys.BitwiseNegation];
+
+			return transactSql.With(
+				(SqlPrecedenceKeys.Concatenation,           SqlPrecedenceTable.Default[SqlPrecedenceKeys.Concatenation]),
+				(SqlPrecedenceKeys.Negation,                prefix with { Groups = SqlPrecedenceTable.PrefixGroup }),
+				(SqlPrecedenceKeys.NegativeLiteral,         prefix),
+				(SqlPrecedenceKeys.BitwiseNegation,         prefix with { Groups = SqlPrecedenceTable.ArithmeticGroup }),
+				(SqlPrecedenceKeys.Class(Precedence.Unary), prefix));
+		}
 
 		protected override SqlPrecedenceTable PrecedenceTable => _precedenceTable;
 

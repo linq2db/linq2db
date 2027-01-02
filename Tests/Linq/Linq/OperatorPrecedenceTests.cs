@@ -7,12 +7,15 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 
 using LinqToDB;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -44,6 +47,22 @@ namespace Tests.Linq
 			new() { Id = 1, A = 48, B = 4, C = 2, N = 3,    S = "x" },
 			new() { Id = 2, A = 90, B = 6, C = 3, N = null, S = "y" },
 			new() { Id = 3, A = 72, B = 6, C = 2, N = 1,    S = "z" },
+		];
+
+		// a cell runs on the first set that can tell its groupings apart; the next three serve the remainder cells (every
+		// remainder of the first set is 0), the rest a few cells each, mostly a prefix or a bitwise operator beside a division
+		static readonly PrecedenceRow[][] RowSets =
+		[
+			Rows,
+			[new() { Id = 1, A = 46, B = 10, C = 4, N = 3, S = "x" }],
+			[new() { Id = 1, A = 48, B = 10, C = 2, N = 3, S = "x" }],
+			[new() { Id = 1, A = 46, B = 10, C = 3, N = 3, S = "x" }],
+			[new() { Id = 1, A = 60, B = 5,  C = 2, N = 3, S = "x" }],
+			[new() { Id = 1, A = 60, B = 4,  C = 1, N = 3, S = "x" }],
+			[new() { Id = 1, A = 4,  B = 6,  C = 2, N = 3, S = "x" }],
+			[new() { Id = 1, A = 5,  B = 3,  C = 1, N = 3, S = "x" }],
+			[new() { Id = 1, A = 60, B = 1,  C = 2, N = 3, S = "x" }],
+			[new() { Id = 1, A = 60, B = 5,  C = -1, N = 3, S = "x" }],
 		];
 
 		// integer division semantics differ by provider (Access divides as floating point); a cell whose correct
@@ -167,6 +186,50 @@ namespace Tests.Linq
 		[Sql.Expression("{0} = {1}", Precedence = Precedence.Comparison, IsPredicate = true, ServerSideOnly = true)]
 		static bool TemplateEquals(int x, int y) => x == y;
 
+		sealed class UnknownOperatorBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlBinaryExpression(typeof(int), builder.GetExpression("x")!, "@@", builder.GetExpression("y")!);
+			}
+		}
+
+		[Sql.Extension("", ServerSideOnly = true, BuilderType = typeof(UnknownOperatorBuilder))]
+		static int UnknownOperator([ExprParameter] int x, [ExprParameter] int y) => throw new ServerSideOnlyException(nameof(UnknownOperator));
+
+		[Sql.Expression("{0}-{1}", Precedence = Precedence.Subtraction, ServerSideOnly = true)]
+		static int TemplateTightSub(int x, int y) => x - y;
+
+		[Sql.TableExpression("(SELECT * FROM PrecedenceRow r WHERE r.A-{3} > 60 AND r.Id > {4}\n) {1}")]
+		static IQueryable<PrecedenceRow> TightSubRows(IDataContext db, int value, int id) =>
+			db.GetTable<PrecedenceRow>(null, (MethodInfo)MethodBase.GetCurrentMethod()!, db, value, id);
+
+		// declared as a comparison, as users write it, but PostgreSQL and DuckDB rank ~ with ||
+		[Sql.Expression("{0} ~ {1}", Precedence = Precedence.Comparison, IsPredicate = true, ServerSideOnly = true)]
+		static bool TemplateMatches(string x, string y) => Regex.IsMatch(x, y);
+
+		[Sql.Expression("Abs({0})", ServerSideOnly = true)]
+		static int TemplateCall(int x) => Math.Abs(x);
+
+		[Sql.Expression("Coalesce( {0} , {1}, ',')", ServerSideOnly = true)]
+		static string TemplateCallOfTwo(string x, string y) => x ?? y;
+
+		[Sql.Expression("Abs({0} * 2)", ServerSideOnly = true)]
+		static int TemplateCallOverOperator(int x) => Math.Abs(x * 2);
+
+		[Sql.Expression("Abs(2 - {0})", ServerSideOnly = true)]
+		static int TemplateCallAfterOperator(int x) => Math.Abs(2 - x);
+
+		[Sql.Expression("~{0}", Precedence = Precedence.Unary, ServerSideOnly = true)]
+		static int TemplateNot(int x) => ~x;
+
+		[Sql.Expression("-{0}", Precedence = Precedence.Unary, ServerSideOnly = true)]
+		static int TemplateNegate(int x) => -x;
+
+		// the same argument once as a whole function argument and once as an operand
+		[Sql.Expression("Abs({0}) * {0}", Precedence = Precedence.Multiplicative, ServerSideOnly = true)]
+		static int TemplateCallAndOperand(int x) => Math.Abs(x) * x;
+
 		static readonly (string Name, MethodInfo Method)[] Templates =
 		[
 			("TAdd",       typeof(OperatorPrecedenceTests).GetMethod(nameof(TemplateAdd),       BindingFlags.NonPublic | BindingFlags.Static)!),
@@ -231,6 +294,13 @@ namespace Tests.Linq
 					// prefix operand: P(a, -b) and P(-b, c); a prefix that reaches too far reads -(b P c)
 					yield return new Cell($"{parent}(a,{pre.Name}(b))", Op(p, A, Pre(pre, B)), null, pre.Inline);
 					yield return new Cell($"{parent}({pre.Name}(b),c)", Op(p, Pre(pre, B), C), pre.Name is "Neg" or "Not" ? Pre(pre, Op(p, B, C)) : null, pre.Inline);
+
+					// a P pre(b Q c): only a prefix that binds looser than Q takes b Q c without brackets, else (a P pre(b)) Q c
+					if (pre.Name is "Neg" or "Not")
+					{
+						foreach (var (q, qt) in IntOps)
+							yield return new Cell($"{parent}(a,{pre.Name}({q}(b,c)))", Op(p, A, Pre(pre, Op(qt, B, C))), Op(qt, Op(p, A, Pre(pre, B)), C));
+					}
 
 					// triples: (a Q pre(b)) P c; a prefix that reaches over P reads a Q pre(b P c)
 					foreach (var (q, qt) in IntOps)
@@ -335,7 +405,8 @@ namespace Tests.Linq
 						yield return new Cell($"Between(a,{q}(b,c),a)",  Flag(Expression.Call(BetweenMethod, A, Op(qt, B, C), A)), null);
 						yield return new Cell($"In({q}(a,b))",            Flag(Expression.Call(ContainsMethod, Expression.Constant(new[] { 52, 96, 2, 192, 15, 12, 0, 4, 1 }), Op(qt, A, B))), null);
 						yield return new Cell($"IsNull({q}(a,n))",        Flag(Expression.Equal(Expression.MakeBinary(qt, Expression.Convert(A, typeof(int?)), N), Expression.Constant(null, typeof(int?)))), null);
-						yield return new Cell($"Like(Concat(s,{q}(a,b)))", Flag(Expression.Call(Concat(S, Op(qt, A, B)), StartsWithMethod, Expression.Constant("x5"))), null);
+						// the pattern matches the first row, so a dropped bracket cannot give the same answer everywhere
+						yield return new Cell($"Like(Concat(s,{q}(a,b)))", Flag(Expression.Call(Concat(S, Op(qt, A, B)), StartsWithMethod, Expression.Constant(string.Concat("x", Evaluate(Op(qt, A, B), Rows[0]))))), null);
 						yield return new Cell($"NotAnd({q}(a,b))",        Flag(Expression.AndAlso(Expression.Not(Expression.GreaterThan(Op(qt, A, B), C)), Expression.LessThan(B, A))), null);
 						// a nullable operand keeps IS DISTINCT FROM from simplifying to <> (DECODE on Oracle)
 						yield return new Cell($"Distinct({q}(a,b),n)",    Flag(Expression.Call(DistinctMethod, Expression.Convert(Op(qt, A, B), typeof(int?)), N)), null);
@@ -381,16 +452,16 @@ namespace Tests.Linq
 		}
 
 		// null when the cell cannot be evaluated in .NET (division by zero, overflow) or both groupings agree on every row
-		static object?[]? ExpectedFor(Cell cell)
+		static object?[]? ExpectedFor(Cell cell, PrecedenceRow[] rows)
 		{
-			var expected = new object?[Rows.Length];
+			var expected = new object?[rows.Length];
 			var differs  = cell.Misparse == null;
 
-			for (var i = 0; i < Rows.Length; i++)
+			for (var i = 0; i < rows.Length; i++)
 			{
 				try
 				{
-					expected[i] = Evaluate(ExactDivisionVisitor.Instance.Visit(cell.Body), Rows[i]);
+					expected[i] = Evaluate(ExactDivisionVisitor.Instance.Visit(cell.Body), rows[i]);
 				}
 				catch (TargetInvocationException ex) when (ex.InnerException is ArithmeticException)
 				{
@@ -401,7 +472,7 @@ namespace Tests.Linq
 				{
 					try
 					{
-						differs = !Same(expected[i], Evaluate(cell.Misparse, Rows[i]));
+						differs = !Same(expected[i], Evaluate(cell.Misparse, rows[i]));
 					}
 					catch (TargetInvocationException ex) when (ex.InnerException is ArithmeticException)
 					{
@@ -463,22 +534,59 @@ namespace Tests.Linq
 		[Test]
 		public void Matrix([DataSources] string context, [ValueSource(nameof(Parents))] string parent)
 		{
-			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(Rows);
+			using var db = GetDataContext(context);
 
 			var failures = new List<string>();
 			var verdicts = new Dictionary<Cell, Verdict>();
-			var runnable = new List<(Cell Cell, object?[] Expected)>();
 
-			foreach (var cell in CellsFor(parent))
+			var pending = CellsFor(parent)
+				.ToList();
+
+			foreach (var rowSet in RowSets)
 			{
-				var expected = ExpectedFor(cell);
+				var runnable = new List<(Cell Cell, object?[] Expected)>();
 
-				if (expected == null)
-					verdicts[cell] = Verdict.Skipped;
-				else
-					runnable.Add((cell, expected));
+				foreach (var cell in pending)
+				{
+					if (ExpectedFor(cell, rowSet) is { } expected)
+						runnable.Add((cell, expected));
+				}
+
+				if (runnable.Count == 0)
+					continue;
+
+				pending.RemoveAll(cell => runnable.Exists(x => ReferenceEquals(x.Cell, cell)));
+
+				RunCells(db, rowSet, runnable, verdicts, failures);
 			}
+
+			foreach (var cell in pending)
+				verdicts[cell] = Verdict.Skipped;
+
+			if (RecordVerdicts)
+			{
+				var verdictById = verdicts.ToDictionary(v => v.Key.Id, v => v.Value);
+
+				foreach (var cell in CellsFor(parent))
+				{
+					var verdict = verdictById[cell.Id]
+						.ToString()
+						.ToLowerInvariant();
+
+					BaselinesManager.LogQuery($"-- cell {parent}/{cell.Id}: {verdict}");
+				}
+			}
+
+			if (!RecordVerdicts && failures.Count > 0)
+				Assert.Fail(string.Join(Environment.NewLine, failures));
+
+			if (RecordVerdicts && failures.Count > 0)
+				TestContext.Out.WriteLine(string.Join(Environment.NewLine, failures));
+		}
+
+		static void RunCells(ITestDataContext db, PrecedenceRow[] rowSet, List<(Cell Cell, object?[] Expected)> runnable, Dictionary<Cell, Verdict> verdicts, List<string> failures)
+		{
+			using var table = db.CreateLocalTable(rowSet);
 
 			var inline = db.InlineParameters;
 
@@ -546,27 +654,59 @@ namespace Tests.Linq
 			{
 				db.InlineParameters = inline;
 			}
-
-			if (RecordVerdicts)
-			{
-				var verdictById = verdicts.ToDictionary(v => v.Key.Id, v => v.Value);
-
-				foreach (var cell in CellsFor(parent))
-				{
-					var verdict = verdictById[cell.Id]
-						.ToString()
-						.ToLowerInvariant();
-
-					BaselinesManager.LogQuery($"-- cell {parent}/{cell.Id}: {verdict}");
-				}
-			}
-
-			if (!RecordVerdicts && failures.Count > 0)
-				Assert.Fail(string.Join(Environment.NewLine, failures));
-
-			if (RecordVerdicts && failures.Count > 0)
-				TestContext.Out.WriteLine(string.Join(Environment.NewLine, failures));
 		}
+
+		// a cell no row set can separate checks nothing: a new one has to be added here on purpose
+		[Test]
+		public void MatrixSkipsOnlyKnownCells([ValueSource(nameof(Parents))] string parent)
+		{
+			var skipped = CellsFor(parent)
+				.Where(cell => RowSets.All(rows => ExpectedFor(cell, rows) == null))
+				.Select(cell => cell.Id)
+				.ToArray();
+
+			var known = SkippedCells.TryGetValue(parent, out var cells) ? cells : [];
+
+			skipped.ShouldBe(known, string.Join(Environment.NewLine, skipped));
+		}
+
+		// both groupings give the same value for any operands, or for every row where the cell divides exactly
+		static readonly Dictionary<string, string[]> SkippedCells = new(StringComparer.Ordinal)
+		{
+			["Add"] =
+			[
+				"Add(Add(a,b),c)", "Add(a,Add(b,c))", "Add(AsNotNull(Add(a,b)),c)", "Add(a,AsNotNull(Add(b,c)))",
+				"Add(a,Sub(b,c))", "Add(a,AsNotNull(Sub(b,c)))",
+				"Add(Sub(a,Neg(b)),c)", "Add(Sub(a,Not(b)),c)",
+			],
+			["Sub"] =
+			[
+				"Sub(Add(a,b),c)", "Sub(AsNotNull(Add(a,b)),c)",
+				"Sub(a,Neg(Add(b,c)))", "Sub(a,Neg(Sub(b,c)))", "Sub(Sub(a,Neg(b)),c)",
+				"Sub(a,Not(Add(b,c)))", "Sub(a,Not(Sub(b,c)))", "Sub(Sub(a,Not(b)),c)",
+			],
+			["Mul"] =
+			[
+				"Mul(Mul(a,b),c)", "Mul(a,Mul(b,c))", "Mul(AsNotNull(Mul(a,b)),c)", "Mul(a,AsNotNull(Mul(b,c)))",
+				"Mul(a,Div(b,c))", "Mul(a,AsNotNull(Div(b,c)))",
+				"Mul(Neg(b),c)", "Mul(a,Neg(Mul(b,c)))", "Mul(a,Neg(Div(b,c)))", "Mul(Mul(a,Neg(b)),c)",
+			],
+			["Div"] = ["Div(Neg(b),c)"],
+			["Mod"] = ["Mod(Neg(b),c)"],
+			["And"] = ["And(And(a,b),c)", "And(a,And(b,c))", "And(AsNotNull(And(a,b)),c)", "And(a,AsNotNull(And(b,c)))"],
+			["Or"]  = ["Or(Or(a,b),c)", "Or(a,Or(b,c))", "Or(AsNotNull(Or(a,b)),c)", "Or(a,AsNotNull(Or(b,c)))"],
+			["Xor"] =
+			[
+				"Xor(Xor(a,b),c)", "Xor(a,Xor(b,c))", "Xor(AsNotNull(Xor(a,b)),c)", "Xor(a,AsNotNull(Xor(b,c)))",
+				"Xor(Not(b),c)", "Xor(a,Not(Xor(b,c)))", "Xor(Xor(a,Not(b)),c)",
+			],
+			["Neg"] =
+			[
+				"Neg(Mul(a,b))", "Neg(AsNotNull(Mul(a,b)))", "Neg(Div(a,b))", "Neg(AsNotNull(Div(a,b)))",
+				"Neg(Mod(a,b))", "Neg(AsNotNull(Mod(a,b)))",
+			],
+			["Not"] = ["Not(Xor(a,b))", "Not(AsNotNull(Xor(a,b)))"],
+		};
 
 		// Access binds parameters by position and names every occurrence apart, so an operand rendered twice (once to
 		// classify it, once for real) would add a parameter the SQL does not reference in that order
@@ -589,19 +729,7 @@ namespace Tests.Linq
 					Diff = Sql.AsSql(-(r.A - Sql.ToSql(p3))),
 				});
 
-			var expected = Rows
-				.OrderBy(r => r.Id)
-				.Select(r => new
-				{
-					Neg  = -(r.A + p1),
-					Cast = (long)(r.A * p2),
-					Diff = -(r.A - p3),
-				})
-				.ToList();
-
-			query
-				.ToList()
-				.ShouldBe(expected);
+			AssertQuery(query);
 
 			var sql = query.ToSqlQuery();
 
@@ -639,22 +767,15 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
-					Neg = Sql.AsSql(-table.Where(x => x.Id <= r.Id).Max(x => x.A)),
-					Not = Sql.AsSql(~table.Where(x => x.Id <= r.Id).Max(x => x.B)),
+					Neg = Sql.AsSql(-table
+						.Where(x => x.Id <= r.Id)
+						.Max(x => x.A)),
+					Not = Sql.AsSql(~table
+						.Where(x => x.Id <= r.Id)
+						.Max(x => x.B)),
 				});
 
-			var expected = Rows
-				.OrderBy(r => r.Id)
-				.Select(r => new
-				{
-					Neg = -Rows.Where(x => x.Id <= r.Id).Max(x => x.A),
-					Not = ~Rows.Where(x => x.Id <= r.Id).Max(x => x.B),
-				})
-				.ToList();
-
-			query
-				.ToList()
-				.ShouldBe(expected);
+			AssertQuery(query);
 
 			var sql = query
 				.ToSqlQuery()
@@ -696,21 +817,7 @@ namespace Tests.Linq
 					NegatedNegation          = Sql.AsSql(-(-r.A + r.B)),
 				});
 
-			var expected = Rows
-				.OrderBy(r => r.Id)
-				.Select(r => new
-				{
-					NegatedProductOfNegative = -(p * r.A),
-					NegatedProductByNegative = -(r.A * p),
-					NegatedDifference        = -(r.A - p),
-					NegatedLiteralPlus       = -p + r.A,
-					NegatedNegation          = -(-r.A + r.B),
-				})
-				.ToList();
-
-			query
-				.ToList()
-				.ShouldBe(expected);
+			AssertQuery(query);
 
 			var sql = query
 				.ToSqlQuery()
@@ -719,7 +826,65 @@ namespace Tests.Linq
 			sql.ShouldNotContain("--", Case.Sensitive, sql);
 		}
 
-		// an inlined negative or exponent literal renders as a primary operand of a product and under a prefix minus
+		// a minus written by the template and the minus of an inlined negative value are two tokens, never a comment
+		[Test]
+		public void TemplateMinusBeforeNegativeValue([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows);
+
+			var value = -5;
+
+			db.InlineParameters = true;
+
+			var query = table
+				.Where(r => TemplateTightSub(r.A, value) > 60 && r.Id > 2)
+				.Select(r => new { r.Id, Difference = Sql.AsSql(TemplateTightSub(r.A, value)) });
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 3, Difference = 77 }]);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("--", Case.Sensitive, sql);
+		}
+
+		// the same minus in raw SQL: as a comment it would drop the condition on Id
+		[Test]
+		public void RawSqlMinusBeforeNegativeValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows);
+
+			var value = -5;
+			var id    = 2;
+
+			db.InlineParameters = true;
+
+			db
+				.FromSql<PrecedenceRow>($"SELECT * FROM PrecedenceRow r WHERE r.A-{value} > 60 AND r.Id > {id}")
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([3]);
+
+			TightSubRows(db, value, id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([3]);
+
+			// inside a string literal the same two characters are text
+			db
+				.FromSql<PrecedenceRow>($"SELECT * FROM PrecedenceRow r WHERE 'A-{value}' = 'A--5' AND r.Id > {id}")
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([3]);
+		}
+
+		// an inlined negative literal keeps its value inside a product and under a prefix minus; the minus of an exponent
+		// does not make a literal negative
 		[Test]
 		public void NegativeLiteralOperands([DataSources] string context)
 		{
@@ -753,6 +918,12 @@ namespace Tests.Linq
 				.Select(r => Sql.AsSql(r.A * Sql.ToSql(small)));
 
 			AssertQueryWithinDelta(productOfExponent);
+
+			var sql = productOfExponent
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("* (1", Case.Sensitive, sql);
 		}
 
 		// :: binds tighter than any operator: a Primary template keeps bracketing an operator argument, and the
@@ -781,9 +952,12 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
-					Text       = (r.A + r.B).ToString(CultureInfo.InvariantCulture),
-					Joined     = r.S + (r.A * r.B).ToString(CultureInfo.InvariantCulture),
-					Padded     = (string?)(r.A + r.B).ToString("d5", CultureInfo.InvariantCulture),
+					Text       = (r.A + r.B)
+						.ToString(CultureInfo.InvariantCulture),
+					Joined     = r.S + (r.A * r.B)
+						.ToString(CultureInfo.InvariantCulture),
+					Padded     = (string?)(r.A + r.B)
+						.ToString("d5", CultureInfo.InvariantCulture),
 					YearsToUtc = (int?)3,
 					YearsOfUtc = (int?)3,
 				})
@@ -811,6 +985,62 @@ namespace Tests.Linq
 				.Select(r => TemplateAsText(Sql.ToSql(negative)))
 				.First()
 				.ShouldBe("-5");
+		}
+
+		// a placeholder that is a whole function argument is delimited by the call itself, so its argument needs no
+		// brackets; one that the template puts next to an operator keeps them
+		[Test]
+		public void WholeFunctionArgumentRendersBare([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows);
+
+			var query = table
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Call           = TemplateCall(r.B - r.A),
+					CallOfTwo      = TemplateCallOfTwo(r.S + "1", r.S + "2"),
+					CallOverOp     = TemplateCallOverOperator(r.A + r.B),
+					CallAfterOp    = TemplateCallAfterOperator(r.A + r.B),
+					CallAndOperand = TemplateCallAndOperand(r.B + r.C),
+				});
+
+			var expected = Rows
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Call           = Math.Abs(r.B - r.A),
+					CallOfTwo      = r.S + "1",
+					CallOverOp     = (r.A + r.B) * 2,
+					CallAfterOp    = r.A + r.B - 2,
+					CallAndOperand = (r.B + r.C) * (r.B + r.C),
+				})
+				.ToList();
+
+			query
+				.ToList()
+				.ShouldBe(expected);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			Regex
+				.IsMatch(sql, @"Abs\([^()]+ - [^()]+\)")
+				.ShouldBeTrue(sql);
+
+			Regex
+				.IsMatch(sql, @"Coalesce\( (?!\()[^\n]+ , (?!\()[^\n]+, ','\)")
+				.ShouldBeTrue(sql);
+
+			Regex
+				.IsMatch(sql, @"Abs\(\([^()]+ \+ [^()]+\) \* 2\)")
+				.ShouldBeTrue(sql);
+
+			Regex
+				.IsMatch(sql, @"Abs\(\([^()]+ \+ [^()]+\)\) \* \([^()]+ \+ [^()]+\)")
+				.ShouldBeTrue(sql);
 		}
 
 		// a negative literal or an operator under a postfix :: cast keeps its brackets: -5.5::text reads -(5.5::text)
@@ -842,9 +1072,12 @@ namespace Tests.Linq
 				{
 					DecimalText = "-5.5",
 					IntText     = "-5",
-					NegatedText = (-r.C).ToString(CultureInfo.InvariantCulture),
-					SumText     = (r.A + r.B).ToString(CultureInfo.InvariantCulture),
-					ProductText = (r.A * r.B).ToString(CultureInfo.InvariantCulture),
+					NegatedText = (-r.C)
+						.ToString(CultureInfo.InvariantCulture),
+					SumText     = (r.A + r.B)
+						.ToString(CultureInfo.InvariantCulture),
+					ProductText = (r.A * r.B)
+						.ToString(CultureInfo.InvariantCulture),
 				})
 				.ToList();
 
@@ -853,33 +1086,19 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
-		[Table]
-		sealed class ConcatRow
-		{
-			[PrimaryKey]          public int     Id { get; set; }
-			[Column(Length = 10)] public string? S  { get; set; }
-		}
-
 		// a concatenation binds tighter than a comparison, so where the table orders the two it renders bare as an operand
 		[Test]
 		public void ConcatOperandOfComparisonFollowsTheTable([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL)] string context)
 		{
-			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(new ConcatRow[]
-			{
-				new() { Id = 1, S = "a"  },
-				new() { Id = 2, S = null },
-			});
+			using var db = GetDataContext(context);
 
 			var value = "x";
 
-			var query = table
-				.Where(r => r.S + "x" == value)
-				.Select(r => r.Id);
+			var query = db.Person
+				.Where(p => p.MiddleName + "x" == value)
+				.Select(p => p.ID);
 
-			query
-				.ToList()
-				.ShouldBe([2]);
+			AssertQuery(query);
 
 			var sql = query
 				.ToSqlQuery()
@@ -895,6 +1114,58 @@ namespace Tests.Linq
 				.ShouldBe(bracketed, sql);
 		}
 
+		// T-SQL ranks a prefix minus below * and ~ above it, and both are unary templates: ~a * b reads (~a) * b
+		[Test]
+		public void UnaryTemplateKeepsItsArgumentGrouped([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows);
+
+			var query = table
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					NotOfProduct     = TemplateNot(r.A * r.B),
+					NotOfSum         = TemplateNot(r.A + r.B),
+					NegatedProduct   = TemplateNegate(r.A * r.B),
+					NegatedSum       = TemplateNegate(r.A + r.B),
+					ProductOfNegated = TemplateNegate(r.A) * r.B,
+				});
+
+			var expected = Rows
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					NotOfProduct     = ~(r.A * r.B),
+					NotOfSum         = ~(r.A + r.B),
+					NegatedProduct   = -(r.A * r.B),
+					NegatedSum       = -(r.A + r.B),
+					ProductOfNegated = -r.A * r.B,
+				})
+				.ToList();
+
+			query
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		// x ~ '^' || s reads (x ~ '^') || s, no condition at all
+		[Test]
+		public void OperatorTemplateDeclaredComparisonKeepsItsArgumentsGrouped([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows);
+
+			var query = table
+				.Where(r => TemplateMatches(r.S, "^" + r.S))
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			query
+				.ToList()
+				.ShouldBe(Rows.Select(r => r.Id));
+		}
+
 		// a provider rewrites a non-integer remainder to cast its dividend; the rebuilt % keeps its right operand grouped
 		[Test]
 		public void NonIntegerRemainderKeepsItsGrouping([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
@@ -906,14 +1177,7 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.Select(r => Sql.AsSql((double)r.A % (r.B + r.C)));
 
-			var expected = Rows
-				.OrderBy(r => r.Id)
-				.Select(r => (double)r.A % (r.B + r.C))
-				.ToList();
-
-			query
-				.ToList()
-				.ShouldBe(expected);
+			AssertQuery(query);
 		}
 
 		// PostgreSQL has no operator adding one timestamp to another: base + (end - start) keeps its brackets
@@ -930,24 +1194,14 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.Select(r => Sql.AsSql(start.AddDays(r.A) + (end.AddDays(r.B) - start)));
 
-			plain
-				.ToList()
-				.ShouldBe(Rows
-					.OrderBy(r => r.Id)
-					.Select(r => start.AddDays(r.A) + (end.AddDays(r.B) - start))
-					.ToList());
+			AssertQuery(plain);
 
 			// a shifted start is itself a sum: under the - it keeps its own brackets
 			var shifted = table
 				.OrderBy(r => r.Id)
 				.Select(r => Sql.AsSql(start.AddDays(r.A) + (end.AddDays(r.B) - start.AddDays(r.C))));
 
-			shifted
-				.ToList()
-				.ShouldBe(Rows
-					.OrderBy(r => r.Id)
-					.Select(r => start.AddDays(r.A) + (end.AddDays(r.B) - start.AddDays(r.C)))
-					.ToList());
+			AssertQuery(shifted);
 		}
 
 		// clauses of the grouping rule that a value comparison cannot see: a right operand of the same operator keeps
@@ -987,6 +1241,10 @@ namespace Tests.Linq
 			SqlOf(r => Sql.AsSql(r.A / r.B * r.C))
 				.ShouldContain("[r].[A] / [r].[B] * [r].[C]");
 
+			// an operator without an entry in the table is unordered with every other one
+			SqlOf(r => Sql.AsSql(UnknownOperator(r.A + r.B, r.C) * r.A))
+				.ShouldContain("(([r].[A] + [r].[B]) @@ [r].[C]) * [r].[A]");
+
 			// an expression predicate takes its expression's level: it is no parent that brackets it
 			var predicate = table
 				.Where(r => TemplateEquals(r.A, r.B) || r.C > 1)
@@ -1010,23 +1268,11 @@ namespace Tests.Linq
 				.Select(r => new
 				{
 					Product = Sql.AsSql(r.A * -r.B),
-					Chain   = Sql.AsSql(r.A * -r.B * r.C),
+					Chain   = Sql.AsSql(r.A / -r.B * r.C),
 					Masked  = Sql.AsSql(r.A & ~r.B),
 				});
 
-			var expected = Rows
-				.OrderBy(r => r.Id)
-				.Select(r => new
-				{
-					Product = r.A * -r.B,
-					Chain   = r.A * -r.B * r.C,
-					Masked  = r.A & ~r.B,
-				})
-				.ToList();
-
-			query
-				.ToList()
-				.ShouldBe(expected);
+			AssertQuery(query);
 
 			var sql = query
 				.ToSqlQuery()

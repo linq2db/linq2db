@@ -1010,7 +1010,6 @@ namespace LinqToDB
 					}
 				}
 
-				//TODO: Precedence calculation
 				var res = BuildSqlExpression(dataContext.MappingSchema, query, mainExtension, mainExtension.SystemType,
 					mainExtension.Precedence,
 					(isAggregate  ? SqlFlags.IsAggregate      : SqlFlags.None) |

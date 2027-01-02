@@ -59,7 +59,9 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					(SqlPrecedenceKeys.BitwiseNegation, new SqlOperatorPrecedence(Precedence.Unary, SqlAssociativity.Left, false, arithmetic)),
 					(SqlPrecedenceKeys.Concatenation,   bitwise),
 					(SqlPrecedenceKeys.Class(Precedence.Unary),   additive),
-					(SqlPrecedenceKeys.Class(Precedence.Bitwise), additive))
+					(SqlPrecedenceKeys.Class(Precedence.Bitwise), additive),
+					// a unary template may be a ~, which binds tighter than a minus: its argument is grouped for the ~
+					(SqlPrecedenceKeys.Template(Precedence.Unary), new SqlOperatorPrecedence(Precedence.Unary, SqlAssociativity.Left, false, arithmetic)))
 				.WithPrefixReachesEqualLevel(false);
 		}
 

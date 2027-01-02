@@ -55,11 +55,11 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </summary>
 		public override int  Precedence => Operation switch
 		{
-			"+" or "-"                                         => LinqToDB.SqlQuery.Precedence.Additive,
-			"*" or "/" or "%" or "//" or "MOD" or "DIV"        => LinqToDB.SqlQuery.Precedence.Multiplicative,
+			"+" or "-"                                            => LinqToDB.SqlQuery.Precedence.Additive,
+			"*" or "/" or "%" or "//" or "MOD" or "DIV"           => LinqToDB.SqlQuery.Precedence.Multiplicative,
 			"&" or "|" or "^" or "#" or "BAND" or "BOR" or "BXOR" => LinqToDB.SqlQuery.Precedence.Bitwise,
-			"||"                                               => LinqToDB.SqlQuery.Precedence.Concatenate,
-			_                                                  => LinqToDB.SqlQuery.Precedence.Unknown,
+			"||"                                                  => LinqToDB.SqlQuery.Precedence.Concatenate,
+			_                                                     => LinqToDB.SqlQuery.Precedence.Unknown,
 		};
 
 		int?                   _hashCode;

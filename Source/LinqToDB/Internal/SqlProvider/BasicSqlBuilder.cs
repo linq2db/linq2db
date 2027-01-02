@@ -337,6 +337,10 @@ namespace LinqToDB.Internal.SqlProvider
 			return sb.Value.ToString();
 		}
 
+		/// <summary>
+		/// Renders an argument of a template of the <see cref="Precedence"/> class <paramref name="precedence"/> (any other
+		/// value means the nearest constant), with parentheses when this dialect needs them there.
+		/// </summary>
 		protected string WithStringBuilderBuildExpression(int precedence, ISqlExpression expr)
 		{
 			using var sb = Pools.StringBuilder.Allocate();
@@ -348,7 +352,7 @@ namespace LinqToDB.Internal.SqlProvider
 			StringBuilder     = sb.Value;
 			_templateArgument = true;
 
-			BuildExpression(precedence, expr);
+			BuildOperand(PrecedenceTable.ForTemplate(precedence), null, rightOperand: true, expr);
 
 			StringBuilder     = current;
 			_exposedPrefix    = exposedPrefix;
@@ -4308,20 +4312,178 @@ namespace LinqToDB.Internal.SqlProvider
 				StringBuilder.Append(format);
 			else
 			{
-				var values   = new object[parameters.Count];
-				var hasCasts = format.Contains("}::", StringComparison.Ordinal);
+				var values    = new object[parameters.Count];
+				var positions = GetPlaceholderPositions(format, values.Length);
 
 				for (var i = 0; i < values.Length; i++)
 				{
 					var value = parameters[i];
 
-					values[i] = hasCasts && format.Contains(string.Concat("{", i.ToString(CultureInfo.InvariantCulture), "}::"), StringComparison.Ordinal)
-						? WithStringBuilderBuildCastOperand(value)
-						: WithStringBuilderBuildExpression(precedence, value);
+					values[i] = positions[i] switch
+					{
+						PlaceholderPosition.Cast     => WithStringBuilderBuildCastOperand(value),
+						PlaceholderPosition.Argument => WithStringBuilderBuildExpression(Precedence.Unknown, value),
+						_                            => WithStringBuilderBuildExpression(precedence, value),
+					};
 				}
 
-				StringBuilder.AppendFormat(CultureInfo.InvariantCulture, format, values);
+				AppendTemplate(StringBuilder, format, values);
 			}
+		}
+
+		/// <summary>
+		/// Expands a template with rendered arguments. An argument that starts with a minus sign is separated from a minus
+		/// sign written right before it: <c>a-{0}</c> with <c>-5</c> is <c>a- -5</c>, because <c>--</c> starts a comment.
+		/// Quoted text is kept as written.
+		/// </summary>
+		static void AppendTemplate(StringBuilder sb, string format, object[] values)
+		{
+			if (Array.Exists(values, static v => StartsWithMinus(v)))
+				format = SeparateMinusSigns(format, values);
+
+			sb.AppendFormat(CultureInfo.InvariantCulture, format, values);
+		}
+
+		static bool StartsWithMinus(object? value) => value is string { Length: > 0 } text && text[0] == '-';
+
+		static string SeparateMinusSigns(string format, object[] values)
+		{
+			using var sb = Pools.StringBuilder.Allocate();
+
+			var quote    = '\0';
+			var previous = '\0';
+
+			for (var i = 0; i < format.Length; i++)
+			{
+				var c     = format[i];
+				var start = i;
+
+				if (IsEscapedBrace(format, i))
+				{
+					i++;
+				}
+				else if (c == '{')
+				{
+					var value = ReadPlaceholder(format, values.Length, ref i) is >= 0 and var index ? values[index] : null;
+
+					if (quote == '\0' && previous == '-' && StartsWithMinus(value))
+						sb.Value.Append(' ');
+
+					// an empty argument leaves the text before it next to what follows
+					c = value is string text ? (text.Length > 0 ? text[text.Length - 1] : previous) : '}';
+				}
+				else
+				{
+					TrackQuote(c, ref quote);
+				}
+
+				sb.Value.Append(format, start, Math.Min(i + 1, format.Length) - start);
+				previous = c;
+			}
+
+			return sb.Value.ToString();
+		}
+
+		/// <summary>
+		/// Keeps in <paramref name="quote"/> the character that closes the string literal or quoted identifier the scan is in,
+		/// or <c>'\0'</c> outside of one.
+		/// </summary>
+		static void TrackQuote(char c, ref char quote)
+		{
+			if (quote == c)
+				quote = '\0';
+			else if (quote == '\0' && c is '\'' or '"')
+				quote = c;
+		}
+
+		static bool IsEscapedBrace(string format, int position)
+		{
+			return format[position] is '{' or '}' && position + 1 < format.Length && format[position + 1] == format[position];
+		}
+
+		/// <summary>
+		/// Reads the placeholder that starts at <paramref name="position"/> and moves it to the closing brace. Returns the
+		/// argument index, or -1 for a malformed placeholder, which is left for <c>AppendFormat</c> to report.
+		/// </summary>
+		static int ReadPlaceholder(string format, int count, ref int position)
+		{
+			var index = 0;
+
+			for (position++; position < format.Length && format[position] is >= '0' and <= '9'; position++)
+				index = index * 10 + (format[position] - '0');
+
+			while (position < format.Length && format[position] != '}')
+				position++;
+
+			return position < format.Length && (uint)index < (uint)count ? index : -1;
+		}
+
+		/// <summary>
+		/// What the template text around a placeholder requires of its argument. The values are ordered: a placeholder
+		/// that occurs more than once renders once, so its strictest occurrence decides.
+		/// </summary>
+		enum PlaceholderPosition
+		{
+			None,
+			/// <summary>A complete item of a delimited list, <c>f({0}, {1})</c>: any argument renders bare.</summary>
+			Argument,
+			/// <summary>Anything else: the argument is an operand of the template's declared precedence.</summary>
+			Operand,
+			/// <summary>Under a postfix <c>::</c> cast.</summary>
+			Cast,
+		}
+
+		static PlaceholderPosition[] GetPlaceholderPositions(string format, int count)
+		{
+			var positions = new PlaceholderPosition[count];
+			var quote     = '\0';
+			var previous  = '\0';
+
+			for (var i = 0; i < format.Length; i++)
+			{
+				var c = format[i];
+
+				if (IsEscapedBrace(format, i))
+				{
+					previous = c;
+					i++;
+					continue;
+				}
+
+				if (c == '{')
+				{
+					if (ReadPlaceholder(format, count, ref i) is >= 0 and var index)
+					{
+						var position = GetPlaceholderPosition(format, i + 1, quote == '\0' && previous is '(' or '[' or ',');
+
+						if (position > positions[index])
+							positions[index] = position;
+					}
+
+					previous = '}';
+					continue;
+				}
+
+				TrackQuote(c, ref quote);
+
+				if (!char.IsWhiteSpace(c))
+					previous = c;
+			}
+
+			return positions;
+		}
+
+		static PlaceholderPosition GetPlaceholderPosition(string format, int next, bool startsItem)
+		{
+			if (string.CompareOrdinal(format, next, "::", 0, 2) == 0)
+				return PlaceholderPosition.Cast;
+
+			while (next < format.Length && char.IsWhiteSpace(format[next]))
+				next++;
+
+			return startsItem && next < format.Length && format[next] is ')' or ']' or ','
+				? PlaceholderPosition.Argument
+				: PlaceholderPosition.Operand;
 		}
 
 		/// <summary>
@@ -4669,6 +4831,10 @@ namespace LinqToDB.Internal.SqlProvider
 			BuildExpression(expr, buildTableName, checkParentheses, null, ref dummy, throwExceptionIfTableNotFound);
 		}
 
+		/// <summary>
+		/// Builds an operand of an operator of the <see cref="Precedence"/> class <paramref name="precedence"/> (any other
+		/// value means the nearest constant) and adds parentheses when this dialect needs them there.
+		/// </summary>
 		protected void BuildExpression(int precedence, ISqlExpression expr)
 		{
 			var dummy = false;
@@ -5227,7 +5393,7 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 
 						sb.Value.Length = 0;
-						sb.Value.AppendFormat(CultureInfo.InvariantCulture, tbl.Expression!, values);
+						AppendTemplate(sb.Value, tbl.Expression!, values);
 					}
 					else if (tbl.SqlTableType == SqlTableType.Function)
 					{
