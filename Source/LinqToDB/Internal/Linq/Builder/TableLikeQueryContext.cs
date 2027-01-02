@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -188,6 +190,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				return context;
 			}
 		}
+
+		/// <summary>
+		/// Whether the expression is the target row's <paramref name="member"/> as <see cref="PrepareSelfTargetLambda"/> left it.
+		/// </summary>
+		public static bool IsSelfTargetMember(Expression expression, MemberInfo member)
+			=> expression is ContextRefExpression { BuildContext: SelfTargetContainerContext { SubstitutedExpression: MemberExpression path } container }
+				&& path.Expression == container.TargetParam
+				&& path.Member.EqualsTo(member);
 
 		public Expression PrepareSelfTargetLambda(LambdaExpression lambdaExpression)
 		{

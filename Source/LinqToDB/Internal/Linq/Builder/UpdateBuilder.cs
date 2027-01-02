@@ -10,6 +10,8 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Interceptors;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq;
 using LinqToDB.Mapping;
@@ -104,7 +106,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (updateContext.TargetTable == null)
 					{
-						var tableContext = SequenceHelper.GetTableOrCteContext(sequence);
+						var tableContext = SequenceHelper.GetTableOrCteContext(sequence) ?? FindProjectedTable(builder, sequence, genericArguments[0]);
 						if (tableContext == null)
 							throw new LinqToDBException("Cannot find target table for UPDATE statement");
 
@@ -142,7 +144,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					var targetRef = new ContextRefExpression(objectType, updateContext.TargetTable);
 					var sourceRef = SequenceHelper.CreateRef(sequence);
 
-					ParseSetter(builder, targetRef, sourceRef, setterExpr, updateContext.SetExpressions);
+					ParseUpdateSetter(builder, targetRef, sourceRef, sourceRef, setterExpr, updateContext.SetExpressions);
 
 					outputExpression = RewriteOutputExpression(outputExpression);
 
@@ -235,7 +237,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					var targetRef = new ContextRefExpression(objectType, updateContext.TargetTable);
 					var sourceRef = SequenceHelper.CreateRef(sequence);
 
-					ParseSetter(builder, targetRef, sourceRef, setterExpr, updateContext.SetExpressions);
+					// a table joined by its key is another row than the one the setter reads
+					var rowRef = updateStatement.Update.HasComparison ? null : updateContext.TablePath ?? sourceRef;
+
+					ParseUpdateSetter(builder, targetRef, sourceRef, rowRef, setterExpr, updateContext.SetExpressions);
 
 					break;
 				}
@@ -300,6 +305,43 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				return BuildSequenceResult.FromContext(updateContext);
 			}
+		}
+
+		/// <summary>
+		/// The one table whose columns a projection such as <c>join … select new Entity(a.Id, a.Name, b.Value)</c>
+		/// carries, or <see langword="null"/> when they come from several tables of the updated type, from its CTE or from grouped rows.
+		/// </summary>
+		static ITableContext? FindProjectedTable(ExpressionBuilder builder, IBuildContext sequence, Type objectType)
+		{
+			var            rowRef = new ContextRefExpression(objectType, sequence);
+			ITableContext? found  = null;
+
+			foreach (var column in sequence.MappingSchema.GetEntityDescriptor(objectType).Columns)
+			{
+				var source = builder.BuildTableExpression(column.GetMemberAccessExpression(rowRef));
+
+				// a member of a table resolves to the table, a member of a CTE stays a member
+				while (source is MemberExpression { Expression: { } owner })
+					source = owner.UnwrapConvert();
+
+				if (source is not ContextRefExpression { BuildContext: ITableContext tableContext } || tableContext.ObjectType != objectType)
+					continue;
+
+				if (tableContext is CteTableContext || found != null && !ReferenceEquals(found, tableContext))
+					return null;
+
+				found = tableContext;
+			}
+
+			if (found == null)
+				return null;
+
+			var isGrouped = QueryHelper
+				.EnumerateAccessibleSources(sequence.SelectQuery)
+				.OfType<SelectQuery>()
+				.Any(q => !q.GroupBy.IsEmpty && QueryHelper.EnumerateAccessibleSources(q).Contains(found.SelectQuery));
+
+			return isGrouped ? null : found;
 		}
 
 		Dictionary<ITableContext, Expression> CollectTables(ExpressionBuilder builder, Expression expr, Expression rooExpr, Type objectType)
@@ -659,7 +701,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression                  setterExpression,
 			List<SetExpressionEnvelope> envelopes)
 		{
-			var correctedSetter = builder.ParseGenericConstructor(setterExpression, ProjectFlags.SQL, null);
+			var correctedSetter = ParseSetterConstructor(builder, setterExpression);
 
 			if (correctedSetter is not SqlGenericConstructorExpression)
 			{
@@ -697,6 +739,199 @@ namespace LinqToDB.Internal.Linq.Builder
 				default:
 					throw new NotSupportedException();
 			}
+		}
+
+		static Expression ParseSetterConstructor(ExpressionBuilder builder, Expression setterExpression)
+		{
+			if (setterExpression is SqlGenericConstructorExpression)
+				return setterExpression;
+
+			var parsed = builder.ParseGenericConstructor(setterExpression, ProjectFlags.SQL, null);
+
+			// parameters are matched to members by name ignoring case, but the fields of an F# record can differ in case only
+			return parsed is SqlGenericConstructorExpression generic && builder.DataContext is IInterceptable<IEntityBindingInterceptor> { Interceptor: { } interceptor }
+				? interceptor.ConvertConstructorExpression(generic)
+				: parsed;
+		}
+
+		/// <summary>
+		/// <see cref="ParseSetter"/> for a statement that updates the row its setter reads: without the
+		/// constructor arguments that only pass the row's own columns through.
+		/// </summary>
+		/// <remarks>
+		/// A constructor takes every column, so a setter such as <c>row =&gt; new Entity(row.Id, row.Name, 5)</c>
+		/// or F# <c>{ row with Price = 5 }</c> cannot leave the unchanged ones out, and databases refuse to assign
+		/// an identity or a key column even to itself. A member initializer can, so its assignments are all kept.
+		/// </remarks>
+		/// <param name="rowRef">How <paramref name="setterExpression"/> spells the updated row, <see langword="null"/> when it cannot.</param>
+		internal static void ParseUpdateSetter(
+			ExpressionBuilder           builder,
+			ContextRefExpression        targetRef,
+			ContextRefExpression        sourceRef,
+			Expression?                 rowRef,
+			Expression                  setterExpression,
+			List<SetExpressionEnvelope> envelopes)
+		{
+			if (ParseSetterConstructor(builder, setterExpression) is SqlGenericConstructorExpression { Parameters.Count: > 0 } generic)
+				setterExpression = RemoveUnchangedParameters(builder, targetRef, sourceRef, rowRef, generic);
+
+			ParseSetter(builder, targetRef, sourceRef, setterExpression, envelopes);
+		}
+
+		static SqlGenericConstructorExpression RemoveUnchangedParameters(
+			ExpressionBuilder               builder,
+			ContextRefExpression            targetRef,
+			ContextRefExpression            sourceRef,
+			Expression?                     rowRef,
+			SqlGenericConstructorExpression generic)
+		{
+			var parameters = new List<SqlGenericConstructorExpression.Parameter>(generic.Parameters.Count);
+			var unchanged  = new List<(SqlGenericConstructorExpression.Parameter parameter, List<SqlField?> fields)>();
+
+			foreach (var parameter in generic.Parameters)
+			{
+				if (IsUnchanged(builder, targetRef, sourceRef, rowRef, parameter, out var fields))
+					unchanged.Add((parameter, fields));
+				else
+					parameters.Add(parameter);
+			}
+
+			if (unchanged.Count == 0)
+				return generic;
+
+			// nothing changes: the statement still needs a setter, so assign the columns every database accepts
+			if (generic.Assignments.Count == 0 && parameters.TrueForAll(p => p.MemberInfo == null))
+			{
+				var columns  = unchanged.FindAll(u => u.fields.Count > 0);
+				var assigned = columns.FindAll(c => c.fields.TrueForAll(f => f is { IsPrimaryKey: false, IsIdentity: false, IsUpdatable: true }));
+
+				if (assigned.Count == 0)
+					assigned = columns.FindAll(c => c.fields.TrueForAll(f => f is { IsPrimaryKey: false, IsIdentity: false }));
+
+				if (assigned.Count == 0)
+					assigned = columns.FindAll(c => c.fields.TrueForAll(f => f is { IsPrimaryKey: false }));
+
+				if (assigned.Count == 0)
+					assigned = columns;
+
+				if (assigned.Count == 0)
+					return generic;
+
+				foreach (var (parameter, _) in assigned)
+					parameters.Add(parameter);
+			}
+
+			return generic.ReplaceParameters(parameters.AsReadOnly());
+		}
+
+		static bool IsUnchanged(
+			ExpressionBuilder                         builder,
+			ContextRefExpression                      targetRef,
+			ContextRefExpression                      sourceRef,
+			Expression?                               rowRef,
+			SqlGenericConstructorExpression.Parameter parameter,
+			out List<SqlField?>                       fields)
+		{
+			fields = [];
+
+			if (parameter.MemberInfo == null)
+				return false;
+
+			var isSelfTarget = TableLikeQueryContext.IsSelfTargetMember(parameter.Expression, parameter.MemberInfo);
+			var isRowMember  = isSelfTarget;
+
+			if (!isSelfTarget)
+			{
+				if (parameter.Expression is not MemberExpression { Expression: { } owner } value || !value.Member.EqualsTo(parameter.MemberInfo))
+					return false;
+
+				isRowMember = ExpressionEqualityComparer.Instance.Equals(owner.UnwrapConvert(), rowRef);
+			}
+
+			var target = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, parameter.MemberInfo), parameter.MemberInfo);
+
+			// neither an association nor a member without a column can be assigned
+			if (builder.IsAssociation(target, out _))
+				return isRowMember;
+
+			var targetSql = builder.BuildSqlExpression(targetRef.BuildContext, target);
+
+			ColumnDescriptor? descriptor = null;
+
+			if (targetSql is not SqlGenericConstructorExpression)
+			{
+				if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingExpression(column) is not SqlFieldBase)
+					return isRowMember;
+
+				descriptor = QueryHelper.GetColumnDescriptor(column);
+			}
+
+			if (isSelfTarget)
+				return ReadsTarget(targetSql, targetSql, fields);
+
+			// a derived table keeps what is built here, so build it the way InitializeSetExpressions does, with the column's converter and type
+			using var savedDescriptor = builder.UsingColumnDescriptor(descriptor);
+
+			return ReadsTarget(targetSql, builder.BuildSqlExpression(sourceRef.BuildContext, parameter.Expression, BuildFlags.ForceOuter), fields);
+		}
+
+		/// <summary>
+		/// Whether the value reads the target's own column, or each of its columns when the member is an object made of several.
+		/// </summary>
+		/// <param name="fields">Receives the target's columns, <see langword="null"/> for a CTE column that is no table column.</param>
+		static bool ReadsTarget(Expression targetSql, Expression valueSql, List<SqlField?> fields)
+		{
+			if (targetSql is SqlGenericConstructorExpression target)
+			{
+				return target.Assignments.Count > 0
+					&& valueSql is SqlGenericConstructorExpression value
+					&& target.Assignments.All(t => value.Assignments.FirstOrDefault(v => v.MemberInfo == t.MemberInfo) is { } v && ReadsTarget(t.Expression, v.Expression, fields));
+			}
+
+			if (targetSql is not SqlPlaceholderExpression { Sql: var column } || QueryHelper.GetUnderlyingExpression(column) is not SqlFieldBase field)
+				return false;
+
+			fields.Add(GetTableField(field));
+
+			return valueSql is SqlPlaceholderExpression { Sql: var sql } && ReadsField(sql, field);
+		}
+
+		/// <summary>
+		/// Whether the expression is the field itself, possibly selected through derived tables.
+		/// </summary>
+		static bool ReadsField(ISqlExpression expression, SqlFieldBase field)
+		{
+			while (expression is SqlColumn { Parent: { HasSetOperators: false } parent } column)
+			{
+				expression = column.Expression;
+
+				var source = expression switch
+				{
+					SqlField         inner => inner.Table,
+					SqlCteTableField inner => inner.Table,
+					SqlColumn        inner => inner.Parent,
+					_                      => null,
+				};
+
+				// a field from outside the derived table belongs to a correlated subquery, which can return NULL instead of it
+				if (source == null || !parent.From.IsChild(source))
+					return false;
+			}
+
+			return ReferenceEquals(expression, field);
+		}
+
+		/// <summary>
+		/// The table column behind a CTE column, <see langword="null"/> when the CTE computes it.
+		/// </summary>
+		static SqlField? GetTableField(SqlFieldBase field)
+		{
+			ISqlExpression? current = field;
+
+			while (current is SqlCteTableField { CteField: var cteField })
+				current = QueryHelper.GetUnderlyingExpression(cteField?.Column);
+
+			return current as SqlField;
 		}
 
 		[DebuggerDisplay("{FieldExpression} = {ValueExpression}")]
