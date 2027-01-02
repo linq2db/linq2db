@@ -201,5 +201,47 @@ namespace Tests.Linq
 
 			AreEqual(expected, query);
 		}
+
+		// Without LATERAL or a window function each column of the optional row is read by a subquery of its own, and the nested query
+		// must still test whether there is a row.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllOracle11, ErrorMessage = ErrorHelper.Oracle.Error_ColumnSubqueryShouldNotContainParentIsNotNull)]
+		public void NestedQueryTestsLimitedOptionalRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.OrderBy(c => c.ChildID)
+					.Take(1)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					ChildID = (int?)c.ChildID,
+					Later   = db.Parent.Any(x => c != null && x.ParentID > p.ParentID),
+				};
+
+			// Written out: in memory there is no child to read ChildID of.
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Min(c => (int?)c.ChildID),
+					Later   = Child.Any(c => c.ParentID == p.ParentID) && Parent.Any(x => x.ParentID > p.ParentID),
+				})
+				.OrderBy(r => r.ParentID);
+
+			query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
 	}
 }

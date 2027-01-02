@@ -288,7 +288,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (selectQuery.Select.Columns.Exists(c => QueryHelper.IsAggregationFunction(c.Expression)))
 				return false;
 
-			if (selectQuery.Where.SearchCondition.Predicates.Exists(p => p is SqlSearchCondition))
+			if (selectQuery.Where.SearchCondition.Predicates.Exists(p => p is SqlSearchCondition condition && !QueryHelper.IsEqualityMatchingNulls(condition)))
 				return false;
 
 			if (QueryHelper.IsDependsOnOuterSources(selectQuery, elementsToIgnore : new[] { selectQuery.Where }))
@@ -372,9 +372,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			// column-list *scalar subquery* whose body contains IS NOT NULL with a parent reference.
 			// IS NOT NULL in WHERE / ON / HAVING positions is unaffected, and CASE-WHEN style IS NOT
 			// NULL directly in a top-level projection (no scalar subquery) is also unaffected — only
-			// flag predicates inside a column subquery that reference a source outside of it.
+			// flag predicates inside a column subquery that reference a source outside of it. A constant column, which tells
+			// whether an outer join found a row, is read correctly.
 			if (predicate.IsNot
 				&& _currentSources != null
+				&& !QueryHelper.IsConstant(predicate.Expr1)
 				&& QueryHelper.IsDependsOnOuterSources(predicate, currentSources: _currentSources))
 			{
 				SetInvalid(ErrorHelper.Oracle.Error_ColumnSubqueryShouldNotContainParentIsNotNull);

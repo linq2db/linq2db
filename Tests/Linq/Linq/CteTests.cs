@@ -5785,5 +5785,54 @@ namespace Tests.Linq
 				.Select(r => r.Missing)
 				.ShouldBe([0, 0, 1, 1]);
 		}
+
+		sealed class CteNullTestOptionalKey
+		{
+			public int  Id    { get; set; }
+			public int? KeyId { get; set; }
+		}
+
+		// A column of a CTE is NULL where a join inside the CTE finds no row, though the column it reads is never NULL. A CTE over
+		// that one reads it through both bodies.
+		[Test]
+		public void ColumnOfRowMissingInsideCteNullTest([CteContextSource] string context, [Values] bool isNested)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var cte =
+				(
+					from o in t1
+					from k in t2.LeftJoin(k => k.Id == o.Id)
+					select new CteNullTestOptionalKey { Id = o.Id, KeyId = k.Id }
+				)
+				.AsCte("tier");
+
+			if (isNested)
+			{
+				cte = cte
+					.Where(r => r.Id > 0)
+					.AsCte("nested");
+			}
+
+			var missing = cte
+				.Where(r => r.KeyId == null)
+				.Select(r => r.Id)
+				.ToList();
+
+			var flags = cte
+				.Select(r => new { r.Id, Missing = r.KeyId == null ? 1 : 0 })
+				.ToList()
+				.OrderBy(r => r.Id);
+
+			missing
+				.OrderBy(id => id)
+				.ShouldBe([3, 4]);
+
+			flags
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
 	}
 }
