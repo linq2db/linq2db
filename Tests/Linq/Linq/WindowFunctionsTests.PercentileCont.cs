@@ -221,5 +221,33 @@ namespace Tests.Linq
 
 				_ = query.ToList();
 		}
+
+		// WITHIN GROUP takes a single sort key, and a percentile ignores NULL inputs, so a NULLS position over a key that is
+		// NULL only through an outer join must not add an emulation key there. j.DoubleValue is NULL for t.Id 1 and 2 and
+		// 30.5 .. 90.5 for the other seven rows, whose median is 60.5.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException),
+			TestProvName.AllSQLite, TestProvName.AllSqlServer2008Minus, TestProvName.AllPostgreSQL, TestProvName.AllMySql80, TestProvName.AllClickHouse,
+			ProviderName.Firebird3, ProviderName.Firebird4, TestProvName.AllFirebird5Plus, TestProvName.AllInformix, ProviderName.Ydb,
+			TestProvName.AllDB2, TestProvName.AllDuckDB, ErrorMessage = ErrorHelper.Error_WindowFunction_PercentileCont)]
+		public void PercentileContWindowedWithNullsOverOuterJoinedKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Median = Sql.Window.PercentileCont(0.5, w => w.OrderBy(j.DoubleValue, Sql.NullsPosition.Last)),
+				};
+
+			foreach (var row in query.ToList())
+			{
+				row.Median.ShouldBe(60.5, 1e-9);
+			}
+		}
 	}
 }

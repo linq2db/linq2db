@@ -161,6 +161,199 @@ namespace Tests.Linq
 			}
 		}
 
+		// A key that holds one value for every row ties every row, so a NULLS position on it changes nothing. It must not reach
+		// the SQL builder either, which reads the scalar-subquery stand-in of a frame's ORDER BY as nullable and would add an
+		// emulation key that a RANGE value offset cannot carry. Folded becomes a constant only in the optimizer; Conditional is
+		// decided while the query is translated, as its flag is a captured value.
+		// A captured key has its own test below, gated on Access LibRed.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void ConstantWindowOrderByWithNullsPosition([SupportsAnalyticFunctionsContext(
+			// SQL Server does not support RANGE with value offsets
+			TestProvName.AllSqlServer,
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context,
+			[Values("Literal", "Folded", "Conditional")] string key)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+			var byId = false;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query = key switch
+			{
+				"Literal" =>
+					from t in table
+					select new
+					{
+						t.Id,
+						t.CategoryId,
+						Framed = Sql.Window.Sum(t.IntValue, w => w
+							.PartitionBy(t.CategoryId)
+							.OrderBy(1, Sql.NullsPosition.Last)
+							.RangeBetween
+							.Unbounded
+							.And
+							.ValueFollowing(1)),
+					},
+				"Folded" =>
+					from t in table
+					select new
+					{
+						t.Id,
+						t.CategoryId,
+						Framed = Sql.Window.Sum(t.IntValue, w => w
+							.PartitionBy(t.CategoryId)
+							.OrderBy(0 * t.Id, Sql.NullsPosition.Last)
+							.RangeBetween
+							.Unbounded
+							.And
+							.ValueFollowing(1)),
+					},
+				_ =>
+					from t in table
+					select new
+					{
+						t.Id,
+						t.CategoryId,
+						Framed = Sql.Window.Sum(t.IntValue, w => w
+							.PartitionBy(t.CategoryId)
+							.OrderBy(byId ? t.Id : 0, Sql.NullsPosition.Last)
+							.RangeBetween
+							.Unbounded
+							.And
+							.ValueFollowing(1)),
+					},
+			};
+
+			var partitions = query
+				.ToList()
+				.GroupBy(r => r.CategoryId);
+
+			// Every row ties on the constant key, so each row's frame covers its whole partition.
+			foreach (var partition in partitions)
+			{
+				var expected = data
+					.Where(d => d.CategoryId == partition.Key)
+					.Sum(d => d.IntValue);
+
+				foreach (var row in partition)
+				{
+					row.Framed.ShouldBe(expected);
+				}
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		[ActiveIssue(6706, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "a RANGE offset needs a number or date to order by", Details = "The captured key's stand-in renders as (SELECT CVar(@captured)), which LibRed refuses as a RANGE offset key; measured on LibRed Mdb/Accdb")]
+		public void CapturedWindowOrderByWithNullsPosition([SupportsAnalyticFunctionsContext(
+			// SQL Server does not support RANGE with value offsets
+			TestProvName.AllSqlServer,
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			var data     = WindowFunctionTestEntity.Seed();
+			var captured = 7;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					t.CategoryId,
+					Framed = Sql.Window.Sum(t.IntValue, w => w
+						.PartitionBy(t.CategoryId)
+						.OrderBy(captured, Sql.NullsPosition.Last)
+						.RangeBetween
+						.Unbounded
+						.And
+						.ValueFollowing(1)),
+				};
+
+			var partitions = query
+				.ToList()
+				.GroupBy(r => r.CategoryId);
+
+			// Every row ties on the captured key, so each row's frame covers its whole partition.
+			foreach (var partition in partitions)
+			{
+				var expected = data
+					.Where(d => d.CategoryId == partition.Key)
+					.Sum(d => d.IntValue);
+
+				foreach (var row in partition)
+				{
+					row.Framed.ShouldBe(expected);
+				}
+			}
+		}
+
+		// The same keys under ROW_NUMBER, which needs an ORDER BY on SQL Server and Oracle and so gets the stand-in there, and
+		// the folded key under RANK, which needs one on MariaDB too: a NULLS position on a key that ties every row must not add
+		// an emulation key to the SQL (visible on SQL Server and MariaDB, the providers without NULLS FIRST/LAST among them).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		public void ConstantRowNumberOrderByWithNullsPosition([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data     = WindowFunctionTestEntity.Seed();
+			var captured = 7;
+			var byId     = false;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Literal     = Sql.Window.RowNumber(w => w.OrderBy(1, Sql.NullsPosition.Last)),
+					Captured    = Sql.Window.RowNumber(w => w.OrderBy(captured, Sql.NullsPosition.Last)),
+					Folded      = Sql.Window.RowNumber(w => w.OrderBy(0 * t.Id, Sql.NullsPosition.Last)),
+					Conditional = Sql.Window.RowNumber(w => w.OrderBy(byId ? t.Id : 0, Sql.NullsPosition.Last)),
+					FoldedRank  = Sql.Window.Rank(w => w.OrderBy(0 * t.Id, Sql.NullsPosition.Last)),
+				};
+
+			var rows = query.ToList();
+			var sql  = query.ToSqlQuery().Sql;
+
+			// The emulation key is CASE WHEN key IS NULL ..., which nothing else in this query renders.
+			sql.ShouldNotContain("IS NULL");
+
+			// Every row ties, so each numbering is arbitrary but still a complete 1..N.
+			var numbers = Enumerable
+				.Range(1, data.Length)
+				.Select(n => (long)n)
+				.ToList();
+
+			rows
+				.Select(r => r.Literal)
+				.OrderBy(n => n)
+				.ShouldBe(numbers);
+
+			rows
+				.Select(r => r.Captured)
+				.OrderBy(n => n)
+				.ShouldBe(numbers);
+
+			rows
+				.Select(r => r.Folded)
+				.OrderBy(n => n)
+				.ShouldBe(numbers);
+
+			rows
+				.Select(r => r.Conditional)
+				.OrderBy(n => n)
+				.ShouldBe(numbers);
+
+			// Nothing outranks anything when every row ties.
+			rows.ShouldAllBe(r => r.FoldedRank == 1);
+		}
+
 		// #5806: the ranking and offset functions carry the ORDER BY requirement on their own, which is the
 		// other way into the stand-in ordering - RANK reaches it on SQL Server, Oracle, SAP HANA, DB2, Informix
 		// and MariaDB, none of which the ROW_NUMBER cases above touch.

@@ -1300,8 +1300,8 @@ namespace LinqToDB.Internal.SqlProvider
 		/// Dropping can empty the clause, which is a problem of its own: on some providers a ranking function needs
 		/// an <c>ORDER BY</c>, and so does a frame. <see cref="IsWindowOrderByRequired"/> says
 		/// when that is the case, and the first key the caller wrote comes back wrapped by
-		/// <see cref="WrapWindowOrderByConstant"/> - keeping the value, the direction and the NULLS position it was
-		/// given - rather than being replaced by an invented one. Only a window that arrived with no <c>ORDER BY</c>
+		/// <see cref="WrapWindowOrderByConstant"/> - keeping the value and the direction it was given - rather than
+		/// being replaced by an invented one. Only a window that arrived with no <c>ORDER BY</c>
 		/// at all has nothing to carry over, and that one gets a plain <c>1</c>; <c>Sql.Window.DefineWindow</c> with
 		/// only a <c>PARTITION BY</c> reaches a ranking function that way.
 		/// </para>
@@ -1333,8 +1333,10 @@ namespace LinqToDB.Internal.SqlProvider
 				[
 					new SqlWindowOrderItem(
 						WrapWindowOrderByConstant(original?.Expression ?? new SqlValue(1)),
-						original?.IsDescending  ?? false,
-						original?.NullsPosition ?? Sql.NullsPosition.None),
+						original?.IsDescending ?? false,
+						// No NULLS position: the key ties every row, and the SQL builder would read the stand-in as
+						// nullable and emulate a position on a provider without NULLS FIRST/LAST.
+						Sql.NullsPosition.None),
 				];
 			}
 

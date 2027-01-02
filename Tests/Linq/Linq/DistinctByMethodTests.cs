@@ -573,6 +573,33 @@ namespace Tests.Linq
 			byDefault.ShouldBe(byExplicit);
 		}
 
+		// r.Id is non-nullable by mapping but NULL for the owners with no related row (0, 4, 6). With NULLs last the South
+		// partition (2, 4, 6) keeps owner 2, which has a related row; NULLs first would keep owner 4.
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		public void DistinctByOrderByNullsOverOuterJoinedKey([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(NullableKeyData.Seed());
+			using var related = db.CreateLocalTable(RelatedData.Seed());
+
+			var query =
+				from c in table
+				from r in related.LeftJoin(r => r.OwnerId == c.Id)
+				select new { c.Id, c.Region, RelatedId = r.Id };
+
+			var survivors = query
+				.OrderBy(x => x.RelatedId, Sql.NullsPosition.Last)
+				.ThenBy(x => x.Id)
+				.DistinctBy(x => x.Region)
+				.OrderBy(x => x.Region)
+				.Select(x => x.Id)
+				.ToList();
+
+			// East, North, South. Explicit, not AssertQuery: its in-memory side reads the unmatched r.Id as 0 and would keep owner 4.
+			survivors.ShouldBe([0, 1, 2]);
+		}
+
 		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
 		[Test]
 		public void DistinctByNoOrder([DataSources] string context)
