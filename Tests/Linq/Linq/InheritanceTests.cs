@@ -2101,6 +2101,230 @@ namespace Tests.Linq
 			}
 		}
 
+		[Table("SiblingOverride")]
+		sealed class SiblingOverrideRow
+		{
+			[Column, PrimaryKey] public int  Id   { get; set; }
+			[Column]             public int  Kind { get; set; }
+			[Column]             public int? A    { get; set; }
+			[Column]             public int? B    { get; set; }
+
+			public static readonly SiblingOverrideRow[] Data =
+			[
+				new() { Id = 1, Kind = 1, A = 10,   B = null },
+				new() { Id = 2, Kind = 3, A = null, B = 20   },
+				new() { Id = 3, Kind = 3, A = null, B = null },
+				new() { Id = 4, Kind = 1, A = null, B = null },
+			];
+		}
+
+		[Table("SiblingOverride")]
+		[InheritanceMapping(Code = 1, Type = typeof(SiblingOverrideA), IsDefault = true)]
+		[InheritanceMapping(Code = 3, Type = typeof(SiblingOverrideB))]
+		abstract class SiblingOverrideBase
+		{
+			[Column, PrimaryKey]             public int Id   { get; set; }
+			[Column(IsDiscriminator = true)] public int Kind { get; set; }
+			public abstract int? Code { get; set; }
+		}
+
+		class SiblingOverrideA : SiblingOverrideBase
+		{
+			[Column("A")] public override int? Code { get; set; }
+		}
+
+		class SiblingOverrideB : SiblingOverrideBase
+		{
+			[Column("B")] public override int? Code { get; set; }
+		}
+
+		// The same hierarchy with the two InheritanceMapping attributes in reverse order
+		[Table("SiblingOverride")]
+		[InheritanceMapping(Code = 3, Type = typeof(ReversedSiblingOverrideB))]
+		[InheritanceMapping(Code = 1, Type = typeof(ReversedSiblingOverrideA), IsDefault = true)]
+		abstract class ReversedSiblingOverrideBase
+		{
+			[Column, PrimaryKey]             public int Id   { get; set; }
+			[Column(IsDiscriminator = true)] public int Kind { get; set; }
+			public abstract int? Code { get; set; }
+		}
+
+		class ReversedSiblingOverrideA : ReversedSiblingOverrideBase
+		{
+			[Column("A")] public override int? Code { get; set; }
+		}
+
+		class ReversedSiblingOverrideB : ReversedSiblingOverrideBase
+		{
+			[Column("B")] public override int? Code { get; set; }
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "The filter reads column A instead of B, so no row is returned. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void SiblingOverrideFilterUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var ids = db.GetTable<SiblingOverrideB>()
+				.Where(s => s.Code != null)
+				.ToList()
+				.Select(s => s.Id)
+				.ToList();
+
+			ids.ShouldBe([2]);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "The filter after OfType reads column A instead of B, so no row is returned. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void SiblingOverrideFilterAfterOfTypeUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var ids = db.GetTable<SiblingOverrideBase>()
+				.OfType<SiblingOverrideB>()
+				.Where(s => s.Code != null)
+				.ToList()
+				.Select(s => s.Id)
+				.ToList();
+
+			ids.ShouldBe([2]);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 2, Code =  }]",
+			Details = "Code is read from column A instead of B, so row 2 has NULL instead of 20. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void SiblingOverrideProjectionUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var rows = db.GetTable<SiblingOverrideB>()
+				.Select(s => new { s.Id, s.Code })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 2, Code = (int?)20   },
+				new { Id = 3, Code = (int?)null },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 2, A = , B = 99 }, { Id = 3, A = , B = 99 }]{1}is missing{2}{ Id = 2, A = 99, B = 20 }",
+			Details = "The update writes column A instead of B. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void SiblingOverrideUpdateUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			db.GetTable<SiblingOverrideB>()
+				.Set(s => s.Code, 99)
+				.Update();
+
+			var rows = table
+				.Select(r => new { r.Id, r.A, r.B })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, A = (int?)10,   B = (int?)null },
+				new { Id = 2, A = (int?)null, B = (int?)99   },
+				new { Id = 3, A = (int?)null, B = (int?)99   },
+				new { Id = 4, A = (int?)null, B = (int?)null },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The filter reads column B instead of A, so no row is returned. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void ReversedSiblingOverrideFilterUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var ids = db.GetTable<ReversedSiblingOverrideA>()
+				.Where(s => s.Code != null)
+				.ToList()
+				.Select(s => s.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The filter after OfType reads column B instead of A, so no row is returned. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void ReversedSiblingOverrideFilterAfterOfTypeUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var ids = db.GetTable<ReversedSiblingOverrideBase>()
+				.OfType<ReversedSiblingOverrideA>()
+				.Where(s => s.Code != null)
+				.ToList()
+				.Select(s => s.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, Code =  }]",
+			Details = "Code is read from column B instead of A, so row 1 has NULL instead of 10. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void ReversedSiblingOverrideProjectionUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			var rows = db.GetTable<ReversedSiblingOverrideA>()
+				.Select(s => new { s.Id, s.Code })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, Code = (int?)10   },
+				new { Id = 4, Code = (int?)null },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ActiveIssue(6978, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, A = 99, B =  }, { Id = 4, A = 99, B =  }]{1}is missing{2}{ Id = 1, A = 10, B = 99 }",
+			Details = "The update writes column B instead of A. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6978")]
+		public void ReversedSiblingOverrideUpdateUsesOwnColumn([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SiblingOverrideRow.Data);
+
+			db.GetTable<ReversedSiblingOverrideA>()
+				.Set(s => s.Code, 99)
+				.Update();
+
+			var rows = table
+				.Select(r => new { r.Id, r.A, r.B })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, A = (int?)99,   B = (int?)null },
+				new { Id = 2, A = (int?)null, B = (int?)20   },
+				new { Id = 3, A = (int?)null, B = (int?)null },
+				new { Id = 4, A = (int?)99,   B = (int?)null },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
 		// Derives from BaseClass but carries no [InheritanceMapping] entry, so UnmappedField maps to no
 		// column on the base entity descriptor. EnsureDeclaringType retypes the target for it just the
 		// same, so the guard must not turn the failure into a silently omitted column.

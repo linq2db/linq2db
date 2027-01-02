@@ -501,6 +501,74 @@ namespace Tests.Linq
 				.ShouldBe(["Jane", "John"]);
 		}
 
+		// Native Access is left out: the ACE driver crashes the process on this list, also with the parentheses in place
+		[ActiveIssue(6897, Configuration = TestProvName.AllSQLite, ErrorMessage = "near \"11\": syntax error",
+			Details = "The sub-query in the IN list has no parentheses of its own. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6897, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorMessage = "syntax error at or near \"11\"",
+			Details = "The same IN list as on SQLite. Measured on DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured")]
+		[ActiveIssue(6897, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Incorrect syntax near '11'",
+			Details = "The same IN list as on SQLite. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient) and Sybase (managed client); the other versions and clients are not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllMySql, ErrorMessage = "for the right syntax to use near '11)'",
+			Details = "The same IN list as on SQLite. Measured on MySQL 5.7, MySQL 8 and MariaDB 11 (MySqlConnector); MySql.Data is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00903: invalid table name",
+			Details = "The same IN list as on SQLite. Measured on Oracle 11, 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllFirebird, ErrorMessage = "Token unknown - line 12, column 4{0}11",
+			Details = "The same IN list as on SQLite. Measured on Firebird 2.5, 3 and 5; Firebird 4 is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42601]",
+			Details = "The same IN list as on SQLite. Measured on DB2 LUW, where the client showed only the SQLSTATE and not the server text; DB2 for z/OS is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "no viable alternative at input '11'",
+			Details = "The same IN list as on SQLite. Measured on LibRed ACCDB; LibRed MDB is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Expected one of: LATERAL, table or subquery or table function",
+			Details = "The same IN list as on SQLite. Measured on ClickHouse (three clients)")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [42000]",
+			Details = "The same IN list as on SQLite. Measured on Informix (DB2 client), where the client showed only the SQLSTATE; the Informix client is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"11\"",
+			Details = "The same IN list as on SQLite. Measured on SAP HANA (native client); ODBC is not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6897")]
+		public void InListWithScalarSubQuery([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Where(c => c.ChildID.In(db.Child.Max(x => x.ChildID), 11));
+
+			AssertQuery(query);
+		}
+
+		// Native Access is left out: the ACE driver crashes the process on this list, also with the parentheses in place
+		[ActiveIssue(6897, Configuration = TestProvName.AllSQLite, ErrorMessage = "near \"11\": syntax error",
+			Details = "The sub-query in the IN list has no parentheses of its own. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6897, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorMessage = "syntax error at or near \"11\"",
+			Details = "The same IN list as on SQLite. Measured on DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured")]
+		[ActiveIssue(6897, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Incorrect syntax near '11'",
+			Details = "The same IN list as on SQLite. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient) and Sybase (managed client); the other versions and clients are not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllMySql, ErrorMessage = "for the right syntax to use near '11)'",
+			Details = "The same IN list as on SQLite. Measured on MySQL 5.7, MySQL 8 and MariaDB 11 (MySqlConnector); MySql.Data is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00903: invalid table name",
+			Details = "The same IN list as on SQLite. Measured on Oracle 11, 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllFirebird, ErrorMessage = "Token unknown - line 12, column 4{0}11",
+			Details = "The same IN list as on SQLite. Measured on Firebird 2.5, 3 and 5; Firebird 4 is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42601]",
+			Details = "The same IN list as on SQLite. Measured on DB2 LUW, where the client showed only the SQLSTATE and not the server text; DB2 for z/OS is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "no viable alternative at input '11'",
+			Details = "The same IN list as on SQLite. Measured on LibRed ACCDB; LibRed MDB is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Expected one of: LATERAL, table or subquery or table function",
+			Details = "The same IN list as on SQLite. Measured on ClickHouse (three clients)")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [42000]",
+			Details = "The same IN list as on SQLite. Measured on Informix (DB2 client), where the client showed only the SQLSTATE; the Informix client is not measured")]
+		[ActiveIssue(6897, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"11\"",
+			Details = "The same IN list as on SQLite. Measured on SAP HANA (native client); ODBC is not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6897")]
+		public void ArrayContainsWithScalarSubQuery([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Where(c => new[] { db.Child.Max(x => x.ChildID), 11 }.Contains(c.ChildID));
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void ContainsSubqueryTest([DataSources(TestProvName.AllNativeAccess, TestProvName.AllClickHouse)] string context)

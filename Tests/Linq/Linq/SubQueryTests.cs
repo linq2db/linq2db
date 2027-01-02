@@ -2389,6 +2389,557 @@ namespace Tests.Linq
 			AreEqual(expected, result);
 		}
 
+		[Table]
+		sealed class OuterColumnParent
+		{
+			[PrimaryKey] public int Id  { get; set; }
+			[Column]     public int Val { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(OuterColumnChild.ParentId))]
+			public List<OuterColumnChild> Items { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class OuterColumnChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+			[Column]     public int Qty      { get; set; }
+		}
+
+		[Table]
+		sealed class OuterColumnGrandChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+			[Column]     public int ChildId  { get; set; }
+		}
+
+		static OuterColumnParent[] OuterColumnParents() =>
+		[
+			new OuterColumnParent { Id = 1, Val = 10 },
+			new OuterColumnParent { Id = 2, Val = 20 },
+			new OuterColumnParent { Id = 3, Val = 30 },
+		];
+
+		// only parent 1 has a child
+		static OuterColumnChild[] OuterColumnSingleChild() =>
+		[
+			new OuterColumnChild { Id = 11, ParentId = 1, Qty = 5 },
+		];
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorMessage = "{ Id = 2, F =  } <> { Id = 2, F = 2 }",
+			Details = "F has the parent's Id instead of NULL for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterColumnInSubQuery([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)n.Id)
+						.FirstOrDefault(),
+				})
+				.AsSubQuery();
+
+			AssertQuery(query);
+		}
+
+		// control for the FirstOrDefaultOfOuter* tests
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfInnerColumnInSubQuery([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)i.Id)
+						.FirstOrDefault(),
+				})
+				.AsSubQuery();
+
+			AssertQuery(query);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorMessage = "{ Id = 2, F =  } <> { Id = 2, F = 2 }",
+			Details = "F has the parent's Id instead of NULL for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterColumnInCte([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)n.Id)
+						.FirstOrDefault(),
+				})
+				.AsCte();
+
+			AssertQuery(query);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorMessage = "{ F = , Id = 2 } <> { F = , Id = 0 }",
+			Details = "Id is 0 for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterColumnDeclaredFirstInCte([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)n.Id)
+						.FirstOrDefault(),
+					n.Id,
+				})
+				.AsCte();
+
+			AssertQuery(query);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorMessage = "{ Id = 2, F =  } <> { Id = 0, F =  }",
+			Details = "Id is 0 for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterColumnComparedWithNull([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)n.Id)
+						.FirstOrDefault(),
+				})
+				.Where(r => r.F == null);
+
+			AssertQuery(query);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorMessage = "{ Val = 20, F =  } <> { Val = 20, F = 20 }",
+			Details = "F has the parent's Val instead of NULL for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterNonKeyColumnInSubQuery([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Val,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Select(i => (int?)n.Val)
+						.FirstOrDefault(),
+				})
+				.AsSubQuery();
+
+			AssertQuery(query);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6977, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Val = 20, F = 20 }, { Val = 30, F = 30 }]",
+			Details = "F has the parent's Val instead of NULL for the parents without a child. Measured on SQLite.MS, SQLite.Classic and DuckDB, direct and remote; the other SQLite clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6977")]
+		public void FirstOrDefaultOfOuterColumnOverAssociation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnSingleChild());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Val,
+					F = n.Items
+						.Select(i => (int?)n.Val)
+						.FirstOrDefault(),
+				})
+				.AsSubQuery();
+
+			// stated explicitly: AssertQuery reads the parents back without their associated rows
+			var expected = new[]
+			{
+				new { Val = 10, F = (int?)10   },
+				new { Val = 20, F = (int?)null },
+				new { Val = 30, F = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Oracle 12+: the report measures wrong rows on 12 and right rows on 18 for this query, did not run 19 and 21, and takes 23 as the control.
+		[ActiveIssue(6959, Configuration = TestProvName.AllOracle12, ErrorMessage = "{ ParentID = 2, LastID = 4 } <> { ParentID = 2, LastID = 7 }",
+			Details = "LastID is 7 for every parent. Measured on Oracle 12 with the managed client, direct and remote; the other clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6959")]
+		public void FirstOrDefaultWithOuterNullCheck([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					LastID = db.Parent
+						.Where(x => x.Value1 == p.Value1)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// Oracle 12+: the report measures wrong rows on 12, did not run 19 and 21, and takes 23 as the control.
+		[ActiveIssue(6959, Configuration = TestProvName.AllOracle12, ErrorMessage = "{ ParentID = 2, LastID =  } <> { ParentID = 2, LastID = 2 }",
+			Details = "LastID has a value for the parents whose Value1 is NULL. Measured on Oracle 12 with the managed client, direct and remote; the other clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6959")]
+		public void FirstOrDefaultWithExplicitOuterNullCheck([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					LastID = db.Parent
+						.Where(x => x.ParentID <= p.ParentID && p.Value1 != null)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// Oracle 12+: the report measures wrong rows over a joined Parent on 18, did not run 19 and 21, and takes 23 as the control.
+		[ActiveIssue(6959, Configuration = TestProvName.AllOracle12, ErrorMessage = "{ ParentID = 2, SecondID = 2, LastID = 4 } <> { ParentID = 2, SecondID = 2, LastID = 7 }",
+			Details = "LastID is 7 for every parent. Measured on Oracle 12 with the managed client, direct and remote; the other clients were not measured.")]
+		[ActiveIssue(6959, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19], ErrorMessage = "{ ParentID = 3, SecondID = 3, LastID = 3 } <> { ParentID = 3, SecondID = 3, LastID = 4 }",
+			Details = "LastID of parent 3 is the value of another row. Measured on Oracle 18 and 19 with the managed client, direct and remote; the other clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6959")]
+		public void FirstOrDefaultWithOuterNullCheckOverJoin([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				join p2 in db.Parent on p.ParentID equals p2.ParentID
+				select new
+				{
+					p.ParentID,
+					SecondID = p2.ParentID,
+					LastID   = db.Parent
+						.Where(x => x.Value1 == p.Value1)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Oracle 12+: the report measures wrong rows over a joined Parent on 18, did not run 19 and 21, and takes 23 as the control.
+		[ActiveIssue(6959, Configuration = TestProvName.AllOracle12, ErrorMessage = "{ ParentID = 2, SecondID = 2, LastID =  } <> { ParentID = 2, SecondID = 2, LastID = 2 }",
+			Details = "LastID has a value for the parents whose Value1 is NULL. Measured on Oracle 12 with the managed client, direct and remote; the other clients were not measured.")]
+		[ActiveIssue(6959, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19], ErrorMessage = "{ ParentID = 1, SecondID = 1, LastID = 1 } <> { ParentID = 1, SecondID = 1, LastID =  }",
+			Details = "LastID is NULL for every parent. Measured on Oracle 18 and 19 with the managed client, direct and remote; the other clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6959")]
+		public void FirstOrDefaultWithExplicitOuterNullCheckOverJoin([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				join p2 in db.Parent on p.ParentID equals p2.ParentID
+				select new
+				{
+					p.ParentID,
+					SecondID = p2.ParentID,
+					LastID   = db.Parent
+						.Where(x => x.ParentID <= p.ParentID && p.Value1 != null)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Oracle 12+: the report fails on 12, 18, 19 and 21 and takes 23 as the control.
+		[ActiveIssue(6960, Configurations = [TestProvName.AllOracle12, TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21], ErrorMessage = "c_1.\"ChildID\" - (",
+			Details = "The values of the subtraction query arrive corrupted: the client throws ArgumentException or OverflowException while it reads them, and the report has one run with zeros. The failure differs between runs, so the pin is the SQL of that query, which the message carries only after the control query has passed. Measured on Oracle 12, 18, 19 and 21 with the managed client, direct and remote; the other clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6960")]
+		public void LeftJoinComparingLeftColumnWithSubquery([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// control: the same join with a comparison in place of the subtraction
+			var control =
+				from c in db.Child
+				from p in db.Parent
+					.Where(p => p.ParentID > 1)
+					.Where(p => c.ParentID == p.ParentID && c.ChildID >= db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					c.ChildID,
+					ParentID = p == null ? (int?)null : p.ParentID,
+				};
+
+			AssertQuery(control);
+
+			var query =
+				from c in db.Child
+				from p in db.Parent
+					.Where(p => p.ParentID > 1)
+					.Where(p => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) >= 0)
+					.DefaultIfEmpty()
+				select new
+				{
+					c.ChildID,
+					ParentID = p == null ? (int?)null : p.ParentID,
+				};
+
+			AssertQuery(query);
+		}
+
+		// Oracle: the report measures wrong rows on 18 and 23; PostgreSQL is its control. 12 is left out: it closes the connection (ORA-12537).
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11)]
+		[ActiveIssue(6985, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23], ErrorMessage = "property Count equal to 6{0}But was:  7",
+			Details = "The parent without a child is returned as well. Measured on Oracle.18/19/21/23.Managed, direct and remote; the Native and Devart clients are untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void AnyOverPerRowTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.Take(1)
+				select new { p.ParentID };
+
+			var query = db.Parent
+				.Where(p => last.Any(l => l.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			AssertQuery(query);
+		}
+
+		// Oracle: the report names Contains() for the wrong rows on 18 and 23; PostgreSQL is its control. 12 is left out: it closes the connection (ORA-12537).
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11)]
+		[ActiveIssue(6985, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23], ErrorMessage = "property Count equal to 6{0}But was:  7",
+			Details = "The parent without a child is returned as well. Measured on Oracle.18/19/21/23.Managed, direct and remote; the Native and Devart clients are untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void ContainsOverPerRowTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.Take(1)
+				select new { p.ParentID };
+
+			var query = db.Parent
+				.Where(p => last
+					.Select(l => l.ParentID)
+					.Contains(p.ParentID))
+				.Select(p => p.ParentID);
+
+			AssertQuery(query);
+		}
+
+		// Oracle: the report says that a Take() with an order is affected as well; PostgreSQL is its control. 12 is left out: it closes the connection (ORA-12537).
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11)]
+		[ActiveIssue(6985, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23], ErrorMessage = "property Count equal to 6{0}But was:  7",
+			Details = "The parent without a child is returned as well. Measured on Oracle.18/19/21/23.Managed, direct and remote; the Native and Devart clients are untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void AnyOverPerRowOrderedTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.OrderBy(c => c.ChildID)
+					.Take(1)
+				select new { p.ParentID };
+
+			var query = db.Parent
+				.Where(p => last.Any(l => l.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			AssertQuery(query);
+		}
+
+		// Oracle: the report measures right rows on 18 and 23; PostgreSQL is its control. 12 is left out: it closes the connection (ORA-12537), which is issue 6985.
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void UncorrelatedAnyOverPerRowTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.Take(1)
+				select new { p.ParentID };
+
+			var query = db.Parent
+				.Where(p => last.Any())
+				.Select(p => p.ParentID);
+
+			AssertQuery(query);
+		}
+
+		// Oracle: 12 to 23 are left out, they close the connection (ORA-12537, once ORA-00600 on 19), which is issue 6985. PostgreSQL is the control of the report.
+		// A pass here is no sign of a fix: no version that has the issue runs this test.
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void JoinToPerRowTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle11, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.Take(1)
+				select new { p.ParentID };
+
+			var query =
+				from p in db.Parent
+				from l in last.InnerJoin(l => l.ParentID == p.ParentID)
+				select p.ParentID;
+
+			AssertQuery(query);
+		}
+
+		// Oracle: the nearest queries that the report measures as right on 12, 18 and 23. PostgreSQL is its control. 11 is left out: it has no LATERAL join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void PerRowTakeWithCorrelatedFirstOrDefaultControls([IncludeDataSources(true, TestProvName.AllOracle12Plus, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var last =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+					.Take(1)
+				select new { p.ParentID };
+
+			AssertQuery(last);
+
+			var withMax =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+					.Take(1)
+				select new { p.ParentID };
+
+			var anyWithMax = db.Parent
+				.Where(p => withMax.Any(l => l.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			AssertQuery(anyWithMax);
+		}
+
+		// Oracle: the report measures the query without Take() as right on 12, 18 and 23; PostgreSQL is its control.
+		// 11 is left out: the report did not run it. 18 is not covered by this test.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6985")]
+		public void AnyOverPerRowSourceWithoutTakeWithCorrelatedFirstOrDefault([IncludeDataSources(true, TestProvName.AllOracle12, TestProvName.AllOracle19, TestProvName.AllOracle21, TestProvName.AllOracle23, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var source =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.FirstOrDefault())
+				select new { p.ParentID };
+
+			var query = db.Parent
+				.Where(p => source.Any(l => l.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			AssertQuery(query);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/461")]
 		public void NestedTypedProjection([DataSources] string context)
 		{
@@ -2647,6 +3198,422 @@ namespace Tests.Linq
 			result.Length.ShouldBe(1);
 			result[0].Id.ShouldBe(2);
 			result[0].SumCnt.ShouldBe(7);
+		}
+
+		// parent 1 has two children, parent 2 one, parent 3 none
+		static OuterColumnChild[] OuterColumnChildren() =>
+		[
+			new OuterColumnChild { Id = 11, ParentId = 1, Qty = 5 },
+			new OuterColumnChild { Id = 12, ParentId = 1, Qty = 7 },
+			new OuterColumnChild { Id = 21, ParentId = 2, Qty = 3 },
+		];
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6984, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 2, F = 20 }, { Id = 3, F =  }]",
+			Details = "One row comes back instead of three. Measured on SQLite.MS and SQLite.Classic, direct and remote; the other SQLite clients are untested.")]
+		[ActiveIssue(6984, Configuration = TestProvName.AllDuckDB, ErrorMessage = "must appear in the GROUP BY clause",
+			Details = "The database refuses the query. Measured on DuckDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6984")]
+		public void MinOfOuterColumnInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnChildren());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Min(i => (int?)n.Val),
+				});
+
+			var expected = new[]
+			{
+				new { Id = 1, F = (int?)10   },
+				new { Id = 2, F = (int?)20   },
+				new { Id = 3, F = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6984, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, F = 20 }]",
+			Details = "One row with the average of every parent comes back instead of three rows. Measured on SQLite.MS and SQLite.Classic, direct and remote; the other SQLite clients are untested.")]
+		[ActiveIssue(6984, Configuration = TestProvName.AllDuckDB, ErrorMessage = "must appear in the GROUP BY clause",
+			Details = "The database refuses the query. Measured on DuckDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6984")]
+		public void AverageOfOuterColumnInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnChildren());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Average(i => (int?)n.Val),
+				});
+
+			var expected = new[]
+			{
+				new { Id = 1, F = (double?)10   },
+				new { Id = 2, F = (double?)20   },
+				new { Id = 3, F = (double?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6984, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of aggregate: SUM()",
+			Details = "The database refuses the query. Measured on SQLite.MS and SQLite.Classic, direct and remote; the other SQLite clients are untested.")]
+		[ActiveIssue(6984, Configuration = TestProvName.AllDuckDB, ErrorMessage = "WHERE clause cannot contain aggregates",
+			Details = "The database refuses the query. Measured on DuckDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6984")]
+		public void SumOfOuterColumnInWhere([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnChildren());
+
+			var query = nodes
+				.Where(n => items
+					.Where(i => i.ParentId == n.Id)
+					.Sum(i => (int?)n.Val) > 15)
+				.Select(n => n.Id);
+
+			query
+				.ToList()
+				.ShouldBe(new[] { 1, 2 }, ignoreOrder: true);
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		[ActiveIssue(6984, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of aggregate: SUM()",
+			Details = "The database refuses the query. Measured on SQLite.MS and SQLite.Classic, direct and remote; the other SQLite clients are untested.")]
+		[ActiveIssue(6984, Configuration = TestProvName.AllDuckDB, ErrorMessage = "must appear in the GROUP BY clause",
+			Details = "The database refuses the query. Measured on DuckDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6984")]
+		public void SumOfOuterColumnInOrderBy([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnChildren());
+
+			// the sums are 20, 20 and no value; the fallback keeps the order independent of how a database sorts NULL
+			var query = nodes
+				.OrderBy(n => items
+					.Where(i => i.ParentId == n.Id)
+					.Sum(i => (int?)n.Val) ?? 0)
+				.ThenBy(n => n.Id)
+				.Select(n => n.Id);
+
+			query
+				.ToList()
+				.ShouldBe(new[] { 3, 1, 2 });
+		}
+
+		// SQLite and DuckDB: the databases that the issue names.
+		// control for the aggregates above: the argument also reads a column of the sub-query
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6984")]
+		public void SumOfOuterAndInnerColumnsInProjection([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(OuterColumnParents());
+			using var items = db.CreateLocalTable(OuterColumnChildren());
+
+			var query = nodes
+				.Select(n => new
+				{
+					n.Id,
+					F = items
+						.Where(i => i.ParentId == n.Id)
+						.Sum(i => (int?)(i.Qty + n.Val)),
+				});
+
+			var expected = new[]
+			{
+				new { Id = 1, F = (int?)32   },
+				new { Id = 2, F = (int?)23   },
+				new { Id = 3, F = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// The first digit of a key names its parent. Parent 6 has a child without grandchildren.
+		static OuterColumnParent[] ThreeLevelParents() =>
+		[
+			new OuterColumnParent { Id = 1, Val = 10 },
+			new OuterColumnParent { Id = 2, Val = 20 },
+			new OuterColumnParent { Id = 6, Val = 60 },
+		];
+
+		static OuterColumnChild[] ThreeLevelChildren() =>
+		[
+			new OuterColumnChild { Id = 11, ParentId = 1, Qty = 1 },
+			new OuterColumnChild { Id = 21, ParentId = 2, Qty = 1 },
+			new OuterColumnChild { Id = 22, ParentId = 2, Qty = 1 },
+			new OuterColumnChild { Id = 61, ParentId = 6, Qty = 1 },
+		];
+
+		static OuterColumnGrandChild[] ThreeLevelGrandChildren() =>
+		[
+			new OuterColumnGrandChild { Id = 111, ParentId = 1, ChildId = 11 },
+			new OuterColumnGrandChild { Id = 221, ParentId = 2, ChildId = 22 },
+		];
+
+		[ActiveIssue(6981, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 3 }]",
+			Details = "One row with the count of every parent comes back instead of three rows. Measured on SQLite.MS, SQLite.Classic, and MySQL 5.7, 8.0 and MariaDB 11 (MySqlConnector); the other SQLite clients and MySql.Data are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSybase,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 3 }, { Id = 2, N = 3 }, { Id = 6, N = 3 }]",
+			Details = "Every row has the count of every parent. Measured on Sybase.Managed; the native client is untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllFirebird, TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSapHana], ErrorMessage = "GROUP BY",
+			Details = "The database refuses the query: the parent's Id is not in a GROUP BY clause. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlServer.2017/2022/2025 (MS client), Firebird 2.5, 3 and 5, YDB, the three ClickHouse clients and SapHana.Native; the other versions and clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00937: not a single-group group function",
+			Details = "The database refuses the query. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllAccess, ErrorMessage = "does not include the specified expression 'Id' as part of an aggregate function",
+			Details = "The database refuses the query. Measured on Access ACE ODBC, ACE OLE DB and Access.LibRed.Accdb; Jet and LibRed Mdb are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSqlCe, ErrorMessage = "the SELECT clause can contain only aggregates and grouping expressions",
+			Details = "The database refuses the query. Measured on SqlCe. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42803]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on DB2. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on Informix.DB2; the native client is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6981")]
+		public void CountOverFromlessOuterColumnKeepsOuterRows([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(ThreeLevelParents());
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					N = db
+						.SelectQuery(() => p.Id)
+						.Count(),
+				});
+
+			// stated explicitly: an AssertQuery oracle would evaluate SelectQuery through the same translation
+			var expected = new[]
+			{
+				new { Id = 1, N = 1 },
+				new { Id = 2, N = 1 },
+				new { Id = 6, N = 1 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ActiveIssue(6981, Configuration = TestProvName.AllSQLite,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 1 }, { Id = 2, N = 2 }]",
+			Details = "One row comes back instead of three. Measured on SQLite.MS and SQLite.Classic; the other SQLite clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllMySql,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 6 }]",
+			Details = "One row with the maximum of every parent comes back instead of three rows. Measured on MySQL 5.7, 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSybase,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 6 }, { Id = 2, N = 6 }]",
+			Details = "Every row has the maximum of every parent. Measured on Sybase.Managed; the native client is untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllFirebird, TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllSapHana], ErrorMessage = "GROUP BY",
+			Details = "The database refuses the query: the parent's Id is not in a GROUP BY clause. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlServer.2017/2022/2025 (MS client), Firebird 2.5, 3 and 5, YDB, the three ClickHouse clients and SapHana.Native; the other versions and clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00937: not a single-group group function",
+			Details = "The database refuses the query. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllAccess, ErrorMessage = "does not include the specified expression 'Id' as part of an aggregate function",
+			Details = "The database refuses the query. Measured on Access ACE ODBC, ACE OLE DB and Access.LibRed.Accdb; Jet and LibRed Mdb are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side",
+			Details = "The database refuses the query. Measured on SqlCe. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42803]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on DB2. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]{0}MAX(p.Id)",
+			Details = "The database refuses the query; the text of its message was not seen, so the pin has a part of the SQL as well. Measured on Informix.DB2; the native client is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6981")]
+		public void MaxOverFromlessOuterColumnKeepsOuterRows([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(ThreeLevelParents());
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					N = db
+						.SelectQuery(() => p.Id)
+						.Max(),
+				});
+
+			// stated explicitly: an AssertQuery oracle would evaluate SelectQuery through the same translation
+			var expected = new[]
+			{
+				new { Id = 1, N = 1 },
+				new { Id = 2, N = 2 },
+				new { Id = 6, N = 6 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 2, N = 1 }, { Id = 6, N = 0 }]",
+			Details = "One row comes back instead of three. Measured on SQLite.MS, SQLite.Classic, and MySQL 5.7, 8.0 and MariaDB 11 (MySqlConnector); the other SQLite clients and MySql.Data are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "GROUP BY",
+			Details = "The database refuses the query: the parent's Id is not in a GROUP BY clause. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6981")]
+		public void MaxOfCountByOuterColumnKeepsOuterRows([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(ThreeLevelParents());
+			using var children      = db.CreateLocalTable(ThreeLevelChildren());
+			using var grandChildren = db.CreateLocalTable(ThreeLevelGrandChildren());
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					N = children
+						.Where(c => c.ParentId == p.Id)
+						.Max(c => (int?)grandChildren.Count(g => g.ParentId == p.Id)),
+				});
+
+			var expected = new[]
+			{
+				new { Id = 1, N = (int?)1 },
+				new { Id = 2, N = (int?)1 },
+				new { Id = 6, N = (int?)0 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Sybase refuses an aggregate over a column of the outer query, and that column inside a derived table as well.
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql80],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 9 }]",
+			Details = "One row with the sum of every parent comes back instead of three rows. Measured on SQLite.MS, SQLite.Classic and MySQL 8.0 (MySqlConnector); the other SQLite clients and MySql.Data are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllMySql57, TestProvName.AllMariaDB],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 0 }]",
+			Details = "One row comes back instead of three, and its sum is 0. Measured on MySQL 5.7 and MariaDB 11 (MySqlConnector); MySql.Data is untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllFirebird], ErrorMessage = "GROUP BY",
+			Details = "The database refuses the query: the parent's Id is not in a GROUP BY clause. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlServer.2017/2022/2025 (MS client), and Firebird 2.5, 3 and 5; the other versions and clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSapHana, ErrorMessage = "must be in group by clause",
+			Details = "The database refuses the query. Measured on SapHana.Native; the ODBC client is untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side",
+			Details = "The database refuses the query. Measured on SqlCe. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42803]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on DB2. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on Informix.DB2; the native client is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6981")]
+		public void SumOfOuterColumnFromFilteredLeftJoinKeepsOuterRows([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(ThreeLevelParents());
+			using var children      = db.CreateLocalTable(ThreeLevelChildren());
+			using var grandChildren = db.CreateLocalTable(ThreeLevelGrandChildren());
+
+			var query =
+				from p in parents
+				select new
+				{
+					p.Id,
+					N =
+					(
+						from c in children
+						from g in grandChildren
+							.Where(g => g.ChildId == c.Id)
+							.Select(g => new { Value = p.Id, g.ChildId })
+							.DefaultIfEmpty()
+						where c.ParentId == p.Id && g!.ChildId > 0
+						select g!.Value
+					)
+					.Sum(),
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, N = 1 },
+				new { Id = 2, N = 2 },
+				new { Id = 6, N = 0 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllSQLite,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 9 }]",
+			Details = "One row with the sum of every parent comes back instead of three rows. Measured on SQLite.MS and SQLite.Classic; the other SQLite clients are untested. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllMariaDB,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 1, N = 0 }]",
+			Details = "One row comes back instead of three, and its sum is 0. Measured on MariaDB 11. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configurations = [ProviderName.PostgreSQL92, ProviderName.Firebird3], ErrorMessage = "GROUP BY",
+			Details = "The database refuses the query: the parent's Id is not in a GROUP BY clause. Measured on PostgreSQL 9.2 and Firebird 3. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42803]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on DB2. A refusal turns this red too.")]
+		[ActiveIssue(6981, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The database refuses the query; the text of its message was not seen. Measured on Informix.DB2; the native client is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6981")]
+		public void SumOfOuterColumnFromPerRowTakeKeepsOuterRows([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(ThreeLevelParents());
+			using var children      = db.CreateLocalTable(ThreeLevelChildren());
+			using var grandChildren = db.CreateLocalTable(ThreeLevelGrandChildren());
+
+			var query =
+				from p in parents
+				select new
+				{
+					p.Id,
+					N =
+					(
+						from c in children
+						from v in grandChildren
+							.Where(g => g.ChildId == c.Id)
+							.OrderBy(g => g.Id)
+							.Take(1)
+							.Select(g => p.Id)
+						where c.ParentId == p.Id
+						select v
+					)
+					.Sum(),
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, N = 1 },
+				new { Id = 2, N = 2 },
+				new { Id = 6, N = 0 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
 		}
 	}
 }

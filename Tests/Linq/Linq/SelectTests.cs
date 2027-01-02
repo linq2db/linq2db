@@ -1479,6 +1479,111 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// The providers without window functions, as named by the report; DuckDB, reported right, is the control. SQLite can't be it: linq2db needs a
+		// lateral join there for this query.
+		[ActiveIssue(6675,
+			Configurations = [ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllMySql57, ProviderName.Firebird25],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "1/10:0; 2/20:1; 2/21:2; 3/30:3",
+			Details = "The index counts on across the outer rows. Measured on SqlCe, Sybase.Managed, Access ACE (OLE DB and ODBC), MySqlConnector 5.7 and Firebird 2.5; Sybase, Access Jet and MySql.Data 5.7 were not measured. A refusal turns this red too")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6675")]
+		public void IndexedSelectInCorrelatedSubqueryRestartsPerOuterRow(
+			[IncludeDataSources(true, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllMySql57, ProviderName.Firebird25, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tp = db.CreateLocalTable(IndexedOuter.Data);
+			using var tc = db.CreateLocalTable(IndexedInner.Data);
+
+			var query =
+				from p in tp
+				from x in tc
+					.Where(c => c.ParentId == p.Id)
+					.OrderBy(c => c.Id)
+					.Select((c, i) => new { c.Id, I = i })
+				select new { P = p.Id, x.Id, x.I };
+
+			var rows = query
+				.ToList()
+				.OrderBy(r => r.P)
+				.ThenBy(r => r.Id)
+				.Select(r => $"{r.P}/{r.Id}:{r.I}");
+
+			string
+				.Join("; ", rows)
+				.ShouldBe(IndexedInner.ExpectedIndexes);
+		}
+
+		// The providers without window functions, as named by the report; SQLite is the control.
+		[ActiveIssue(6675,
+			Configurations = [ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllMySql57, ProviderName.Firebird25],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "1/10:0; 2/20:1; 2/21:2; 3/30:3",
+			Details = "The index counts on across the collections of the outer rows, under both strategies. Measured on SqlCe, Sybase.Managed, Access ACE (OLE DB and ODBC), MySqlConnector 5.7 and Firebird 2.5; Sybase, Access Jet and MySql.Data 5.7 were not measured. A refusal turns this red too")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6675")]
+		public void IndexedSelectInEagerCollectionRestartsPerOuterRow(
+			[IncludeDataSources(true, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllMySql57, ProviderName.Firebird25, TestProvName.AllSQLiteBase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(IndexedOuter.Data);
+			using var tc = db.CreateLocalTable(IndexedInner.Data);
+
+			var query = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.OrderBy(c => c.Id)
+						.Select((c, i) => new { c.Id, I = i })
+						.ToList(),
+				});
+
+			var rows = query
+				.ToList()
+				.SelectMany(p => p.Rows, (p, r) => new { P = p.Id, r.Id, r.I })
+				.OrderBy(r => r.P)
+				.ThenBy(r => r.Id)
+				.Select(r => $"{r.P}/{r.Id}:{r.I}");
+
+			string
+				.Join("; ", rows)
+				.ShouldBe(IndexedInner.ExpectedIndexes);
+		}
+
+		sealed class IndexedOuter
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public static readonly IndexedOuter[] Data =
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 3 },
+				new() { Id = 4 },
+			];
+		}
+
+		sealed class IndexedInner
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			public const string ExpectedIndexes = "1/10:0; 2/20:0; 2/21:1; 3/30:0; 3/31:1; 3/32:2; 4/40:0; 4/41:1; 4/42:2; 4/43:3";
+
+			public static readonly IndexedInner[] Data =
+			[
+				new() { Id = 10, ParentId = 1 },
+				new() { Id = 20, ParentId = 2 },
+				new() { Id = 21, ParentId = 2 },
+				new() { Id = 30, ParentId = 3 },
+				new() { Id = 31, ParentId = 3 },
+				new() { Id = 32, ParentId = 3 },
+				new() { Id = 40, ParentId = 4 },
+				new() { Id = 41, ParentId = 4 },
+				new() { Id = 42, ParentId = 4 },
+				new() { Id = 43, ParentId = 4 },
+			];
+		}
+
 		public class NullableLeftJoinTable
 		{
 			[PrimaryKey]

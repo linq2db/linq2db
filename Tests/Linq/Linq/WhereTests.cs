@@ -492,6 +492,57 @@ namespace Tests.Linq
 				select p);
 		}
 
+		// Oracle, where '' is NULL, is what the issue reports; SQLite is its unaffected control.
+		[ActiveIssue(6730, Configuration = TestProvName.AllOracle, ErrorMessage = "property Count equal to 4{0}But was:  1",
+			Details = "The three persons with a NULL MiddleName are missing. Measured on Oracle 11, 12, 18, 19 and 21 (managed client); the issue reports the same counts for 23, and the other clients were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6730")]
+		public void NotEqualOverCoalesceToEmptyStringKeepsNullRows([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				join d in db.Person
+					.Select(x => new { x.ID, M = x.MiddleName ?? "" })
+					.Distinct()
+					on p.ID equals d.ID
+				where d.M != "x"
+				select p.ID;
+
+			AssertQuery(query);
+		}
+
+		// Oracle, where '' is NULL, is what the issue reports; SQLite is its unaffected control.
+		[ActiveIssue(6730, Configuration = TestProvName.AllOracle, ErrorMessage = "property Count equal to 4{0}But was:  1",
+			Details = "The three persons with a NULL MiddleName are missing. Measured on Oracle 11, 12, 18, 19 and 21 (managed client); the issue reports the same counts for 23, and the other clients were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6730")]
+		public void NotEqualOverCoalesceToEmptyStringKeepsNullRowsAfterLeftJoin([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				from d in db.Person
+					.Select(x => new { x.ID, M = x.MiddleName ?? "" })
+					.Distinct()
+					.LeftJoin(d => d.ID == p.ID)
+				where d.ID > 0 && d.M != "x"
+				select p.ID;
+
+			AssertQuery(query);
+		}
+
+		// A projected x ?? "" reads back as "" for a NULL column, also on Oracle, where '' is NULL; SQLite is the control.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6730")]
+		public void CoalesceToEmptyStringProjectionReturnsEmptyString([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person.Select(x => new { x.ID, M = x.MiddleName ?? "" });
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void Conditional1([DataSources] string context)
 		{

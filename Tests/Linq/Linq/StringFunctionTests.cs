@@ -1402,6 +1402,43 @@ namespace Tests.Linq
 		}
 
 		[Table]
+		sealed class ShortTextRow
+		{
+			[PrimaryKey]                                                                      public int    Id   { get; set; }
+			[Column(Length = 20), ValueConverter(ConverterType = typeof(ShortTextConverter))] public string Text { get; set; } = default!;
+		}
+
+		// Direct connection only: the issue reports the constant condition in the SQL of a direct connection.
+		[ActiveIssue(6833,
+			Configurations = [ProviderName.Firebird25, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"1 = 0\"",
+			Details = "The UPDATE keeps a constant 1 = 0 condition; the assertions after it were not reached. Measured on Firebird 2.5, Oracle 11-23 Managed, SAP HANA native client, SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and Sybase Managed; other versions and clients of these databases were not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6833")]
+		public void ConstantConditionFoldedFromParametersIsRemoved([DataSources(false)] string context)
+		{
+			var text = "John Smith";
+			var len  = 2;
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[] { new ShortTextRow { Id = 1, Text = "x" } });
+
+			table
+				.Where(r => r.Id == 1)
+				.Set(r => r.Text, r => text.Substring(0, len))
+				.Update();
+
+			var sql = db.LastQuery!;
+
+			sql.ShouldNotContain("1 = 0");
+			sql.ShouldNotContain("1 = 1");
+
+			table
+				.Select(r => r.Text)
+				.Single()
+				.ShouldBe("Jo");
+		}
+
+		[Table]
 		sealed class PrefixedCodeWithTitleTable
 		{
 			[PrimaryKey]                                                                                                public int     Id    { get; set; }
@@ -2076,6 +2113,30 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
 		}
 
+		// Firebird: the issue reports the error for a variable start in a filter; SQLite is the control.
+		[ActiveIssue(6818, Configuration = TestProvName.AllFirebird, ErrorMessage = "expression evaluation not supported",
+			Details = "The filter with a variable start fails on the server, after both control queries passed. Measured on Firebird 2.5, 3 and 5; Firebird 4 was not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6818")]
+		public void SubstringWithVariableStartInFilter([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			var start  = 1;
+			var length = 1;
+
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Person.Where(p => p.FirstName.Substring(1, length) == "o"));
+
+			AssertQuery(
+				db.Person
+					.Select(p => new
+					{
+						p.ID,
+						Value = Sql.AsSql(p.FirstName.Substring(start, length)),
+					}));
+
+			AssertQuery(db.Person.Where(p => p.FirstName.Substring(start, 1) == "o"));
+		}
+
 		[ActiveIssue(6262, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
 			Details = "Unicode::Substring treats a NULL length as 'to the end' and returns the string instead of NULL; measured on YDB (local and CI)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6262")]
@@ -2259,6 +2320,26 @@ namespace Tests.Linq
 				equalToReplacement.ShouldBeEmpty();
 				notNull.ShouldBe([1]);
 			}
+		}
+
+		[ActiveIssue(6966, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "negative substring length not allowed",
+			Details = "The query fails on the server with error 22011. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; versions 10 to 17 were not measured")]
+		[ActiveIssue(6966, Configuration = TestProvName.AllFirebird, ErrorMessage = "Invalid length parameter -3 to SUBSTRING",
+			Details = "The query fails on the server. Measured on Firebird 2.5, 3 and 5; Firebird 4 was not measured")]
+		[ActiveIssue(6966, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22011]",
+			Details = "The query fails on the server with SQLSTATE 22011. Measured on DB2 LUW")]
+		[ActiveIssue(6966, Configuration = TestProvName.AllAccess, ErrorMessage = "Invalid procedure call",
+			Details = "The query fails in the database engine. Measured on Access ACE (OLE DB and ODBC) and LibRed (accdb); Jet and LibRed over mdb were not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6966")]
+		public void StuffLengthPastEndOfString([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new TextValueRow { Id = 1, Value = "a" } });
+
+			table
+				.Select(t => Sql.AsSql(Sql.Stuff(t.Value, 1, 4, "XY")))
+				.Single()
+				.ShouldBe("XY");
 		}
 
 		[Test]
@@ -2759,6 +2840,97 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			var q = from p in db.Person where string.CompareOrdinal(p.FirstName, 1, "Joh", 1, 2) == 0 && p.ID == 1 select p;
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+		}
+
+		[Table]
+		sealed class OrdinalCompareRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(Configuration = ProviderName.SqlServer, DbType = "nvarchar(50) COLLATE Latin1_General_CI_AS", CanBeNull = false)]
+			[Column(Length = 50, CanBeNull = false)]
+			public string Name { get; set; } = default!;
+		}
+
+		static OrdinalCompareRow[] OrdinalCompareRows =>
+		[
+			new() { Id = 1, Name = "Bob"   },
+			new() { Id = 2, Name = "apple" },
+		];
+
+		// SQL Server: the column gets an explicit case-insensitive collation; SQLite compares binary and is the control.
+		[ActiveIssue(5927, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The filter does not find 'Bob' as ordinally less than 'apple'; the assertion on the projected sign was not reached. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and clients were not measured. A refusal turns this red too")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5927")]
+		public void CompareOrdinalIgnoresColumnCollation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrdinalCompareRows);
+
+			var less = table
+				.Where(r => string.CompareOrdinal(r.Name, "apple") < 0)
+				.Select(r => r.Id)
+				.ToArray();
+
+			var signs = table
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(string.CompareOrdinal(r.Name, "apple")))
+				.ToArray()
+				.Select(Math.Sign)
+				.ToArray();
+
+			less.ShouldBe([1]);
+			signs.ShouldBe([-1, 0]);
+		}
+
+		// SQL Server: the column gets an explicit case-insensitive collation; SQLite compares binary and is the control.
+		[ActiveIssue(5927, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The filter does not find 'B' as ordinally less than 'a'; the assertion on the projected sign was not reached. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and clients were not measured. A refusal turns this red too")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5927")]
+		public void CompareOrdinalOfSubstringsIgnoresColumnCollation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrdinalCompareRows);
+
+			var less = table
+				.Where(r => string.CompareOrdinal(r.Name, 0, "apple", 0, 1) < 0)
+				.Select(r => r.Id)
+				.ToArray();
+
+			var signs = table
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(string.CompareOrdinal(r.Name, 0, "apple", 0, 1)))
+				.ToArray()
+				.Select(Math.Sign)
+				.ToArray();
+
+			less.ShouldBe([1]);
+			signs.ShouldBe([-1, 0]);
+		}
+
+		// SQL Server: the column gets an explicit case-insensitive collation; SQLite compares binary and is the control.
+		[ActiveIssue(5927, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The filter does not find 'Bob' as ordinally less than 'apple'; the assertion on the projected sign was not reached. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and clients were not measured. A refusal turns this red too")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5927")]
+		public void CompareWithStringComparisonOrdinalIgnoresColumnCollation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrdinalCompareRows);
+
+			var less = table
+				.Where(r => string.Compare(r.Name, "apple", StringComparison.Ordinal) < 0)
+				.Select(r => r.Id)
+				.ToArray();
+
+			var signs = table
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(string.Compare(r.Name, "apple", StringComparison.Ordinal)))
+				.ToArray()
+				.Select(Math.Sign)
+				.ToArray();
+
+			less.ShouldBe([1]);
+			signs.ShouldBe([-1, 0]);
 		}
 
 		[Test]

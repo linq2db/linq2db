@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -636,6 +637,58 @@ namespace Tests.Linq
 					new Ints { Id = 1, One = 1,   Two = 2,   Three = 3,   Four = 4,   Five = 5,  Nil = (int?)null },
 					new Ints { Id = 2, One = 100, Two = 200, Three = 300, Four = 400, Five = 50, Nil = 600 }
 				});
+		}
+
+		// Oracle 12+: the report's provider (measured on Oracle only by the reporter); the assertion looks for the extra SELECT of its SQL.
+		[ActiveIssue(6339, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}False{1}the applied sub-query is wrapped in another SELECT",
+			Details = "The applied sub-query is wrapped in another SELECT. Measured on the managed client of Oracle 12, 18, 19, 21 and 23; the native and Devart clients are not measured. The assertions on the updated rows are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6339")]
+		public void UpdateRowSelectDoesNotWrapSelectQuerySubQuery(
+			[IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			var data = new[]
+			{
+				new RowUpdateTarget { Key = 1, Fatal = false, Error = "initial" },
+				new RowUpdateTarget { Key = 2, Fatal = false, Error = "initial" },
+			};
+
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(data);
+
+			target
+				.Set(
+					n => Row(n.Fatal, n.Error),
+					n => (
+						from _ in db.SelectQuery(() => 1)
+						from duplicate in db
+							.SelectQuery(() => true)
+							.Where(_ => target.Any(d => d.Key == n.Key))
+							.DefaultIfEmpty()
+						select Row(
+							duplicate,
+							duplicate ? null : "Duplicate found")
+						)
+						.Single())
+				.Update();
+
+			// APPLY (SELECT ... FROM (SELECT ...
+			var isWrapped = Regex.IsMatch(LastQuery!, @"APPLY\s*\(\s*SELECT\s[^()]*\bFROM\s*\(\s*SELECT\b", RegexOptions.IgnoreCase);
+
+			isWrapped.ShouldBeFalse("the applied sub-query is wrapped in another SELECT");
+
+			var rows = target
+				.OrderBy(r => r.Key)
+				.ToArray();
+
+			rows.Length.ShouldBe(2);
+			rows.ShouldAllBe(r => r.Fatal && r.Error == null);
+		}
+
+		sealed class RowUpdateTarget
+		{
+			[PrimaryKey]          public int     Key   { get; set; }
+			[Column]              public bool    Fatal { get; set; }
+			[Column(Length = 30)] public string? Error { get; set; }
 		}
 
 		// SQL Server, MySQL, MariaDB and Access cannot put a row on the left of SET, YDB cannot translate the correlation, and

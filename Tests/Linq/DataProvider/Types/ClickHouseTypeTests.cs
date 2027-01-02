@@ -751,6 +751,79 @@ namespace Tests.DataProvider
 			}
 		}
 
+		[Table]
+		sealed class IPTextRow
+		{
+			[PrimaryKey]      public int    Id      { get; set; }
+			[Column, NotNull] public string Address { get; set; } = null!;
+		}
+
+		// No remote context: BulkCopyType.ProviderSpecific has no remote path.
+		[ActiveIssue(6377, Configurations = [ProviderName.ClickHouseDriver, ProviderName.ClickHouseOctonica], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null{0}but was",
+			Details = "The bulk copy stores 8.8.8.8 for a text that an INSERT refuses. Measured on both clients with IPv4 and IPv6; ClickHouse.MySql passes.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6377")]
+		public void BulkCopyReadsIPStringsAsOtherStatements([ClickHouseDataSources(false)] string context, [Values(DataType.IPv4, DataType.IPv6)] DataType dataType)
+		{
+			CheckRefusedIPText(context, dataType, "010.010.010.010");
+		}
+
+		// The control: every client refuses this text.
+		// No remote context: BulkCopyType.ProviderSpecific has no remote path.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6377")]
+		public void BulkCopyRefusesIPStringsWithNonOctalPart([ClickHouseDataSources(false)] string context, [Values(DataType.IPv4, DataType.IPv6)] DataType dataType)
+		{
+			CheckRefusedIPText(context, dataType, "08.8.8.8");
+		}
+
+		// The server refuses the text in an INSERT, so a bulk copy of the same text must not store a row either.
+		void CheckRefusedIPText(string context, DataType dataType, string address)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<IPTextRow>()
+				.Property(r => r.Address)
+				.HasDataType(dataType)
+				.Build();
+
+			using var db    = GetDataConnection(context, ms);
+			using var table = db.CreateLocalTable<IPTextRow>();
+
+			Assert.That(
+				() => db.Insert(new IPTextRow { Id = 1, Address = address }),
+				Throws.Exception.With.Message.Contains($"Invalid {dataType} value"));
+
+			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific };
+
+			// Control: canonical text is copied.
+			table.BulkCopy(options, new[] { new IPTextRow { Id = 2, Address = "127.0.0.2" } });
+
+			table
+				.Count(r => r.Id == 2)
+				.ShouldBe(1);
+
+			try
+			{
+				// A connection of its own: a refused bulk copy may leave it unusable.
+				using var copyDb = GetDataConnection(context, ms);
+
+				copyDb
+					.GetTable<IPTextRow>()
+					.BulkCopy(options, new[] { new IPTextRow { Id = 3, Address = address } });
+			}
+			catch (Exception)
+			{
+				// Refusing the text is the expected result; the rows are checked below.
+			}
+
+			var bulkCopied = table
+				.Where(r => r.Id == 3)
+				.Select(r => r.Address)
+				.SingleOrDefault();
+
+			bulkCopied.ShouldBeNull();
+		}
+
 		public enum Enum
 		{
 			One = 1234,

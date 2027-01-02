@@ -180,6 +180,167 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// SQL Server and SQL CE are the reported providers. Oracle, SAP HANA, Sybase and Firebird 2.5 are named by the report
+		// as having no boolean type either, and fail too. SQLite is the control.
+		[ActiveIssue(6875, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Incorrect syntax near the keyword 'AS'",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and the System client were not measured")]
+		[ActiveIssue(6875, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query.{0}Token in error = =",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on SqlCe")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-00905: missing keyword",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on Oracle 11, 12, 18, 19 and 21 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-02000: missing AS keyword",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on Oracle 23 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"=\"",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on the SAP HANA native client; ODBC was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSybase, ErrorMessage = "Incorrect syntax near '='",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on Sybase Managed; the native client was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "SQL error code = -104{0}Token unknown",
+			Details = "A comparison concatenated with a string in a projection is a syntax error; the assertions were not reached. Measured on Firebird 2.5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6875")]
+		public void ConcatComparisonResultWithString(
+			[IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				select new
+				{
+					p.ID,
+					Text = p.FirstName + ":" + (p.ID == 2),
+				};
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(Person.Count());
+
+			// the text of a boolean value differs between providers, so only its consistency is checked
+			var values = result
+				.Select(r => new { r.ID, Value = r.Text.Split(':')[1] })
+				.ToList();
+			var matched = values
+				.Single(r => r.ID == 2)
+				.Value;
+			var others = values
+				.Where(r => r.ID != 2)
+				.Select(r => r.Value)
+				.Distinct()
+				.ToList();
+
+			others.Count.ShouldBe(1);
+			matched.ShouldNotBeEmpty();
+			matched.ShouldNotBe(others[0]);
+		}
+
+		// SQL Server and SQL CE are the reported providers. Oracle, SAP HANA, Sybase and Firebird 2.5 are named by the report
+		// as having no boolean type either, and fail too. SQLite is the control.
+		[ActiveIssue(6875, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Incorrect syntax near the keyword 'AS'",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and the System client were not measured")]
+		[ActiveIssue(6875, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query.{0}Token in error = =",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on SqlCe")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-00905: missing keyword",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on Oracle 11, 12, 18, 19 and 21 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-02000: missing AS keyword",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on Oracle 23 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"=\"",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on the SAP HANA native client; ODBC was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSybase, ErrorMessage = "Incorrect syntax near '='",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on Sybase Managed; the native client was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "SQL error code = -104{0}Token unknown",
+			Details = "A comparison in a projected interpolated string is a syntax error; the assertions were not reached. Measured on Firebird 2.5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6875")]
+		public void InterpolatedComparisonResult(
+			[IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				select new
+				{
+					p.ID,
+					Text = $"{p.ID == 2}",
+				};
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(Person.Count());
+
+			// the text of a boolean value differs between providers, so only its consistency is checked
+			var matched = result
+				.Single(r => r.ID == 2)
+				.Text;
+			var others = result
+				.Where(r => r.ID != 2)
+				.Select(r => r.Text)
+				.Distinct()
+				.ToList();
+
+			others.Count.ShouldBe(1);
+			matched.ShouldNotBeEmpty();
+			matched.ShouldNotBe(others[0]);
+		}
+
+		// SQL Server and SQL CE are the reported providers. Oracle, SAP HANA, Sybase and Firebird 2.5 are named by the report
+		// as having no boolean type either, and fail too. SQLite is the control.
+		[ActiveIssue(6875, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Incorrect syntax near the keyword 'AS'",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and the System client were not measured")]
+		[ActiveIssue(6875, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query.{0}Token in error = =",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on SqlCe")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-00905: missing keyword",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on Oracle 11, 12, 18, 19 and 21 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-02000: missing AS keyword",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on Oracle 23 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"=\"",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on the SAP HANA native client; ODBC was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSybase, ErrorMessage = "Incorrect syntax near '='",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on Sybase Managed; the native client was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "SQL error code = -104{0}Token unknown",
+			Details = "A comparison concatenated with a string in a filter is a syntax error. Measured on Firebird 2.5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6875")]
+		public void ConcatComparisonResultInWhere(
+			[IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// no person has ID 1000, so only the row with ID 2 differs, whatever text the provider gives a boolean
+			var query =
+				from p in db.Person
+				where p.FirstName + ":" + (p.ID == 2) != p.FirstName + ":" + (p.ID == 1000)
+				select p;
+
+			AssertQuery(query);
+		}
+
+		// SQL Server and SQL CE are the reported providers. Oracle, SAP HANA, Sybase and Firebird 2.5 are named by the report
+		// as having no boolean type either; the first three fail too, Firebird 2.5 runs this query. SQLite is the control.
+		[ActiveIssue(6875, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Incorrect syntax near the keyword 'AS'",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on SQL Server 2017, 2022 and 2025 (MS client); other versions and the System client were not measured")]
+		[ActiveIssue(6875, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query.{0}Token in error = =",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on SqlCe")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-00905: missing keyword",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on Oracle 11, 12, 18, 19 and 21 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-02000: missing AS keyword",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on Oracle 23 Managed; the other clients were not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"=\"",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on the SAP HANA native client; ODBC was not measured")]
+		[ActiveIssue(6875, Configuration = TestProvName.AllSybase, ErrorMessage = "Incorrect syntax near '='",
+			Details = "ToString() of a comparison in a filter is a syntax error. Measured on Sybase Managed; the native client was not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6875")]
+		public void ComparisonResultToStringInWhere(
+			[IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// no person has ID 1000, so only the row with ID 2 differs, whatever text the provider gives a boolean
+			var query =
+				from p in db.Person
+				where (p.ID == 2).ToString() != (p.ID == 1000).ToString()
+				select p;
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void Concat_InSelectProjection_ReturnsValue([DataSources] string context)
 		{

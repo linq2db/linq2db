@@ -704,6 +704,155 @@ namespace Tests.Linq
 			AreEqual(expected, result);
 		}
 
+		[Table("CteDmlParent")]
+		sealed class CteDmlParent
+		{
+			[PrimaryKey, Column] public int Id    { get; set; }
+			[Column]             public int Value { get; set; }
+
+			public static CteDmlParent[] Data =>
+			[
+				new() { Id = 10, Value = 20 },
+				new() { Id = 11, Value = 5  },
+			];
+		}
+
+		[Table("CteDmlChild")]
+		sealed class CteDmlChild
+		{
+			[PrimaryKey, Column] public int Id       { get; set; }
+			[Column]             public int ParentId { get; set; }
+			[Column]             public int Value    { get; set; }
+
+			public static CteDmlChild[] Data =>
+			[
+				new() { Id = 1, ParentId = 10 },
+				new() { Id = 2, ParentId = 10 },
+				new() { Id = 3, ParentId = 10 },
+			];
+		}
+
+		// Oracle is the provider of the report (11.2 and 12.2). SQLite is the control: it accepts WITH before UPDATE.
+		[ActiveIssue(6786, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00928",
+			Details = "Oracle refuses the generated WITH in front of UPDATE. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the native and Devart clients were not measured. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6786")]
+		public void UpdateReadingCte([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(CteDmlParent.Data);
+			using var children = db.CreateLocalTable(CteDmlChild.Data);
+
+			var cte = parents
+				.Where(p => p.Value >= 10)
+				.AsCte("pcte");
+
+			// control: the same update over the plain table
+			children
+				.Where(c => c.Id == 2)
+				.Set(c => c.Value, c => parents.Where(p => p.Id == c.ParentId).Select(p => p.Value).FirstOrDefault())
+				.Update();
+
+			children
+				.Where(c => c.Id == 1)
+				.Set(c => c.Value, c => cte.Where(p => p.Id == c.ParentId).Select(p => p.Value).FirstOrDefault())
+				.Update();
+
+			var values = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Value)
+				.ToArray();
+
+			values.ShouldBe(new[] { 20, 20, 0 });
+		}
+
+		// Oracle is the provider of the report (11.2 and 12.2). SQLite is the control: it accepts WITH before UPDATE.
+		[ActiveIssue(6786, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00928",
+			Details = "Oracle refuses the generated WITH in front of UPDATE. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the native and Devart clients were not measured. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6786")]
+		public void UpdateReadingCteAggregate([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(CteDmlParent.Data);
+			using var children = db.CreateLocalTable(CteDmlChild.Data);
+
+			var cte = parents
+				.Where(p => p.Value >= 10)
+				.AsCte("pcte");
+
+			// control: the same update over the plain table
+			children
+				.Where(c => c.Id == 2)
+				.Set(c => c.Value, c => parents.Where(p => p.Id == c.ParentId).Max(p => p.Value))
+				.Update();
+
+			children
+				.Where(c => c.Id == 1)
+				.Set(c => c.Value, c => cte.Where(p => p.Id == c.ParentId).Max(p => p.Value))
+				.Update();
+
+			var values = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Value)
+				.ToArray();
+
+			values.ShouldBe(new[] { 20, 20, 0 });
+		}
+
+		// Oracle only: the report measured an update through a CTE on Oracle 11.2 and 12.2 and on no other provider.
+		[ActiveIssue(6786, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00928",
+			Details = "Oracle refuses the generated WITH in front of UPDATE. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the native and Devart clients were not measured. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6786")]
+		public void UpdateThroughCte([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(CteDmlChild.Data);
+
+			// control: the same update without the CTE
+			children
+				.Where(c => c.Id == 2)
+				.Set(c => c.Value, 1)
+				.Update();
+
+			children
+				.Where(c => c.Id == 1)
+				.AsCte("ccte")
+				.Set(c => c.Value, 1)
+				.Update();
+
+			var values = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Value)
+				.ToArray();
+
+			values.ShouldBe(new[] { 1, 1, 0 });
+		}
+
+		[ActiveIssue(6787, ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object",
+			Details = "Delete() over the CTE throws before any SQL is sent. Measured on every local provider with CTE support, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6787")]
+		public void DeleteOverCteSource([CteContextSource] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(CteDmlChild.Data);
+
+			// control: the same delete without the CTE
+			children
+				.Where(c => c.Id == 2)
+				.Delete();
+
+			children
+				.Where(c => c.Id == 1)
+				.AsCte("ccte")
+				.Delete();
+
+			var ids = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 3 });
+		}
+
 		sealed class RecursiveCTE
 		{
 			public int? ParentID     { get; set; }
@@ -1146,6 +1295,135 @@ namespace Tests.Linq
 				var result = cte.ToList();
 
 			}
+		}
+
+		sealed class RecursiveNode
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			             public int? ParentId { get; set; }
+
+			public static RecursiveNode[] Data =>
+			[
+				new() { Id = 1, ParentId = null },
+				new() { Id = 2, ParentId = 1    },
+				new() { Id = 3, ParentId = 2    },
+			];
+		}
+
+		sealed class RecursiveNestedItem
+		{
+			public int  Id       { get; set; }
+			public int? ParentId { get; set; }
+		}
+
+		sealed class RecursiveNestedRow
+		{
+			public RecursiveNestedItem? Item  { get; set; }
+			public int                  Depth { get; set; }
+		}
+
+		[ActiveIssue(6718, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: c_1.Item",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllDuckDB, ErrorMessage = "\"c_1\" does not have a column named \"Item\"",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on DuckDB.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "column c_1.Item does not exist",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; 10 to 17 were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}c_1.Item",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Firebird 2.5, 3 and 5; 4 was not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllMySqlWithCTE, ErrorMessage = "Unknown column 'c_1.Item' in",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on MySQL 8 and MariaDB 11 with MySqlConnector; MySql.Data was not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Identifier 'c_1.Item' cannot be resolved",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on ClickHouse with all three clients.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"C_1\".\"Item\": invalid identifier",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the native and Devart clients were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Invalid column name 'Item'",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and System.Data.SqlClient were not measured.")]
+		[ActiveIssue(6718, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The recursive member reads Item, which is not a column of the CTE (SQLSTATE 42703, undefined column). Measured on DB2.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Informix.DB2, where the local client lost the server text, so only the SQLSTATE is pinned; the native client was not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6718")]
+		public void RecursiveMemberComparesNestedObjectWithNull([RecursiveCteContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(RecursiveNode.Data);
+
+			// control: the same recursion without the comparison
+			var control = db.GetCte<RecursiveNestedRow>(previous => nodes
+				.Where(n => n.ParentId == null)
+				.Select(n => new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = 0 })
+				.Concat(
+					from n in nodes
+					from c in previous.InnerJoin(c => c.Item!.Id == n.ParentId)
+					select new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = c.Depth + 1 }));
+
+			var controlDepths = control
+				.Select(r => r.Depth)
+				.ToArray();
+
+			controlDepths
+				.OrderBy(d => d)
+				.ShouldBe(new[] { 0, 1, 2 });
+
+			var cte = db.GetCte<RecursiveNestedRow>(previous => nodes
+				.Where(n => n.ParentId == null)
+				.Select(n => new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = 0 })
+				.Concat(
+					from n in nodes
+					from c in previous.InnerJoin(c => c.Item!.Id == n.ParentId)
+					where c.Item != null
+					select new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = c.Depth + 1 }));
+
+			var depths = cte
+				.Select(r => r.Depth)
+				.ToArray();
+
+			depths
+				.OrderBy(d => d)
+				.ShouldBe(new[] { 0, 1, 2 });
+		}
+
+		[ActiveIssue(6718, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: c_1.Item",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllDuckDB, ErrorMessage = "\"c_1\" does not have a column named \"Item\"",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on DuckDB.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "column c_1.Item does not exist",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; 10 to 17 were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}c_1.Item",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Firebird 2.5, 3 and 5; 4 was not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllMySqlWithCTE, ErrorMessage = "Unknown column 'c_1.Item' in",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on MySQL 8 and MariaDB 11 with MySqlConnector; MySql.Data was not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Identifier 'c_1.Item' cannot be resolved",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on ClickHouse with all three clients.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"C_1\".\"Item\": invalid identifier",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the native and Devart clients were not measured.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Invalid column name 'Item'",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and System.Data.SqlClient were not measured.")]
+		[ActiveIssue(6718, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The recursive member reads Item, which is not a column of the CTE (SQLSTATE 42703, undefined column). Measured on DB2.")]
+		[ActiveIssue(6718, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The recursive member reads Item, which is not a column of the CTE. Measured on Informix.DB2, where the local client lost the server text, so only the SQLSTATE is pinned; the native client was not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6718")]
+		public void RecursiveMemberConditionalOnNestedObjectNull([RecursiveCteContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var nodes = db.CreateLocalTable(RecursiveNode.Data);
+
+			var cte = db.GetCte<RecursiveNestedRow>(previous => nodes
+				.Where(n => n.ParentId == null)
+				.Select(n => new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = 0 })
+				.Concat(
+					from n in nodes
+					from c in previous.InnerJoin(c => c.Item!.Id == n.ParentId)
+					select new RecursiveNestedRow { Item = new RecursiveNestedItem { Id = n.Id, ParentId = n.ParentId }, Depth = c.Item == null ? 100 : c.Depth + 1 }));
+
+			var depths = cte
+				.Select(r => r.Depth)
+				.ToArray();
+
+			depths
+				.OrderBy(d => d)
+				.ShouldBe(new[] { 0, 1, 2 });
 		}
 
 		sealed class PartNode

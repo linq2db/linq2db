@@ -279,6 +279,96 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
+		sealed class DistinctOuterRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		sealed class DistinctInnerRow
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+		}
+
+		static readonly DistinctOuterRow[] DistinctOuterRows =
+		[
+			new() { Id = 1 },
+			new() { Id = 2 },
+			new() { Id = 3 },
+		];
+
+		static readonly DistinctInnerRow[] DistinctInnerRows =
+		[
+			new() { Id = 10, ParentId = 1 },
+			new() { Id = 20, ParentId = 2 },
+			new() { Id = 21, ParentId = 2 },
+		];
+
+		[ActiveIssue(6801, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "Distinct() over the nested object",
+			Details = "The row { ParentId = 2 } is returned twice. Measured on every local provider. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6801")]
+		public void DistinctOverNestedObjectOfLeftJoinedSubquery([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(DistinctOuterRows);
+			using var children = db.CreateLocalTable(DistinctInnerRows);
+
+			var expected = new int?[] { null, 1, 2 };
+
+			var scalar = (
+				from p in parents
+				from x in children
+					.Where(c => c.ParentId == p.Id)
+					.Select(c => new { c.Id, N = new { c.ParentId } })
+					.DefaultIfEmpty()
+				select x == null ? (int?)null : x.N.ParentId
+				)
+				.Distinct()
+				.ToList();
+
+			scalar.ShouldBe(expected, ignoreOrder: true);
+
+			var result = (
+				from p in parents
+				from x in children
+					.Where(c => c.ParentId == p.Id)
+					.Select(c => new { c.Id, N = new { c.ParentId } })
+					.DefaultIfEmpty()
+				select new { N = x == null ? null : x.N }
+				)
+				.Distinct()
+				.ToList();
+
+			result
+				.Select(r => r.N?.ParentId)
+				.ShouldBe(expected, ignoreOrder: true, "Distinct() over the nested object");
+		}
+
+		[ActiveIssue(6801, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[null, 1, 2]{1}but",
+			Details = "The row { ParentId = 2 } is returned twice. Measured on every local provider. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6801")]
+		public void DistinctOverNestedObjectOfLeftJoinedSubqueryWithoutNullCheck([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(DistinctOuterRows);
+			using var children = db.CreateLocalTable(DistinctInnerRows);
+
+			var result = (
+				from p in parents
+				from x in children
+					.Where(c => c.ParentId == p.Id)
+					.Select(c => new { c.Id, N = new { c.ParentId } })
+					.DefaultIfEmpty()
+				select new { x!.N }
+				)
+				.Distinct()
+				.ToList();
+
+			result
+				.Select(r => r.N?.ParentId)
+				.ShouldBe(new int?[] { null, 1, 2 }, ignoreOrder: true);
+		}
+
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		[Test]
 		public void TakeDistinct([DataSources] string context)

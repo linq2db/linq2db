@@ -677,6 +677,178 @@ namespace Tests.xUpdate
 			records[1].Venue.ShouldBe("old");
 		}
 
+		static readonly RowUpdateBooking[] UnionBookings =
+		[
+			new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1 },
+			new RowUpdateBooking { Id = 43, Name = "old", Venue = "old", ShowId = 1 },
+		];
+
+		static readonly RowUpdateShow[] UnionShows = [new RowUpdateShow { Name = "show", Venue = "hall" }];
+
+		// no event matches ShowId, so the inner join branch of the union yields no rows
+		static readonly RowUpdateEvent[] UnionEvents = [new RowUpdateEvent { Id = 100 }];
+
+		static string[] DumpRowBookings(ITable<RowUpdateBooking> bookings)
+		{
+			return bookings
+				.ToList()
+				.OrderBy(b => b.Id)
+				.Select(b => $"{b.Id}:{b.Name ?? "-"}:{b.Venue ?? "-"}")
+				.ToArray();
+		}
+
+		[ActiveIssue(6812, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "SELECTs to the left and right of UNION ALL do not have the same number of result columns",
+			Details = "Only the first UNION ALL branch is cut to the column read, and the server rejects the SELECT. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6812, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "each UNION query must have the same number of columns",
+			Details = "The same SQL as on SQLite. Measured on PostgreSQL 9.2; 9.3 and later pass")]
+		[ActiveIssue(6812, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42826]",
+			Details = "The same SQL as on SQLite. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6812")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
+		// the providers the issue names for this sub-query; it reports the SELECT form on SQLite. SAP HANA gets a LATERAL join, in which its
+		// server refuses a set operator. Informix is out: one reported run did not finish
+		public void UnionAllSubqueryReadColumnByColumn([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(UnionBookings);
+			using var shows    = db.CreateLocalTable(UnionShows);
+			using var events   = db.CreateLocalTable(UnionEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Select(x => new { x.Name, x.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue })
+					.SingleOrDefault()
+				select new { b.Id, r!.Name, r.Venue };
+
+			query
+				.ToList()
+				.OrderBy(x => x.Id)
+				.Select(x => $"{x.Id}:{x.Name}:{x.Venue}")
+				.ToArray()
+				.ShouldBe(["42:show:hall", "43:show:hall"]);
+		}
+
+		[ActiveIssue(6812, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "row value misused",
+			Details = "Only the first UNION ALL branch is cut to the column compared, and the server rejects the WHERE. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6812, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "each UNION query must have the same number of columns",
+			Details = "The same SQL as on SQLite. Measured on PostgreSQL 9.2; 9.3 and later pass")]
+		[ActiveIssue(6812, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42826]",
+			Details = "The same SQL as on SQLite. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6812")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
+		// the providers the issue names for this sub-query; it reports the WHERE form on SQLite. SAP HANA gets a LATERAL join, in which its
+		// server refuses a set operator. Informix is out: one reported run did not finish
+		public void UnionAllSubqueryFilteredColumnByColumn([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(UnionBookings);
+			using var shows    = db.CreateLocalTable(UnionShows);
+			using var events   = db.CreateLocalTable(UnionEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Select(x => new { x.Name, x.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue })
+					.SingleOrDefault()
+				select new { b, r };
+
+			query
+				.Where(x => x.r!.Name == "show" && x.r.Venue == "hall")
+				.Select(x => x.b.Id)
+				.ToList()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([42, 43]);
+		}
+
+		[ActiveIssue(6812, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "SELECTs to the left and right of UNION ALL do not have the same number of result columns",
+			Details = "Only the first UNION ALL branch is cut to the setter's column, and the server rejects the UPDATE. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6812, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Set operations can only apply to expressions with the same number of result columns",
+			Details = "The same SET as on SQLite. Measured on DuckDB")]
+		[ActiveIssue(6812, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorMessage = "each UNION query must have the same number of columns",
+			Details = "The same SET as on SQLite. Measured on PostgreSQL 9.2 and 9.3; 9.5 and later pass")]
+		[ActiveIssue(6812, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42826]",
+			Details = "The same SET as on SQLite. Measured on DB2 LUW")]
+		[ActiveIssue(6812, Configuration = TestProvName.AllSapHana, ErrorMessage = "different number of columns in set clause such as UNION, INTERSECT and EXCEPT",
+			Details = "The same SET as on SQLite. Measured on SAP HANA with the native client; ODBC is not measured")]
+		[ActiveIssue(6812, Configuration = TestProvName.AllFirebird5Plus, ErrorMessage = "count of column list and variable list do not match",
+			Details = "The same SET as on SQLite. Measured on Firebird 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6812")]
+		// the providers the issue reports for two setters. Informix is out: one reported run did not finish
+		public void UnionAllSubqueryReadByTwoSetters([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(UnionBookings);
+			using var shows    = db.CreateLocalTable(UnionShows);
+			using var events   = db.CreateLocalTable(UnionEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Select(x => new { x.Name, x.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue })
+					.SingleOrDefault()
+				select new { b, r };
+
+			query
+				.Set(x => x.b.Name,  x => x.r!.Name)
+				.Set(x => x.b.Venue, x => x.r!.Venue)
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:show:hall", "43:show:hall"]);
+		}
+
+		[ActiveIssue(6812, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Set operations can only apply to expressions with the same number of result columns",
+			Details = "Only the first UNION ALL branch is cut to the row's column, and the server rejects the UPDATE. Measured on DuckDB")]
+		[ActiveIssue(6812, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorMessage = "each UNION query must have the same number of columns",
+			Details = "The same SET as on DuckDB. Measured on PostgreSQL 9.2 and 9.3; 9.5 and later pass")]
+		[ActiveIssue(6812, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42826]",
+			Details = "Only the first UNION ALL branch is cut to the row's column. The row's first value also has no parentheses of its own, which is #6815. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6812")]
+		// the issue reports a single Sql.Row setter on DuckDB, DB2 and PostgreSQL 9.2; 9.3 fails alike, and the other providers are controls.
+		// Informix is out: one reported run did not finish
+		public void UnionAllSubqueryReadByRowSetter([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(UnionBookings);
+			using var shows    = db.CreateLocalTable(UnionShows);
+			using var events   = db.CreateLocalTable(UnionEvents);
+
+			bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => (
+						shows
+							.Select(x => new { x.Name, x.Venue })
+							.UnionAll(
+								from s in shows
+								from ev in events.InnerJoin(e => b.ShowId == e.Id)
+								select new { s.Name, s.Venue }
+							)
+							.Select(s => Sql.Row(s.Name, s.Venue))
+					)
+					.Single())
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:show:hall", "43:show:hall"]);
+		}
+
 		[ActiveIssue(6664, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorMessage = "2 columns assigned 1 values",
 			Details = "The column read twice is selected once; measured on SQLite.MS and SQLite.Classic")]
 		[ActiveIssue(6664, Configuration = TestProvName.AllPostgreSQL95Plus, SkipForLinqService = true, ErrorMessage = "number of columns does not match number of values",
@@ -712,6 +884,206 @@ namespace Tests.xUpdate
 
 			record.Name.ShouldBe("show");
 			record.Venue.ShouldBe("show");
+		}
+
+		[Table]
+		sealed class RowUpdateKeyedShow
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column    ] public string? Name  { get; set; }
+			[Column    ] public string? Venue { get; set; }
+		}
+
+		static readonly RowUpdateBooking[] KeyedBookings =
+		[
+			new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1   },
+			new RowUpdateBooking { Id = 43, Name = "old", Venue = "old", ShowId = 100 },
+		];
+
+		static readonly RowUpdateKeyedShow[] KeyedShows = [new RowUpdateKeyedShow { Id = 1, Name = "show", Venue = "hall" }];
+
+		[ActiveIssue(6813, Configurations = [TestProvName.AllOracle12Plus, ProviderName.DB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"42:-:old\", \"43:show:old\"]{1}but was",
+			Details = "The booking without a match gets NULL in Venue instead of keeping its own value. Measured on Oracle 12, 18, 19, 21 and 23 (managed client) and DB2 LUW; the other Oracle clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6813")]
+		// the issue reports Oracle 12 and DB2; SQLite and DuckDB are its unaffected controls
+		public void UpdateRowFromOwnQueryKeepsTargetValueWithoutMatch([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllDB2, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Where(s => s.Id + 99 == b.ShowId)
+					.Select(s => new { s.Name, s.Venue })
+					.SingleOrDefault()
+				select new { b, r };
+
+			query
+				.Set(
+					x => Sql.Row(x.b.Name, x.b.Venue),
+					x => (
+						from s in shows
+						where s.Id == 1
+						select Sql.Row(x.r!.Name, x.b.Venue)
+					)
+					.Single())
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:-:old", "43:show:old"]);
+		}
+
+		[ActiveIssue(6814, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00904: \"S_1\".\"Name\": invalid identifier",
+			Details = "A derived table in the SET sub-query reads the table joined next to it. Measured on Oracle 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured")]
+		[ActiveIssue(6814, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42704]",
+			Details = "The same SQL as on Oracle: s_1.Name is an undefined name. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6814")]
+		// the issue reports Oracle 12 and DB2; SQLite and DuckDB are its unaffected controls
+		public void UpdateRowFromOwnQueryWithJoinedValueAndConstant([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllDB2, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Where(s => s.Id + 99 == b.ShowId)
+					.Select(s => new { s.Name, s.Venue })
+					.SingleOrDefault()
+				select new { b, r };
+
+			query
+				.Set(
+					x => Sql.Row(x.b.Name, x.b.Venue),
+					x => (
+						from s in shows
+						where s.Id == 1
+						select Sql.Row(x.r!.Name, (string?)"none")
+					)
+					.Single())
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:-:none", "43:show:none"]);
+		}
+
+		[ActiveIssue(6815, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "2 columns assigned 1 values",
+			Details = "The sub-query that is the row's first value has no parentheses of its own in SET. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6815, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "LIMIT #,# syntax is not supported",
+			Details = "The same SET as on SQLite. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured")]
+		[ActiveIssue(6815, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Parser Error: errhint NOT IMPLEMENTED",
+			Details = "The same SET as on SQLite. Measured on DuckDB")]
+		[ActiveIssue(6815, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42601]",
+			Details = "The same SET as on SQLite. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6815")]
+		// the providers of the issue's table; Oracle 12 runs this form by that report and is the control
+		public void UpdateRowWithSubqueryAsFirstValue([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllPostgreSQL95Plus, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => Sql.Row(
+						shows
+							.Where(s => s.Id + 99 == b.ShowId)
+							.Select(s => s.Name)
+							.FirstOrDefault(),
+						(string?)"none"))
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:-:none", "43:show:none"]);
+		}
+
+		[ActiveIssue(6815, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "row value misused",
+			Details = "The sub-query that is the row's first value has no parentheses of its own in WHERE. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6815, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "LIMIT #,# syntax is not supported",
+			Details = "The same WHERE as on SQLite. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured")]
+		[ActiveIssue(6815, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42601]",
+			Details = "The same WHERE as on SQLite. Measured on DB2 LUW")]
+		[ActiveIssue(6815, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00936: missing expression",
+			Details = "The same WHERE as on SQLite, limited by ROWNUM. Measured on Oracle 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6815")]
+		// the providers of the issue's table; DuckDB runs this form by that report and is the control
+		public void WhereRowWithSubqueryAsFirstValue([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllPostgreSQL95Plus, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			bookings
+				.Where(b => Sql.Row(shows.Where(s => s.Id + 99 == b.ShowId).Select(s => s.Name).FirstOrDefault(), b.Id) == Sql.Row("show", 43))
+				.Set(b => b.Venue, "hit")
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:old:old", "43:old:hit"]);
+		}
+
+		[ActiveIssue(6815, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "near \",\": syntax error",
+			Details = "The UNION ALL sub-query that is the row's first value has no parentheses of its own in SET. Measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6815, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL95Plus], ErrorMessage = "syntax error at or near \",\"",
+			Details = "The same SET as on SQLite. Measured on DuckDB and PostgreSQL 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured")]
+		[ActiveIssue(6815, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42601]",
+			Details = "The same SET as on SQLite. Measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6815")]
+		// the issue reports a UNION ALL first value on SQLite and DuckDB; the others are the providers of its table. Oracle 12+ runs it and is the control
+		public void UpdateRowWithUnionSubqueryAsFirstValue([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllPostgreSQL95Plus, ProviderName.DuckDB, TestProvName.AllDB2, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			// the second branch matches no booking
+			bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => Sql.Row(
+						shows
+							.Where(s => s.Id + 99 == b.ShowId)
+							.Select(s => s.Name)
+							.UnionAll(
+								shows
+									.Where(s => s.Id + 999 == b.ShowId)
+									.Select(s => s.Name))
+							.SingleOrDefault(),
+						(string?)"none"))
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:-:none", "43:show:none"]);
+		}
+
+		[ActiveIssue(6816, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"42:-:-\", \"43:-:-\"]{1}but was",
+			Details = "Both bookings get the constant in Venue, although the row's query returns nothing. Measured on SQLite.MS, SQLite.Classic, DuckDB, PostgreSQL 9.5, 18 and 19, DB2 LUW, and Oracle 12, 18, 19, 21 and 23 (managed client)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6816")]
+		// the providers the issue measured; all of them are reported affected, so there is no control
+		public void UpdateRowFromEmptyQueryStoresNoConstant([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, TestProvName.AllPostgreSQL95Plus, TestProvName.AllDB2, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(KeyedBookings);
+			using var shows    = db.CreateLocalTable(KeyedShows);
+
+			// no show has Id > ShowId
+			bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => (
+						from s in shows
+						where s.Id > b.ShowId
+						select Sql.Row(s.Name, (string?)"none")
+					)
+					.SingleOrDefault())
+				.Update();
+
+			DumpRowBookings(bookings)
+				.ShouldBe(["42:-:-", "43:-:-"]);
 		}
 
 		[Table]

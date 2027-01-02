@@ -9,6 +9,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.xUpdate
 {
 	[TestFixture]
@@ -297,6 +299,71 @@ namespace Tests.xUpdate
 			var list = table.ToList();
 
 			db.DropTable<TestEnumTable>();
+		}
+
+		sealed class DecimalStoredIntegerTable
+		{
+			[PrimaryKey]                                                     public int Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 0)] public int X  { get; set; }
+		}
+
+		// ClickHouse is the provider of the report, SQLite is the control.
+		[ActiveIssue(6470, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Cannot infer type name from (System.Int32, Decimal, \"10\", \"0\")",
+			Details = "CREATE TABLE throws for the int member mapped to Decimal(10, 0), so the insert and the read-back were not measured. Measured on ClickHouse with all three clients.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6470")]
+		public void CreateTableWithInt32MappedToDecimal([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalStoredIntegerTable { Id = 1, X = int.MaxValue },
+				new DecimalStoredIntegerTable { Id = 2, X = -7           },
+			};
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var values = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.X)
+				.ToList();
+
+			values.ShouldBe([int.MaxValue, -7]);
+		}
+
+		sealed class CreateTwiceRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		// YDB is the provider of the report, SQLite is the control.
+		[ActiveIssue(6763, Configuration = TestProvName.AllYdb, ErrorMessage = "error: path exist",
+			Details = "The second CREATE TABLE is sent without IF NOT EXISTS and YDB refuses it. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6763")]
+		public void CreateTableIfNotExistsOnExistingTable([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			const string tableName = "CreateTwiceTable";
+
+			using var db = GetDataContext(context);
+			db.DropTable<CreateTwiceRow>(tableName, throwExceptionIfNotExists: false);
+
+			try
+			{
+				var table = db.CreateTable<CreateTwiceRow>(tableName);
+				table.Insert(() => new CreateTwiceRow { Id = 1, Value = 2 });
+
+				db.CreateTable<CreateTwiceRow>(tableName, tableOptions: TableOptions.CreateIfNotExists);
+
+				var value = table
+					.Select(r => r.Value)
+					.Single();
+
+				value.ShouldBe(2);
+			}
+			finally
+			{
+				db.DropTable<CreateTwiceRow>(tableName, throwExceptionIfNotExists: false);
+			}
 		}
 
 		public enum Jjj

@@ -10,6 +10,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -364,6 +366,63 @@ namespace Tests.Linq
 					Assert.That(new byte[] { 4, 5 }.SequenceEqual(byBinary.Binary!.ToArray()), Is.True);
 				}
 			}
+		}
+
+		sealed class TimeColumnRecord
+		{
+			[PrimaryKey]                       public int      ID       { get; set; }
+			[Column(DataType = DataType.Time)] public TimeSpan Duration { get; set; }
+		}
+
+		// DB2 and Access: named by the report, which did not run the insert. LibRed keeps the day.
+		// SQL Server and DuckDB are left out: such a value fails there with an error and is not cut.
+		// SQLite is left out: a TIME column does not return a shorter TimeSpan there either.
+		[ActiveIssue(6853, Configurations = [TestProvName.AllDB2, TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1.02:03:04{1}but was",
+			Details = "The value is stored without its day and read back as 02:03:04, with no error. Measured on DB2 LUW, Access.Ace.OleDb and Access.Ace.Odbc, direct and remote; DB2 z/OS and the Jet drivers were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6853")]
+		public void TimeSpanOfADayOrMoreIsNotCutInTimeColumn(
+			[IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllAccess)] string context,
+			[Values] bool inlineParameters)
+		{
+			var underDay = new TimeSpan(2, 3, 4);
+			var overDay  = new TimeSpan(1, 2, 3, 4);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<TimeColumnRecord>();
+
+			db.InlineParameters = inlineParameters;
+
+			table.Insert(() => new TimeColumnRecord() { ID = 1, Duration = underDay });
+
+			table
+				.Where(r => r.ID == 1)
+				.Select(r => r.Duration)
+				.Single()
+				.ShouldBe(underDay);
+
+			try
+			{
+				table.Insert(() => new TimeColumnRecord() { ID = 2, Duration = overDay });
+			}
+			catch (LinqToDBException)
+			{
+				return;
+			}
+			// the same refusal over a remote context
+#if NETFRAMEWORK
+			catch (System.ServiceModel.FaultException ex) when (ex.Message.Contains(nameof(LinqToDBException)))
+#else
+			catch (Grpc.Core.RpcException ex) when (ex.Message.Contains(nameof(LinqToDBException)))
+#endif
+			{
+				return;
+			}
+
+			table
+				.Where(r => r.ID == 2)
+				.Select(r => r.Duration)
+				.Single()
+				.ShouldBe(overDay);
 		}
 
 		public class SByteColumnsRecord

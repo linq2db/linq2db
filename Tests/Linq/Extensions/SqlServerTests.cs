@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.DataProvider.SqlServer;
@@ -1407,6 +1408,50 @@ namespace Tests.Extensions
 			Assert.That(LastQuery, Should.Contain(
 				"UNION ALL",
 				"OPTION (RECOMPILE)"));
+		}
+
+		// OPTION is SQL Server syntax; the report measured it on SQL Server 2022.
+		[ActiveIssue(6674, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"RECOMPILE\"",
+			Details = "The parent statement gets the child query's OPTION (RECOMPILE), repeated, under both strategies. Measured on SQL Server 2022 with Microsoft.Data.SqlClient, direct and remote; the System.Data.SqlClient configuration was not measured. The assertion on the child statement after it was not reached.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6674")]
+		public void EagerLoadChildQueryHintStaysOnChildQuery(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2022)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			var queries = new SaveQueriesInterceptor();
+
+			using var db = GetDataContext(context, interceptor: queries);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.AsSqlServer()
+						.OptionRecompile()
+						.Select(c => c.ChildID)
+						.ToArray(),
+				});
+
+			if (strategy == EagerLoadingStrategy.KeyedQuery)
+				query = query.WithKeyedLoadStrategy();
+
+			_ = query.ToList();
+
+			var child = queries.Queries
+				.Where(q => q.Contains("[Child]"))
+				.ShouldHaveSingleItem();
+
+			var parent = queries.Queries
+				.Where(q => !q.Contains("[Child]"))
+				.ShouldHaveSingleItem();
+
+			parent.ShouldNotContain("RECOMPILE");
+
+			var hints = Regex.Matches(child, "RECOMPILE");
+
+			hints.Count.ShouldBe(1);
 		}
 
 		private void SubQueryTest1([IncludeDataSources(true, TestProvName.AllSqlServer2016Plus)] string context)

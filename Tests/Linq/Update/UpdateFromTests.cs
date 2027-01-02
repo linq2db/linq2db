@@ -800,6 +800,248 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class SetterSubqueryParent
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N  { get; set; }
+
+			public static readonly SetterSubqueryParent[] Data =
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 6 },
+			];
+		}
+
+		[Table]
+		sealed class SetterSubqueryChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			public static readonly SetterSubqueryChild[] Data =
+			[
+				new() { Id = 11, ParentId = 1 },
+				new() { Id = 21, ParentId = 2 },
+				new() { Id = 22, ParentId = 2 },
+				new() { Id = 61, ParentId = 6 },
+			];
+		}
+
+		[Table]
+		sealed class SetterSubqueryGrandChild
+		{
+			[PrimaryKey]      public int Id       { get; set; }
+			[Column]          public int ParentId { get; set; }
+			[Column, NotNull] public int ChildId  { get; set; }
+
+			public static readonly SetterSubqueryGrandChild[] Data =
+			[
+				new() { Id = 111, ParentId = 1, ChildId = 11 },
+				new() { Id = 221, ParentId = 2, ChildId = 22 },
+			];
+		}
+
+		// Parent 6 has no grandchild. The SQL CE server and the Microsoft Access drivers reject a sub-query in SET, as in
+		// UpdateFromScalarSettersSharingCorrelatedTakeSubquery. ClickHouse and YDB refuse a correlated sub-query; in a setter
+		// the error names no reason (#5590). Sybase refuses an aggregate over columns of both queries.
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsCannotBeConverted(TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ActiveIssue(6988, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 6, N = 68 }]{1}is missing{2}[{ Id = 6, N =  }]",
+			Details = "NULL is stored instead of 68 for the parent without a grandchild. Measured on SQLite.MS, SQLite.Classic, DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; PostgreSQL 10 to 17 and the MiniProfiler configurations are not measured.")]
+		[ActiveIssue(6993, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference",
+			Details = "The server refuses an aggregate over a column of the sub-query and a column of the outer row. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6993, Configuration = TestProvName.AllSapHana, ErrorMessage = "because the GROUP BY clause or an aggregation function does not contain it",
+			Details = "The server refuses an aggregate over a column of the sub-query and a column of the outer row. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6988")]
+		public void UpdateSetterSubqueryKeepsFallbackWithoutMatch([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(SetterSubqueryParent.Data);
+			using var children      = db.CreateLocalTable(SetterSubqueryChild.Data);
+			using var grandChildren = db.CreateLocalTable(SetterSubqueryGrandChild.Data);
+
+			var query =
+				from p in parents
+				from g in grandChildren.LeftJoin(g => g.ParentId == p.Id)
+				select new { p, g };
+
+			query
+				.Set(
+					x => x.p.N,
+					x => children
+						.Where(c => c.ParentId == x.p.Id)
+						.Max(c => c.Id + ((int?)x.g.ChildId ?? 7)))
+				.Update();
+
+			var rows = parents
+				.Select(p => new { p.Id, p.N })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, N = (int?)22 },
+				new { Id = 2, N = (int?)44 },
+				new { Id = 6, N = (int?)68 },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Parent 6 has no grandchild. SQL CE, Access, ClickHouse and YDB refuse the statement, as in
+		// UpdateSetterSubqueryKeepsFallbackWithoutMatch.
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsCannotBeConverted(TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ActiveIssue(6988, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 6, N = 1 }]{1}is missing{2}[{ Id = 6, N = 0 }]",
+			Details = "0 is stored instead of 1 for the parent without a grandchild. Measured on SQLite.MS, SQLite.Classic, DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; PostgreSQL 10 to 17 and the MiniProfiler configurations are not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6988")]
+		public void UpdateSetterSubqueryKeepsNullCheckWithoutMatch([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(SetterSubqueryParent.Data);
+			using var children      = db.CreateLocalTable(SetterSubqueryChild.Data);
+			using var grandChildren = db.CreateLocalTable(SetterSubqueryGrandChild.Data);
+
+			var query =
+				from p in parents
+				from g in grandChildren.LeftJoin(g => g.ParentId == p.Id)
+				select new { p, g };
+
+			query
+				.Set(
+					x => x.p.N,
+#pragma warning disable CS0472 // comparison of non-null int? with null
+					x => children.Count(c => c.ParentId == x.p.Id && (int?)x.g.ChildId == null))
+#pragma warning restore CS0472
+				.Update();
+
+			var rows = parents
+				.Select(p => new { p.Id, p.N })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, N = (int?)0 },
+				new { Id = 2, N = (int?)0 },
+				new { Id = 6, N = (int?)1 },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Parent 6 has no grandchild. SQL CE rejects the statement, as in UpdateFromLeftJoinKeepsSetterValueWithoutMatch.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6988")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		public void UpdateSetterWithoutSubqueryKeepsFallbackWithoutMatch([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(SetterSubqueryParent.Data);
+			using var grandChildren = db.CreateLocalTable(SetterSubqueryGrandChild.Data);
+
+			var query =
+				from p in parents
+				from g in grandChildren.LeftJoin(g => g.ParentId == p.Id)
+				select new { p, g };
+
+			query
+				.Set(x => x.p.N, x => (int?)x.g.ChildId ?? 7)
+				.Update();
+
+			var rows = parents
+				.Select(p => new { p.Id, p.N })
+				.ToList();
+
+			var expected = new[]
+			{
+				new { Id = 1, N = (int?)11 },
+				new { Id = 2, N = (int?)22 },
+				new { Id = 6, N = (int?)7  },
+			};
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// The Max subquery of UpdateSetterSubqueryKeepsFallbackWithoutMatch, read in a Select over the same join
+		[ActiveIssue(6993, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference",
+			Details = "The server refuses an aggregate over a column of the sub-query and a column of the outer row. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6993, Configuration = TestProvName.AllSapHana, ErrorMessage = "because the GROUP BY clause or an aggregation function does not contain it",
+			Details = "The server refuses an aggregate over a column of the sub-query and a column of the outer row. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6993, Configuration = ProviderName.SqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side",
+			Details = "The server refuses an aggregate over a column of the sub-query and a column of the outer row. Measured on SqlCe, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6988")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		public void SetterSubqueryInSelectKeepsFallbackWithoutMatch([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(SetterSubqueryParent.Data);
+			using var children      = db.CreateLocalTable(SetterSubqueryChild.Data);
+			using var grandChildren = db.CreateLocalTable(SetterSubqueryGrandChild.Data);
+
+			var query =
+				from p in parents
+				from g in grandChildren.LeftJoin(g => g.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+					Highest = children
+						.Where(c => c.ParentId == p.Id)
+						.Max(c => c.Id + ((int?)g.ChildId ?? 7)),
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, Highest = 22 },
+				new { Id = 2, Highest = 44 },
+				new { Id = 6, Highest = 68 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// The Count subquery of UpdateSetterSubqueryKeepsNullCheckWithoutMatch, read in a Select over the same join
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6988")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SetterSubqueryInSelectKeepsNullCheckWithoutMatch([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(SetterSubqueryParent.Data);
+			using var children      = db.CreateLocalTable(SetterSubqueryChild.Data);
+			using var grandChildren = db.CreateLocalTable(SetterSubqueryGrandChild.Data);
+
+			var query =
+				from p in parents
+				from g in grandChildren.LeftJoin(g => g.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+#pragma warning disable CS0472 // comparison of non-null int? with null
+					Missing = children.Count(c => c.ParentId == p.Id && (int?)g.ChildId == null),
+#pragma warning restore CS0472
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, Missing = 0 },
+				new { Id = 2, Missing = 0 },
+				new { Id = 6, Missing = 1 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Table]
 		sealed class UpdateKeylessTarget
 		{
 			[Column] public int     Id        { get; set; }

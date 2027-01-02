@@ -306,6 +306,202 @@ namespace Tests.DataProvider
 			sql.ShouldNotContain("2024-05-10");
 		}
 
+		[Table]
+		sealed class AggregateWriteSource
+		{
+			[PrimaryKey] public int Id  { get; set; }
+			[Column]     public int Grp { get; set; }
+			[Column]     public int Val { get; set; }
+
+			public static readonly AggregateWriteSource[] Data =
+			[
+				new() { Id = 1, Grp = 1, Val = 10 },
+				new() { Id = 2, Grp = 1, Val = 20 },
+				new() { Id = 3, Grp = 2, Val = 5  },
+				new() { Id = 4, Grp = 1, Val = 10 },
+			];
+		}
+
+		[Table]
+		sealed class AggregateWriteTarget
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column]     public int V  { get; set; }
+		}
+
+		[Table]
+		sealed class AggregateWriteNullTarget
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? V  { get; set; }
+		}
+
+		public enum WrittenCount
+		{
+			All,
+			Predicate,
+			Distinct,
+			Window,
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Uint64 to Int32",
+			Details = "The server refuses the insert into the int column. Measured on YDB, direct and remote, with all four counts.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void CountInsertedIntoIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context, [Values] WrittenCount count)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable<AggregateWriteTarget>();
+
+			(int Id, int V)[] expected;
+
+			switch (count)
+			{
+				case WrittenCount.Predicate:
+					source
+						.GroupBy(r => r.Grp)
+						.Insert(target, g => new AggregateWriteTarget { Id = g.Key, V = g.Count(x => x.Val > 10) });
+
+					expected = [(1, 1), (2, 0)];
+					break;
+				case WrittenCount.Distinct:
+					source
+						.GroupBy(r => r.Grp)
+						.Insert(target, g => new AggregateWriteTarget { Id = g.Key, V = g.Select(x => x.Val).Distinct().Count() });
+
+					expected = [(1, 2), (2, 1)];
+					break;
+				case WrittenCount.Window:
+					source
+						.Insert(target, r => new AggregateWriteTarget { Id = r.Id, V = Sql.Ext.Count().Over().PartitionBy(r.Grp).ToValue() });
+
+					expected = [(1, 3), (2, 3), (3, 1), (4, 3)];
+					break;
+				default:
+					source
+						.GroupBy(r => r.Grp)
+						.Insert(target, g => new AggregateWriteTarget { Id = g.Key, V = g.Count() });
+
+					expected = [(1, 3), (2, 1)];
+					break;
+			}
+
+			var rows = target
+				.ToList()
+				.Select(r => (r.Id, r.V))
+				.ToArray();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Uint64 to Optional<Int32>",
+			Details = "The server refuses the insert into the int? column. Measured on YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void CountInsertedIntoNullableIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable<AggregateWriteNullTarget>();
+
+			source
+				.GroupBy(r => r.Grp)
+				.Insert(target, g => new AggregateWriteNullTarget { Id = g.Key, V = g.Count() });
+
+			var rows = target
+				.ToList()
+				.Select(r => (r.Id, r.V))
+				.ToArray();
+
+			(int Id, int? V)[] expected = [(1, 3), (2, 1)];
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Optional<Uint64> to Int32",
+			Details = "The server refuses the insert of the sub-query value into the int column. Measured on YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void CountSubqueryInsertedIntoIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable<AggregateWriteTarget>();
+
+			target
+				.Value(t => t.Id, 1)
+				.Value(t => t.V, () => source.Count())
+				.Insert();
+
+			var row = target.Single();
+
+			row.V.ShouldBe(4);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Optional<Uint64> to Optional<Int32>",
+			Details = "The server refuses the insert of the sub-query value into the int? column. Measured on YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void CountSubqueryInsertedIntoNullableIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable<AggregateWriteNullTarget>();
+
+			target
+				.Value(t => t.Id, 1)
+				.Value(t => t.V, () => source.Count())
+				.Insert();
+
+			var row = target.Single();
+
+			row.V.ShouldBe(4);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Optional<Uint64> to Optional<Int32>",
+			Details = "The server refuses the update of the int? column. Measured on YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void CountSubquerySetToNullableIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable([new AggregateWriteNullTarget { Id = 1, V = null }]);
+
+			target
+				.Set(t => t.V, () => source.Count())
+				.Update();
+
+			var row = target.Single();
+
+			row.V.ShouldBe(4);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6976, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'V': Int64 to Int32",
+			Details = "The server refuses the insert of the sum into the int column. Measured on YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6976")]
+		public void SumInsertedIntoIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable(AggregateWriteSource.Data);
+			using var target = db.CreateLocalTable<AggregateWriteTarget>();
+
+			source
+				.GroupBy(r => r.Grp)
+				.Insert(target, g => new AggregateWriteTarget { Id = g.Key, V = g.Sum(x => x.Val) });
+
+			var rows = target
+				.ToList()
+				.Select(r => (r.Id, r.V))
+				.ToArray();
+
+			(int Id, int V)[] expected = [(1, 40), (2, 5)];
+
+			rows.ShouldBe(expected, ignoreOrder: true);
+		}
+
 		[Test]
 		public void CteNamedLikeTable_Works([IncludeDataSources(TestProvName.AllYdb)] string context)
 		{

@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Linq;
+using System.Reflection;
 
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.SqlServer;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -137,6 +139,79 @@ namespace Tests.Linq
 					select p;
 
 			q.ToList();
+		}
+
+		[Table]
+		sealed class TextOrderInvoice
+		{
+			[PrimaryKey, Column("ID")] public int Id       { get; set; }
+			[Column("TENANTID")]       public int TenantId { get; set; }
+			[Column("AMOUNT")]         public int Amount   { get; set; }
+
+			public static readonly TextOrderInvoice[] Data =
+			[
+				new () { Id = 1, TenantId = 7, Amount = 9  },
+				new () { Id = 2, TenantId = 7, Amount = 12 },
+				new () { Id = 3, TenantId = 7, Amount = 8  },
+				new () { Id = 4, TenantId = 9, Amount = 7  },
+				new () { Id = 5, TenantId = 9, Amount = 20 },
+			];
+		}
+
+		[Sql.TableExpression("(SELECT * FROM {0} WHERE TENANTID = {4} AND AMOUNT >= {3}) {1}")]
+		static ITable<TextOrderInvoice> InvoicesOutOfTextOrder(IDataContext db, int minAmount, int tenantId)
+		{
+			return db.GetTable<TextOrderInvoice>(null, (MethodInfo)MethodBase.GetCurrentMethod()!, db, minAmount, tenantId);
+		}
+
+		[Sql.TableExpression("(SELECT * FROM {0} WHERE (AMOUNT = {3} OR AMOUNT > {3}) AND TENANTID = {4}) {1}")]
+		static ITable<TextOrderInvoice> InvoicesRepeatedArgument(IDataContext db, int minAmount, int tenantId)
+		{
+			return db.GetTable<TextOrderInvoice>(null, (MethodInfo)MethodBase.GetCurrentMethod()!, db, minAmount, tenantId);
+		}
+
+		// The issue names SAP HANA and Access over ODBC, and Informix; their other clients run too. SQLite is the named-parameter control.
+		// The native client of SAP HANA and Informix (DB2 client) return the right rows for this order.
+		[ActiveIssue(6415, Configurations = [TestProvName.AllNativeAccess, ProviderName.SapHanaOdbc], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
+			Details = "The two argument values are swapped, so the rows of TenantId 9 with Amount >= 7 are returned. Measured on Access ACE over OLE DB and ODBC and on SAP HANA over ODBC; Jet was not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6415")]
+		public void TableExpressionArgumentsOutOfTextOrder([IncludeDataSources(true, TestProvName.AllSapHana, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TextOrderInvoice.Data);
+
+			var ids = InvoicesOutOfTextOrder(db, 9, 7)
+				.ToList()
+				.Select(i => i.Id)
+				.OrderBy(i => i)
+				.ToList();
+
+			ids.ShouldBe(new[] { 1, 2 });
+		}
+
+		// The issue names SAP HANA and Access over ODBC, and Informix; their other clients run too. SQLite is the named-parameter control.
+		// Access over OLE DB and Informix (DB2 client) return the right rows for the repeated argument.
+		[ActiveIssue(6415, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "COUNT field incorrect",
+			Details = "The SQL has three parameter markers and the command two parameters. Measured on Access ACE over ODBC; Jet was not run")]
+		[ActiveIssue(6415, Configuration = ProviderName.SapHanaNative, ErrorMessage = "Parameter/Column (3) not bound.",
+			Details = "The SQL has three parameter markers and the command two parameters. Measured on SAP HANA with the native client")]
+		[ActiveIssue(6415, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
+			Details = "The SQL has three parameter markers and the command two parameters: no rows are returned. Measured on SAP HANA over ODBC, direct")]
+		[ActiveIssue(6415, Configuration = ProviderName.SapHanaOdbc, SkipForNonLinqService = true, ErrorMessage = "Parameter/Column (3) not bound",
+			Details = "The SQL has three parameter markers and the command two parameters. Measured on SAP HANA over ODBC, remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6415")]
+		public void TableExpressionArgumentUsedTwice([IncludeDataSources(true, TestProvName.AllSapHana, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TextOrderInvoice.Data);
+
+			var ids = InvoicesRepeatedArgument(db, 9, 7)
+				.ToList()
+				.Select(i => i.Id)
+				.OrderBy(i => i)
+				.ToList();
+
+			ids.ShouldBe(new[] { 1, 2 });
 		}
 
 		sealed class OfferRow

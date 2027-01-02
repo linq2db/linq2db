@@ -167,3 +167,50 @@ let VOptionValue (db: IDataContext) =
     use _t = db.CreateLocalTable<VOptRow>()
     seedV db
     (db.GetTable<VOptRow>().Where(fun x -> x.Name.Value = "a").ToArray()).Length
+
+[<Table(IsColumnAttributeRequired = false)>]
+type OptJoinOrder =
+    { [<PrimaryKey>] Id: int
+      CustomerId:        int option }
+
+[<Table(IsColumnAttributeRequired = false)>]
+type OptJoinCustomer =
+    { [<PrimaryKey>] Id: int }
+
+let private seedJoin (db: IDataContext) =
+    db.Insert({ OptJoinOrder.Id = 1; CustomerId = Some 10 }) |> ignore
+    db.Insert({ OptJoinOrder.Id = 2; CustomerId = None })    |> ignore
+    db.Insert({ OptJoinOrder.Id = 3; CustomerId = Some 20 }) |> ignore
+    db.Insert({ OptJoinCustomer.Id = 10 })                   |> ignore
+    db.Insert({ OptJoinCustomer.Id = 20 })                   |> ignore
+
+let private pairs (rows: seq<int * int>) =
+    rows
+    |> Seq.map (fun (orderId, customerId) -> sprintf "%d-%d" orderId customerId)
+    |> Seq.sort
+    |> Seq.toArray
+
+let SomeColumnInJoinKey (db: IDataContext) =
+    use _orders    = db.CreateLocalTable<OptJoinOrder>()
+    use _customers = db.CreateLocalTable<OptJoinCustomer>()
+    seedJoin db
+
+    query {
+        for o in db.GetTable<OptJoinOrder>() do
+        join c in db.GetTable<OptJoinCustomer>() on (o.CustomerId = Some c.Id)
+        select (o.Id, c.Id)
+    }
+    |> pairs
+
+let SomeColumnInWhere (db: IDataContext) =
+    use _orders    = db.CreateLocalTable<OptJoinOrder>()
+    use _customers = db.CreateLocalTable<OptJoinCustomer>()
+    seedJoin db
+
+    query {
+        for o in db.GetTable<OptJoinOrder>() do
+        for c in db.GetTable<OptJoinCustomer>() do
+        where (o.CustomerId = Some c.Id)
+        select (o.Id, c.Id)
+    }
+    |> pairs

@@ -6,6 +6,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -270,6 +272,78 @@ namespace Tests.Linq
 				select t);
 
 			Assert.That(LastQuery, Is.Not.Contains(" NULL"));
+		}
+
+		[ActiveIssue(6964, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "r.V == null over a subquery column holding !x.Value finds no row for a NULL Value; measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6964")]
+		public void NegatedNullableBoolFromSubQueryStaysNull([DataSources(ProvidersThatDoNotSupportNullableBool)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tt = db.CreateLocalTable(new[] { new NullableBoolClass { Id = 1, Value = null } });
+
+			var count = tt
+				.Select(x => new { V = !x.Value })
+				.AsSubQuery()
+				.Where(r => r.V == null)
+				.Count();
+
+			count.ShouldBe(1);
+		}
+
+		[ActiveIssue(6964, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "A subquery column holding !x.Value reads back as false for a NULL Value; measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6964")]
+		public void NegatedNullableBoolFromSubQueryReadsNull([DataSources(ProvidersThatDoNotSupportNullableBool)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tt = db.CreateLocalTable(new[] { new NullableBoolClass { Id = 1, Value = null } });
+
+			var plain = tt
+				.Select(x => !x.Value)
+				.ToArray();
+
+			plain.ShouldBe(new bool?[] { null });
+
+			var rows = tt
+				.Select(x => new { V = !x.Value })
+				.AsSubQuery()
+				.ToArray();
+
+			rows.Length.ShouldBe(1);
+			rows[0].V.ShouldBeNull();
+		}
+
+		// ClickHouse is not gated: it reads null there.
+		[ActiveIssue(6964,
+			Configurations =
+			[
+				TestProvName.AllDB2,
+				TestProvName.AllDuckDB,
+				TestProvName.AllFirebird,
+				TestProvName.AllInformix,
+				TestProvName.AllMySql,
+				TestProvName.AllOracle,
+				TestProvName.AllPostgreSQL,
+				TestProvName.AllSapHana,
+				ProviderName.SqlCe,
+				TestProvName.AllSQLite,
+				TestProvName.AllSqlServer,
+				TestProvName.AllYdb,
+			],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "Max() over !t.Value returns false for a set whose only value is NULL. Measured on DB2, DuckDB, Firebird 2.5, 3 and 5, Informix.DB2, MySqlConnector 5.7 and 8.0, MariaDB 11, Oracle 11 to 23 (managed), PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SapHana.Native, SqlCe, SQLite.Classic, SQLite.MS, SQL Server 2017, 2022 and 2025 (MS client) and YDB; the other versions and clients of these families were not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6964")]
+		public void MaxOfNegatedNullableBoolOverOnlyNullIsNull([DataSources(ProvidersThatDoNotSupportNullableBool)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tt = db.CreateLocalTable(new[] { new NullableBoolClass { Id = 1, Value = null } });
+
+			var max = tt
+				.Select(t => !t.Value)
+				.Max();
+
+			max.ShouldBeNull();
 		}
 
 		sealed class LiftedBoolOperandRow

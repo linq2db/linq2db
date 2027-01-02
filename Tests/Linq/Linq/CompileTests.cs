@@ -276,6 +276,54 @@ namespace Tests.Linq
 				Assert.That(query(db, 2).ToList(), Has.Count.EqualTo(2));
 		}
 
+		// Native Access refuses an ON condition that reads one side only: JOIN expression not supported
+		[ActiveIssue(6802, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression '(object)c.ParentID == ps[1]' could not be converted to SQL.",
+			Details = "A join whose inner key is only the compiled query's parameter is not translated. Measured on every other provider family, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6802")]
+		public void CompiledJoinWithParameterAsWholeKey([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			var query = CompiledQuery.Compile((IDataContext db, int n) =>
+				db.GetTable<Child>()
+					.Join(db.GetTable<Parent>(), c => c.ParentID, p => n, (c, p) => c.ChildID)
+					.ToList());
+
+			using var db = GetDataContext(context);
+
+			foreach (var n in new[] { 2, 3 })
+			{
+				var expected = Child
+					.Join(Parent, c => c.ParentID, p => n, (c, p) => c.ChildID)
+					.ToList();
+
+				query(db, n)
+					.ShouldBe(expected, ignoreOrder: true);
+			}
+		}
+
+		// Native Access refuses an ON condition that reads one side only: JOIN expression not supported
+		[ActiveIssue(6802, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'ps[1] == (object)p.ParentID' could not be converted to SQL.",
+			Details = "A join whose outer key is only the compiled query's parameter is not translated. Measured on every other provider family, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6802")]
+		public void CompiledJoinWithParameterAsWholeOuterKey([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			var query = CompiledQuery.Compile((IDataContext db, int n) =>
+				db.GetTable<Child>()
+					.Join(db.GetTable<Parent>(), c => n, p => p.ParentID, (c, p) => c.ChildID)
+					.ToList());
+
+			using var db = GetDataContext(context);
+
+			foreach (var n in new[] { 2, 3 })
+			{
+				var expected = Child
+					.Join(Parent, c => n, p => p.ParentID, (c, p) => c.ChildID)
+					.ToList();
+
+				query(db, n)
+					.ShouldBe(expected, ignoreOrder: true);
+			}
+		}
+
 		// A compiled query carries its arguments in an object?[] array that is threaded through the
 		// execution context; LoadWith children run their own queries and must see those same compiled
 		// arguments. Regression guard for folding the parameters array into SqlCommandExecutionContext:
@@ -821,6 +869,145 @@ namespace Tests.Linq
 					.And.Message.Contains("IQueryable<T>"));
 		}
 
+		[Table("Parent")]
+		sealed class LimitedParentRow
+		{
+			public static int Limit { get; set; } = 7;
+
+			[Column] public int ParentID { get; set; }
+
+			[ExpressionMethod(nameof(IsVisibleImpl))]
+			public bool IsVisible => throw new InvalidOperationException();
+
+			static Expression<Func<LimitedParentRow,bool>> IsVisibleImpl()
+			{
+				var limit = Limit;
+
+				return p => p.ParentID <= limit;
+			}
+		}
+
+		[Table("Parent")]
+		sealed class FilteredParentRow
+		{
+			[Column] public int ParentID { get; set; }
+
+			[ExpressionMethod(nameof(IsVisibleImpl))]
+			public bool IsVisible => throw new InvalidOperationException();
+
+			static Expression<Func<FilteredParentRow,bool>> IsVisibleImpl()
+			{
+				var limit = LimitedParentRow.Limit;
+
+				return p => p.ParentID <= limit;
+			}
+		}
+
+		// Measured on SQLite.MS only by the reporter; query-cache behaviour, independent of the provider.
+		[ActiveIssue(6934, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[1, 2, 3]{1}is missing{2}[3]",
+			Details = "The second call of the compiled query still filters by the first call's limit and misses a row. Measured on SQLite.MS, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6934"), QueryCacheTest]
+		public void ExpressionMethodCapturedLocalIsReadOnEachExecution([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			var query = CompiledQuery.Compile((IDataContext db) =>
+				db.GetTable<LimitedParentRow>()
+					.Where(p => p.IsVisible)
+					.Select(p => p.ParentID));
+
+			using var db = GetDataContext(context);
+
+			try
+			{
+				LimitedParentRow.Limit = 2;
+
+				query(db)
+					.ToList()
+					.ShouldBe([1, 2], ignoreOrder: true);
+
+				LimitedParentRow.Limit = 3;
+
+				query(db)
+					.ToList()
+					.ShouldBe([1, 2, 3], ignoreOrder: true);
+			}
+			finally
+			{
+				LimitedParentRow.Limit = 7;
+			}
+		}
+
+		// Measured on SQLite.MS only by the reporter; query-cache behaviour, independent of the provider.
+		[ActiveIssue(6934, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[1, 2, 3]{1}is missing{2}[3]",
+			Details = "The second query still applies the query filter with the first query's limit and misses a row. Measured on SQLite.MS, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6934"), QueryCacheTest]
+		public void ExpressionMethodCapturedLocalIsReadByQueryFilter([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<FilteredParentRow>()
+					.HasQueryFilter(p => p.IsVisible)
+				.Build()
+				.MappingSchema;
+
+			using var db = GetDataContext(context, ms);
+
+			try
+			{
+				LimitedParentRow.Limit = 2;
+
+				db.GetTable<FilteredParentRow>()
+					.Select(p => p.ParentID)
+					.ToList()
+					.ShouldBe([1, 2], ignoreOrder: true);
+
+				LimitedParentRow.Limit = 3;
+
+				db.GetTable<FilteredParentRow>()
+					.Select(p => p.ParentID)
+					.ToList()
+					.ShouldBe([1, 2, 3], ignoreOrder: true);
+			}
+			finally
+			{
+				LimitedParentRow.Limit = 7;
+			}
+		}
+
+		// Control for the two tests above: a query that isn't compiled and has no filter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6934"), QueryCacheTest]
+		public void ExpressionMethodCapturedLocalIsReadByLinqQuery([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			try
+			{
+				LimitedParentRow.Limit = 2;
+
+				db.GetTable<LimitedParentRow>()
+					.Where(p => p.IsVisible)
+					.Select(p => p.ParentID)
+					.ToList()
+					.ShouldBe([1, 2], ignoreOrder: true);
+
+				LimitedParentRow.Limit = 3;
+
+				db.GetTable<LimitedParentRow>()
+					.Where(p => p.IsVisible)
+					.Select(p => p.ParentID)
+					.ToList()
+					.ShouldBe([1, 2, 3], ignoreOrder: true);
+			}
+			finally
+			{
+				LimitedParentRow.Limit = 7;
+			}
+		}
+
 		[Table]
 		sealed class CompiledOutputTable
 		{
@@ -854,6 +1041,35 @@ namespace Tests.Linq
 				// predicate - both return exactly this row.
 				Assert.That(table.Select(t => t.Id).ToArray(), Is.EqualTo(new[] { 2 }));
 			}
+		}
+
+		[Table]
+		sealed class CompiledValueRate
+		{
+			[PrimaryKey] public int     Id  { get; set; }
+			[Column]     public decimal Usd { get; set; }
+		}
+
+		[ActiveIssue(6920, ErrorTypeName = "System.InvalidCastException",
+			Details = "The int argument is not converted to the decimal column's type, and the insert throws. Measured on every provider family, direct and remote. No message is given, because .NET Framework words it differently")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6920")]
+		public void CompiledValueInsertConvertsArgumentToColumnType([DataSources] string context)
+		{
+			var insert = CompiledQuery.Compile((IDataContext db, int p) =>
+				db.GetTable<CompiledValueRate>()
+					.Value(x => x.Id,  1)
+					.Value(x => x.Usd, p)
+					.Insert());
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<CompiledValueRate>();
+
+			insert(db, 5);
+
+			table
+				.Select(r => r.Usd)
+				.ToList()
+				.ShouldBe([5m]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5842")]

@@ -199,6 +199,63 @@ namespace Tests.Linq
 				.ShouldBe(new[] { false, true, true, true });
 		}
 
+		// Oracle 11: the reported provider; the same query is right on Oracle 19, 21 and 23, which are the controls
+		[ActiveIssue(6961, Configuration = TestProvName.AllOracle11, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "arithmetic with a subquery in the FULL JOIN condition",
+			Details = "136 rows come back instead of 18, most of them with an empty ChildID. Measured on net11.0 with Oracle.11.Managed, direct and remote; the native and Devart clients were not measured")]
+		[ActiveIssue(6961, Configurations = [TestProvName.AllOracle12, TestProvName.AllOracle18], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "arithmetic with a subquery in the FULL JOIN condition",
+			Details = "The matched rows come back with an empty ParentID. Measured on net11.0 with Oracle.12.Managed and Oracle.18.Managed, direct and remote; the native and Devart clients were not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6961")]
+		public void FullJoinArithmeticWithSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children =
+				from p in db.Parent
+				from s in db.Child.InnerJoin(s => s.ParentID == p.ParentID)
+				select new { s.ChildID, s.ParentID };
+
+			var expected = Child
+				.Select(c => (ChildID: (int?)c.ChildID, ParentID: (int?)c.ParentID))
+				.Concat(Parent
+					.Where(o => !Child.Any(c => c.ParentID == o.ParentID))
+					.Select(o => (ChildID: (int?)null, ParentID: (int?)o.ParentID)))
+				.ToList();
+
+			var control = children.FullJoin(
+				db.Parent,
+				(r, o) => o.ParentID - r.ParentID == 0,
+				(r, o) => new
+				{
+					ChildID  = (int?)r.ChildID,
+					ParentID = (int?)o.ParentID,
+				});
+
+			var controlRows = control
+				.ToList()
+				.Select(r => (r.ChildID, r.ParentID))
+				.ToList();
+
+			controlRows.ShouldBe(expected, ignoreOrder: true);
+
+			var query = children.FullJoin(
+				db.Parent,
+				(r, o) => o.ParentID - db.Child
+					.Where(x => x.ParentID == r.ParentID)
+					.Max(x => (int?)x.ParentID) == 0,
+				(r, o) => new
+				{
+					ChildID  = (int?)r.ChildID,
+					ParentID = (int?)o.ParentID,
+				});
+
+			var actual = query
+				.ToList()
+				.Select(r => (r.ChildID, r.ParentID))
+				.ToList();
+
+			actual.ShouldBe(expected, ignoreOrder: true, "arithmetic with a subquery in the FULL JOIN condition");
+		}
+
 		// DuckDB is left out: "Non-inner join on correlated columns not supported"
 		[ActiveIssue(6538, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[(1, 1, 11, 111), (2, 2, 21, 211){1}but",
 			Details = "The outer-dependent filter is moved into the FULL JOIN ON and extra rows come back; measured on PostgreSQL 18 and SQL Server 2022")]

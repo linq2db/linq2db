@@ -230,6 +230,88 @@ namespace Tests.Extensions
 			Assert.That(LastQuery, Contains.Substring("SELECT /*+ QB_NAME(Parent) */"));
 		}
 
+		[ActiveIssue(6777, ErrorMessage = "String containing \"SELECT /*+ NO_PUSH_PRED */\"{0}SELECT /*+ PUSH_PRED */",
+			Details = "The query hint is written as PUSH_PRED. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6777")]
+		public void NoPushPredicateHintWritesNoPushPred([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+			(
+				from c in db.Child
+				join p in db.Parent on c.ParentID equals p.ParentID
+				select p
+			)
+			.AsOracle()
+			.NoPushPredicateHint();
+
+			_ = q.ToList();
+
+			Assert.That(LastQuery, Contains.Substring("SELECT /*+ NO_PUSH_PRED */"));
+		}
+
+		[ActiveIssue(6777, ErrorMessage = "String containing \"SELECT /*+ NO_PUSH_PRED(@Parent) */\"{0}SELECT /*+ PUSH_PRED(@Parent) */",
+			Details = "The query hint with a query block is written as PUSH_PRED. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6777")]
+		public void NoPushPredicateHintWithQueryBlockWritesNoPushPred([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+			(
+				from c in db.Child
+				join p in
+					db.Parent.AsSubQuery("Parent")
+					on c.ParentID equals p.ParentID
+				select p
+			)
+			.AsOracle()
+			.NoPushPredicateHint("@Parent");
+
+			_ = q.ToList();
+
+			Assert.That(LastQuery, Contains.Substring("SELECT /*+ NO_PUSH_PRED(@Parent) */"));
+		}
+
+		[ActiveIssue(6777, ErrorMessage = "String containing \"SELECT /*+ NO_PUSH_PRED(p) */\"{0}SELECT /*+ PUSH_PRED(p) */",
+			Details = "The table hint is written as PUSH_PRED. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6777")]
+		public void NoPushPredicateTableHintWritesNoPushPred([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				from p in db.Parent
+					.AsOracle()
+					.NoPushPredicateHint()
+				select p;
+
+			_ = q.ToList();
+
+			Assert.That(LastQuery, Contains.Substring("SELECT /*+ NO_PUSH_PRED(p) */"));
+		}
+
+		[ActiveIssue(6777, ErrorMessage = "String containing \"SELECT /*+ NO_PUSH_PRED(p) */\"{0}SELECT /*+ PUSH_PRED(p) */",
+			Details = "The hint for the tables in scope is written as PUSH_PRED. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6777")]
+		public void NoPushPredicateInScopeHintWritesNoPushPred([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+			(
+				from p in db.Parent
+				select p
+			)
+			.AsOracle()
+			.NoPushPredicateInScopeHint();
+
+			_ = q.ToList();
+
+			Assert.That(LastQuery, Contains.Substring("SELECT /*+ NO_PUSH_PRED(p) */"));
+		}
+
 		[Test]
 		public void QueryHintFirstRowsTest3([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{

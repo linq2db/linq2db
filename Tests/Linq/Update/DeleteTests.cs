@@ -287,6 +287,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2549")]
+		[ActiveIssue(6785, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01732: data manipulation operation not legal on this view",
+			Details = "An ordered delete of the first rows is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_DeleteWithTopOrderBy)]
 		public void DeleteTakeOrdered([DataSources(
 				TestProvName.AllAccess,
@@ -297,8 +299,7 @@ namespace Tests.xUpdate
 				TestProvName.AllDuckDB,
 				TestProvName.AllSQLite,
 				TestProvName.AllPostgreSQL,
-				TestProvName.AllSapHana,
-				TestProvName.AllOracle
+				TestProvName.AllSapHana
 			)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -332,6 +333,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		[ActiveIssue(6785, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01732: data manipulation operation not legal on this view",
+			Details = "An ordered delete with Skip and Take is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_DeleteWithTopOrderBy)]
 		public void DeleteSkipTakeOrdered([DataSources(
 				TestProvName.AllAccess,
@@ -343,8 +346,7 @@ namespace Tests.xUpdate
 				TestProvName.AllSQLite,
 				TestProvName.AllMySql,
 				TestProvName.AllPostgreSQL,
-				TestProvName.AllSapHana,
-				TestProvName.AllOracle
+				TestProvName.AllSapHana
 			)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -376,6 +378,98 @@ namespace Tests.xUpdate
 			{
 				db.Parent.Delete(c => c.ParentID >= 1000);
 			}
+		}
+
+		[Table("OrderedDeleteChild")]
+		sealed class OrderedDeleteChild
+		{
+			[PrimaryKey, Column] public int Id       { get; set; }
+			[Column]             public int ParentId { get; set; }
+			[Column]             public int Value    { get; set; }
+		}
+
+		// stored out of Id order, so a delete that ignores the ordering removes other rows
+		static OrderedDeleteChild[] OrderedDeleteData()
+		{
+			return new[] { 4, 2, 5, 1, 3 }
+				.Select(id => new OrderedDeleteChild { Id = id, ParentId = 1, Value = id * 10 })
+				.ToArray();
+		}
+
+		// Oracle is the reported provider (11.2 and 12.2); SQL Server 2022 is the control, the report does not cover it.
+		[ActiveIssue(6785, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01732: data manipulation operation not legal on this view",
+			Details = "An ordered delete of the first rows is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6785")]
+		public void DeleteOrderedTakeOracle(
+			[IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(OrderedDeleteData());
+
+			var rowsAffected = children
+				.OrderBy(c => c.Id)
+				.Take(2)
+				.Delete();
+
+			rowsAffected.ShouldBe(2);
+
+			var ids = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 3, 4, 5 });
+		}
+
+		// Oracle is the reported provider (11.2 and 12.2); SQL Server 2022 is the control, the report does not cover it.
+		[ActiveIssue(6785, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01732: data manipulation operation not legal on this view",
+			Details = "An ordered delete of the first rows with a filter after Take is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6785")]
+		public void DeleteOrderedTakeThenWhereOracle(
+			[IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(OrderedDeleteData());
+
+			var rowsAffected = children
+				.OrderBy(c => c.Id)
+				.Take(2)
+				.Where(c => c.Id > 0)
+				.Delete();
+
+			rowsAffected.ShouldBe(2);
+
+			var ids = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 3, 4, 5 });
+		}
+
+		// Oracle is the reported provider (11.2 and 12.2); SQL Server 2022 is the control, the report does not cover it.
+		[ActiveIssue(6785, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01732: data manipulation operation not legal on this view",
+			Details = "An ordered delete that skips rows is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6785")]
+		public void DeleteOrderedSkipOracle(
+			[IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(OrderedDeleteData());
+
+			var rowsAffected = children
+				.OrderBy(c => c.Id)
+				.Skip(1)
+				.Delete();
+
+			rowsAffected.ShouldBe(4);
+
+			var ids = children
+				.OrderBy(c => c.Id)
+				.Select(c => c.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 1 });
 		}
 
 		[Test]

@@ -285,6 +285,158 @@ namespace Tests.Linq
 				row.RangeShortcut.ShouldBe(ExpectedFrameSum(data, row.Id, range: true, "P", 1, "F", 2));
 		}
 
+		// SQL Server 2012+ is the report's provider. PostgreSQL before 11 has value offsets marked as missing by the
+		// tests above; the reporter did not run it. Other providers run a RANGE value offset or have tests of their own.
+		[ActiveIssue(6707, Configuration = TestProvName.AllSqlServer2012Plus, ErrorMessage = "RANGE is only supported with UNBOUNDED and CURRENT ROW window frame delimiters.",
+			Details = "The server refuses the frame, not the translation. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the supported frame after it was not reached.")]
+		[ActiveIssue(6707, Configuration = TestProvName.AllPostgreSQL10Minus, ErrorMessage = "RANGE PRECEDING is only supported with UNBOUNDED",
+			Details = "The server refuses the frame, not the translation. Measured on PostgreSQL 9.2, 9.3 and 9.5, direct and remote, not on 10; the supported frame after it was not reached.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6707")]
+		public void FrameRangeValueOffsetRefusedAtTranslation([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus, TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var refused =
+				from t in table
+				select Sql.Window.Sum(t.IntValue, w => w
+					.PartitionBy(t.CategoryId)
+					.OrderBy(t.Id)
+					.RangeBetween
+					.ValuePreceding(1)
+					.And
+					.ValueFollowing(2));
+
+			Assert.That(
+				() => refused.ToList(),
+				Throws.TypeOf<LinqToDBException>());
+
+			var supported =
+				from t in table
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.IntValue, w => w
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.RangeBetween
+						.CurrentRow
+						.And
+						.Unbounded),
+				};
+
+			foreach (var row in supported.ToList())
+				row.Sum.ShouldBe(ExpectedFrameSum(data, row.Id, range: true, "CR", 0, "UF", 0));
+		}
+
+		// SQL Server 2012+ is the report's provider. PostgreSQL before 11 has value offsets marked as missing by the
+		// tests above; the reporter did not run it. Other providers run a RANGE value offset or have tests of their own.
+		[ActiveIssue(6707, Configuration = TestProvName.AllSqlServer2012Plus, ErrorMessage = "RANGE is only supported with UNBOUNDED and CURRENT ROW window frame delimiters.",
+			Details = "The server refuses the frame, not the translation. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the supported frame after it was not reached.")]
+		[ActiveIssue(6707, Configuration = TestProvName.AllPostgreSQL10Minus, ErrorMessage = "RANGE PRECEDING is only supported with UNBOUNDED",
+			Details = "The server refuses the frame, not the translation. Measured on PostgreSQL 9.2, 9.3 and 9.5, direct and remote, not on 10; the supported frame after it was not reached.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6707")]
+		public void FrameRangeValuesShortcutRefusedAtTranslation([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus, TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var refused =
+				from t in table
+				select Sql.Window.Sum(t.IntValue, w => w
+					.PartitionBy(t.CategoryId)
+					.OrderBy(t.Id)
+					.RangeBetweenValues(1, 2));
+
+			Assert.That(
+				() => refused.ToList(),
+				Throws.TypeOf<LinqToDBException>());
+
+			var supported =
+				from t in table
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.IntValue, w => w
+						.PartitionBy(t.CategoryId)
+						.OrderBy(t.Id)
+						.RangeBetween
+						.CurrentRow
+						.And
+						.Unbounded),
+				};
+
+			foreach (var row in supported.ToList())
+				row.Sum.ShouldBe(ExpectedFrameSum(data, row.Id, range: true, "CR", 0, "UF", 0));
+		}
+
+		// ClickHouse answers 0, not NULL, for an empty frame (the issue's report).
+		[ActiveIssue(6772, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The query returns no rows, its SQL has WHERE 1 = 0. Measured on SQLite, DuckDB, Access.LibRed.Accdb, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQL Server 2017, 2022 and 2025, MySqlConnector 8.0, MariaDB 11, Oracle 11 to 23, Firebird 5, DB2, Informix.DB2, SapHana.Native and YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6772")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void NullCheckOverFramedWindowAggregate([SupportsAnalyticFunctionsContext(TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				(
+					from r in table
+					select new
+					{
+						r.Id,
+						A = Sql.Window.Max((int?)r.IntValue, w => w
+							.OrderBy(r.Id)
+							.RowsBetween
+							.ValuePreceding(2)
+							.And
+							.ValuePreceding(1)),
+					}
+				)
+				.AsSubQuery()
+				.Where(r => r.A == null)
+				.Select(r => r.Id);
+
+			query
+				.ToList()
+				.ShouldBe(new[] { 1 });
+		}
+
+		[ActiveIssue(6772, Configurations = [TestProvName.AllPostgreSQL95Plus, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[1, 2, 3, 4, 5, 6, 7, 8, 9]{1}but",
+			Details = "The query returns no rows, its SQL has WHERE 1 = 0. Measured on PostgreSQL 9.5, 18 and 19, DuckDB and Access.LibRed.Accdb; PostgreSQL 10 to 17 and Access.LibRed.Mdb were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6772")]
+		public void NullCheckOverFilteredWindowAggregate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				(
+					from r in table
+					select new
+					{
+						r.Id,
+						A = Sql.Window.Max((int?)r.IntValue, w => w.Filter(r.IntValue < 0)),
+					}
+				)
+				.AsSubQuery()
+				.Where(r => r.A == null)
+				.Select(r => r.Id);
+
+			query
+				.ToList()
+				.ShouldBe(data.Select(d => d.Id), ignoreOrder: true);
+		}
+
 		// A single logical ORDER BY key on a nullable column with an explicit NULLS position is CASE-emulated
 		// into two physical sort keys on providers without native NULLS ordering (e.g. MySQL), which a RANGE
 		// value offset cannot carry. The translate-time error should name the NULLS-emulation conflict rather

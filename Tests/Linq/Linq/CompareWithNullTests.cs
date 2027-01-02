@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Mapping;
 
@@ -398,6 +399,362 @@ namespace Tests.Linq
 			AssertQuery(negatedConditionalEqualOwner);
 			AssertQuery(nullTestConditionalNotEqualOwner);
 			AssertQuery(hasValueConditionalNotEqualOwner);
+		}
+
+		const string UntestedVersions = "Not measured: Access Jet and LibRed.Mdb, DB2 z/OS, Firebird 4, native Informix, MySql.Data, Oracle native and Devart, PostgreSQL 10 to 17, SAP HANA ODBC, SQLite MiniProfiler, SQL Server other than 2017, 2022 and 2025 and System.Data.SqlClient, native Sybase";
+
+		[ActiveIssue(6884, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
+			Details = $"The row with a NULL A is not returned, the query finds no rows. Measured on every local provider. {UntestedVersions}")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6884")]
+		public void ComparisonAsNullableBoolComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(TernaryNulls);
+
+			// for a NULL A both sides of the AND are UNKNOWN, so the nullable value is NULL
+			var ids = src
+				.Where(r => Sql.ToNullable(r.A == 3 && r.A != 3) == null)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([3]);
+		}
+
+		[ActiveIssue(6884, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
+			Details = $"The row with a NULL A is not returned, the query finds no rows. Measured on every local provider. {UntestedVersions}")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6884")]
+		public void ComparisonCastToNullableBoolComparedWithNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db  = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var src = db.CreateLocalTable(TernaryNulls);
+
+			// for a NULL A both sides of the AND are UNKNOWN, so the nullable value is NULL
+			var ids = src
+#pragma warning disable CS0472 // comparison of bool with null
+				.Where(r => (bool?)(r.A == 3 && r.A != 3) == null)
+#pragma warning restore CS0472
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([3]);
+		}
+
+		[Table]
+		sealed class TernaryNull
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column    ] public int? A  { get; set; }
+		}
+
+		private static readonly TernaryNull[] TernaryNulls = new[]
+		{
+			new TernaryNull { Id = 1, A = 3    },
+			new TernaryNull { Id = 2, A = 4    },
+			new TernaryNull { Id = 3, A = null },
+		};
+
+		[ActiveIssue(6930, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 3]{1}is missing{2}[3]",
+			Details = "The == null comparison does not return the row with a NULL A. Measured on every local provider; the != null assertion after it was not reached")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6930")]
+		public void LikeSqlNullComparisonOfConditionalKeepsUnknownRows(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var table = db.CreateLocalTable(TernaryNulls);
+
+			var isNull = table
+				.Where(r => (r.A == 3 ? 1 : (int?)null) == null)
+				.Select(r => r.Id)
+				.ToArray();
+
+			var isNotNull = table
+				.Where(r => (r.A == 3 ? 1 : (int?)null) != null)
+				.Select(r => r.Id)
+				.ToArray();
+
+			isNull.ShouldBe([2, 3], ignoreOrder: true);
+			isNotNull.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6930, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[1, 3]{1}is missing{2}[3]",
+			Details = "The comparison with the else value does not return the row with a NULL A. Measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6930")]
+		public void LikeSqlElseValueComparisonOfConditionalKeepsUnknownRows(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var table = db.CreateLocalTable(TernaryNulls);
+
+			var ids = table
+				.Where(r => (!(r.A < 4) ? 1 : 0) == 0)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([1, 3], ignoreOrder: true);
+		}
+
+		[Table]
+		sealed class ZeroAsNullItem
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column    ] public int  Code   { get; set; }
+			[Column    ] public int? Amount { get; set; }
+		}
+
+		[ActiveIssue(6948, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllYdb], SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = $"== with a literal that the mapping writes as NULL finds no rows; the != assertion after it was not reached. Measured on the direct contexts of every local provider except ClickHouse. {UntestedVersions}")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6948")]
+		public void LiteralMappedToNullComparesAsIsNull([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ZeroAsNullItem>()
+				.Property(e => e.Code)
+				.HasDataType(DataType.Int32)
+				.IsNullable()
+				.HasConversion(v => v == 0 ? (int?)null : v, p => p ?? 0, handlesNulls: true)
+				.Build();
+
+			using var db    = GetDataContext(context, ms);
+			using var items = db.CreateLocalTable(new[]
+			{
+				new ZeroAsNullItem { Id = 1, Code = 0, Amount = 5    },
+				new ZeroAsNullItem { Id = 2, Code = 5, Amount = null },
+			});
+
+			int? absent = null;
+
+			var control = items
+				.Where(i => i.Amount == absent)
+				.Select(i => i.Id)
+				.ToArray();
+
+			control.ShouldBe([2]);
+
+			var equal = items
+				.Where(i => i.Code == 0)
+				.Select(i => i.Id)
+				.ToArray();
+
+			var notEqual = items
+				.Where(i => i.Code != 0)
+				.Select(i => i.Id)
+				.ToArray();
+
+			equal.ShouldBe([1]);
+			notEqual.ShouldBe([2]);
+		}
+
+		[Table]
+		sealed class CompareNullsNameRow
+		{
+			[PrimaryKey         ] public int     Id        { get; set; }
+			[Column(Length = 20)] public string? FirstName { get; set; }
+		}
+
+		private static readonly CompareNullsNameRow[] CompareNullsNameRows = new[]
+		{
+			new CompareNullsNameRow { Id = 1, FirstName = "A"  },
+			new CompareNullsNameRow { Id = 2, FirstName = "B"  },
+			new CompareNullsNameRow { Id = 3, FirstName = null },
+		};
+
+		[ActiveIssue(6683, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}2{1}items",
+			Details = "!= with a column of the empty LEFT JOIN returns the rows with a non-NULL FirstName. Measured on every local provider except YDB, which refuses the join")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6683")]
+		public void RemovedEmptyLeftJoinColumnsCompareAsSqlNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(CompareNullsNameRows);
+
+			var joinedIsNull =
+				from x in t
+				from a in t.LeftJoin(a => false)
+				where a.FirstName == null
+				select x.Id;
+
+			var ownIsNull =
+				from x in t
+				where x.FirstName == null
+				select x.Id;
+
+			joinedIsNull
+				.ToArray()
+				.ShouldBe([1, 2, 3], ignoreOrder: true);
+			ownIsNull
+				.ToArray()
+				.ShouldBe([3]);
+
+			var notEqual =
+				from x in t
+				from a in t.LeftJoin(a => false)
+				where a.FirstName != x.FirstName
+				select x.Id;
+
+			notEqual
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		[ActiveIssue(6683, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}2{1}items",
+			Details = "!= with a function over a column of the empty LEFT JOIN returns the rows with a non-NULL FirstName. Measured on every local provider except YDB, which refuses the join")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6683")]
+		public void FunctionOverRemovedEmptyLeftJoinColumnsComparesAsSqlNull(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(CompareNullsNameRows);
+
+			var query =
+				from x in t
+				from a in t.LeftJoin(a => false)
+				where a.FirstName!.ToUpper() != x.FirstName
+				select x.Id;
+
+			query
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		[Table]
+		sealed class SubQueryKeyRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column    ] public int? V  { get; set; }
+		}
+
+		// the sub-query on Id == V finds no row for 1 and 3, so it is NULL there
+		private static readonly SubQueryKeyRow[] SubQueryKeyRows = new[]
+		{
+			new SubQueryKeyRow { Id = 1, V = null },
+			new SubQueryKeyRow { Id = 2, V = 3    },
+			new SubQueryKeyRow { Id = 3, V = null },
+			new SubQueryKeyRow { Id = 4, V = 5    },
+			new SubQueryKeyRow { Id = 5, V = 5    },
+			new SubQueryKeyRow { Id = 6, V = 1    },
+		};
+
+		[ActiveIssue(6781, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 6]{1}is missing{2}[1, 3]",
+			Details = $"The rows whose sub-query is NULL are returned too. Measured on every local provider; SqlCe returns the right rows, ClickHouse and YDB refuse the query. {UntestedVersions}")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6781")]
+		public void NegatedOrderingComparisonWithSubQueryKeepsSqlNullSemantics(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(SubQueryKeyRows);
+
+			var control = t
+				.Where(p => t.Where(x => x.Id == p.V).Max(x => (int?)x.Id) <= 3)
+				.Select(p => p.Id)
+				.ToArray();
+
+			control.ShouldBe([2, 6], ignoreOrder: true);
+
+			var ids = t
+				.Where(p => !(t.Where(x => x.Id == p.V).Max(x => (int?)x.Id) > 3))
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 6], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6781, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 4, 5]{1}is missing{2}[1, 3]",
+			Details = $"The rows whose sub-query is NULL are returned too. Measured on every local provider; SqlCe returns the right rows, ClickHouse and YDB refuse the query. {UntestedVersions}")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6781")]
+		public void NegatedLessThanComparisonWithSubQueryKeepsSqlNullSemantics(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(SubQueryKeyRows);
+
+			var ids = t
+				.Where(p => !(t.Where(x => x.Id == p.V).Max(x => (int?)x.Id) < 3))
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 4, 5], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6781, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 6]{1}is missing{2}[1, 3]",
+			Details = $"The rows whose sub-query is NULL are returned too. Measured on every local provider; SqlCe returns the right rows, ClickHouse and YDB refuse the query. {UntestedVersions}")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6781")]
+		public void NegatedComparisonWithNonNullableAggregateSubQueryKeepsSqlNullSemantics(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(SubQueryKeyRows);
+
+			var ids = t
+				.Where(p => !(t.Where(x => x.Id == p.V).Max(x => x.Id) > 3))
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 6], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6781, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 6]{1}is missing{2}[1, 3]",
+			Details = $"The rows whose sub-query is NULL are returned too. Measured on every local provider; SqlCe returns the right rows, ClickHouse and YDB refuse the query. {UntestedVersions}")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6781")]
+		public void NegatedComparisonWithProjectedSubQueryKeepsSqlNullSemantics(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(SubQueryKeyRows);
+
+			var ids = t
+				.Select(p => new
+				{
+					p.Id,
+					Max = t
+						.Where(x => x.Id == p.V)
+						.Max(x => (int?)x.Id),
+				})
+				.Where(r => !(r.Max > 3))
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 6], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6781, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[2, 6]{1}is missing{2}[1, 3]",
+			Details = $"The rows whose sub-query is NULL are returned too. Measured on every local provider; ClickHouse, Informix, Oracle 11, SAP HANA, SqlCe and YDB return the right rows, Sybase refuses the query. {UntestedVersions}")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6781")]
+		public void NegatedComparisonWithFirstOrDefaultSubQueryKeepsSqlNullSemantics(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var t  = db.CreateLocalTable(SubQueryKeyRows);
+
+			var ids = t
+				.Where(p => !(t.Where(x => x.Id == p.V).Select(x => (int?)x.Id).FirstOrDefault() > 3))
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 6], ignoreOrder: true);
 		}
 
 		public class Src

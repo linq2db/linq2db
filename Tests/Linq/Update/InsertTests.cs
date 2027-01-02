@@ -2404,6 +2404,224 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class UpsertItem
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int? Value    { get; set; }
+			[Column]     public int? ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(UpsertParent.Id), CanBeNull = true)]
+			public UpsertParent? Parent { get; set; }
+		}
+
+		[Table]
+		sealed class UpsertParent
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		// MySQL 5.7 is left out: a sub-query in its ON DUPLICATE KEY UPDATE cannot read the updated row under any name
+		[ActiveIssue(6876, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: UpsertItem.ParentId",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllDuckDB, ErrorMessage = "DO UPDATE SET clause cannot contain a subquery",
+			Details = "The sub-query in the update setter is refused. Measured on DuckDB.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "invalid reference to FROM-clause entry for table \"UpsertItem\"",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured. 9.2 and 9.3 pass.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllSqlServer2008Plus, ErrorMessage = "The multi-part identifier \"UpsertItem.ParentId\" could not be bound.",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and the System client are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-00904: \"T1\".\"Value_1\": invalid identifier",
+			Details = "The update setter reads a source that the MERGE does not contain. Measured on Oracle 11 with the managed client; the other clients are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00904: \"UpsertItem\".\"ParentId\": invalid identifier",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on Oracle 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}UpsertItem.ParentId",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on Firebird 2.5, 3 and 5; 4 is not measured.")]
+		[ActiveIssue(6876, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on DB2, where the client showed only the SQLSTATE and not the server text.")]
+		// The SQL CE server and the Microsoft Access drivers reject a sub-query in SET; Sybase has no TOP in a correlated sub-query.
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6876")]
+		public void UpsertSetterSubQueryReadsTargetRow([InsertOrUpdateDataSources(TestProvName.AllMySql57)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new UpsertParent { Id = 1, Value = 10 },
+				new UpsertParent { Id = 2, Value = 20 },
+			});
+			using var items   = db.CreateLocalTable(new[]
+			{
+				new UpsertItem { Id = 1, Value = 30, ParentId = 2 },
+			});
+
+			var id = 1;
+
+			items.InsertOrUpdate(
+				() => new UpsertItem { Id = id, Value = 7 },
+				x  => new UpsertItem
+				{
+					Value = parents
+						.Where(p => p.Id == x.ParentId)
+						.Select(p => p.Value)
+						.FirstOrDefault(),
+				});
+
+			var value = items
+				.Select(r => r.Value)
+				.Single();
+
+			value.ShouldBe(20);
+		}
+
+		// MySQL 5.7 is left out: a sub-query in its ON DUPLICATE KEY UPDATE cannot read the updated row under any name
+		[ActiveIssue(6876, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: UpsertItem.ParentId",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllDuckDB, ErrorMessage = "DO UPDATE SET clause cannot contain a subquery",
+			Details = "The sub-query in the update setter is refused. Measured on DuckDB.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "invalid reference to FROM-clause entry for table \"UpsertItem\"",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured. 9.2 and 9.3 pass.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllSqlServer2008Plus, ErrorMessage = "The multi-part identifier \"UpsertItem.ParentId\" could not be bound.",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and the System client are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"UpsertItem\".\"ParentId\": invalid identifier",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}UpsertItem.ParentId",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on Firebird 2.5, 3 and 5; 4 is not measured.")]
+		[ActiveIssue(6876, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on DB2, where the client showed only the SQLSTATE and not the server text.")]
+		[ActiveIssue(6876, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'UpsertItem' does not match with a table name or alias name used in the query.",
+			Details = "The sub-query in the update setter names the target by its table name and is refused. Measured on Sybase.Managed; the native client is not measured.")]
+		// The SQL CE server and the Microsoft Access drivers reject a sub-query in SET.
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6876")]
+		public void UpsertSetterCountSubQueryReadsTargetRow([InsertOrUpdateDataSources(TestProvName.AllMySql57)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new UpsertParent { Id = 1, Value = 10 },
+				new UpsertParent { Id = 2, Value = 20 },
+			});
+			using var items   = db.CreateLocalTable(new[]
+			{
+				new UpsertItem { Id = 1, Value = 30, ParentId = 2 },
+			});
+
+			var id = 1;
+
+			items.InsertOrUpdate(
+				() => new UpsertItem { Id = id, Value = 7 },
+				x  => new UpsertItem
+				{
+					Value = parents
+						.Where(p => p.Id == x.ParentId)
+						.Count(),
+				});
+
+			var value = items
+				.Select(r => r.Value)
+				.Single();
+
+			value.ShouldBe(1);
+		}
+
+		// TestProvName.AllMySql8Plus is excluded: PR #6863 tests both shapes there. The SQL CE server rejects any sub-query in SET.
+		[ActiveIssue(6877, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: a_Parent.Value",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"a_Parent\" not found!",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on DuckDB.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "missing FROM-clause entry for table \"a_Parent\"",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured. 9.2 and 9.3 pass.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllSqlServer2008Plus, ErrorMessage = "The multi-part identifier \"a_Parent.Value\" could not be bound.",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and the System client are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"A_PARENT\".\"Value\": invalid identifier",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}a_Parent.Value",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on Firebird 2.5, 3 and 5; 4 is not measured.")]
+		[ActiveIssue(6877, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The statement reads the associated table without joining it and is refused. Measured on DB2, where the client showed only the SQLSTATE and not the server text.")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllMySql57, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[10, null]{1}but was",
+			Details = "Both rows keep their old value 30 and no error is reported. Measured on MySQL 5.7 with MySqlConnector.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6877")]
+		public void UpsertSetterReadsAssociation([InsertOrUpdateDataSources(TestProvName.AllMySql8Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new UpsertParent { Id = 1, Value = 10 },
+			});
+			using var items   = db.CreateLocalTable(new[]
+			{
+				new UpsertItem { Id = 1, Value = 30, ParentId = 1 },
+				new UpsertItem { Id = 2, Value = 30, ParentId = 5 },
+			});
+
+			var id = 1;
+
+			items.InsertOrUpdate(
+				() => new UpsertItem { Id = id, Value = 7 },
+				x  => new UpsertItem { Value = x.Parent!.Value });
+
+			// no associated row
+			id = 2;
+
+			items.InsertOrUpdate(
+				() => new UpsertItem { Id = id, Value = 7 },
+				x  => new UpsertItem { Value = x.Parent!.Value });
+
+			var values = items
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList();
+
+			values.ShouldBe([10, null]);
+		}
+
+		// TestProvName.AllMySql8Plus is excluded: PR #6863 tests both shapes there. The SQL CE server rejects any sub-query in SET.
+		[ActiveIssue(6877, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: a_Parent.Value",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on SQLite.MS and SQLite.Classic; the MiniProfiler configurations are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"a_Parent\" not found!",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on DuckDB.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "missing FROM-clause entry for table \"a_Parent\"",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on PostgreSQL 9.5, 18 and 19; 10 to 17 are not measured. 9.2 and 9.3 pass.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllSqlServer2008Plus, ErrorMessage = "The multi-part identifier \"a_Parent.Value\" could not be bound.",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and the System client are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"A_PARENT\".\"Value\": invalid identifier",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client; the other clients are not measured.")]
+		[ActiveIssue(6877, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}a_Parent.Value",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on Firebird 2.5, 3 and 5; 4 is not measured.")]
+		[ActiveIssue(6877, Configuration = ProviderName.DB2, ErrorMessage = "ERROR [42703]",
+			Details = "The statement reads the associated table without joining it and is refused, although the row is new. Measured on DB2, where the client showed only the SQLSTATE and not the server text.")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6877")]
+		public void UpsertSetterReadsAssociationOnInsert([InsertOrUpdateDataSources(TestProvName.AllMySql8Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new UpsertParent { Id = 1, Value = 10 },
+			});
+			using var items   = db.CreateLocalTable<UpsertItem>();
+
+			var id = 1;
+
+			items.InsertOrUpdate(
+				() => new UpsertItem { Id = id, Value = 7, ParentId = 1 },
+				x  => new UpsertItem { Value = x.Parent!.Value });
+
+			var value = items
+				.Select(r => r.Value)
+				.Single();
+
+			value.ShouldBe(7);
+		}
+
+		[Table]
 		sealed class SerialNumberPageTable
 		{
 			[Column(DataType = DataType.Char, Length = 11), PrimaryKey, NotNull] public string SerialNumber { get; set; } = null!;

@@ -1686,6 +1686,38 @@ namespace Tests.xUpdate
 			public DateTime TestDate { get; set; }
 		}
 
+		// Octonica is the reported client; ClickHouse.Driver is the control, the report says that the other client sets the count.
+		// Direct only: table.BulkCopy with ProviderSpecific requires a DataConnection (GetDataConnection on the IDataContext).
+		[ActiveIssue(6764, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5L{1}but was",
+			Details = "RowsCopied is 0 although the five rows are written. Measured on ClickHouse.Octonica for all three ways to copy.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6764")]
+		public async Task ProviderSpecificBulkCopyReportsRowsCopied(
+			[IncludeDataSources(false, ProviderName.ClickHouseOctonica, ProviderName.ClickHouseDriver)] string context,
+			[Values] BulkCopyLoop loop)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<SimpleBulkCopyTable>();
+
+			// NotifyAfter and RowsCopiedCallback must stay unset
+			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific };
+			var rows    = Enumerable
+				.Range(1, 5)
+				.Select(i => new SimpleBulkCopyTable { Id = i })
+				.ToArray();
+
+			var copied = loop switch
+			{
+				BulkCopyLoop.Sync  => table.BulkCopy(options, rows),
+				BulkCopyLoop.Async => await table.BulkCopyAsync(options, rows),
+				_                  => await table.BulkCopyAsync(options, AsAsyncEnumerable(rows)),
+			};
+
+			table
+				.Count()
+				.ShouldBe(5);
+			copied.RowsCopied.ShouldBe(5);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2433")]
 		public void ProviderSpecificBulkCopyOfEnumColumn(
 			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)

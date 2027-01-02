@@ -113,6 +113,229 @@ namespace Tests.xUpdate
 			row.Version.ShouldBe(99);
 		}
 
+		[Table("EntitySelectorTest")]
+		sealed class EntitySelectorRow
+		{
+			[PrimaryKey]          public int     Id    { get; set; }
+			[Column("RankValue")] public int?    Rank  { get; set; }
+			[Column]              public int     Num   { get; set; }
+			[Column]              public string? Name  { get; set; }
+			[NotColumn]           public int     Extra { get; set; }
+		}
+
+		static EntitySelectorRow SelectorRow(int id, int rank)
+			=> new() { Id = id, Rank = rank, Num = 1, Name = "a" };
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9{1}but was",
+			Details = "The value 3 of the item is stored instead of 9. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Update_Set_NullableValueSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			table.Update(
+				SelectorRow(1, 3),
+				b => b.Set(x => x.Rank!.Value, () => 9));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "The ignored column is overwritten with the value 3 of the item. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Update_Ignore_NullableValueSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			table.Update(
+				SelectorRow(1, 3),
+				b => b.Ignore(x => x.Rank!.Value));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(1);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9{1}but was",
+			Details = "The value 3 of the item is stored instead of 9. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Insert_Set_NullableValueSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntitySelectorRow>();
+
+			table.Insert(
+				SelectorRow(1, 3),
+				b => b.Set(x => x.Rank!.Value, () => 9));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "The value 3 of the item is stored in the ignored column instead of NULL. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Insert_Ignore_NullableValueSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntitySelectorRow>();
+
+			table.Insert(
+				SelectorRow(1, 3),
+				b => b.Ignore(x => x.Rank!.Value));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBeNull();
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9{1}but was",
+			Details = "The value 3 of the item is stored instead of 9. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Upsert_Set_NullableValueSelector([InsertOrUpdateDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			table.Upsert(
+				SelectorRow(1, 3),
+				b => b.Set(x => x.Rank!.Value, () => 9));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "The ignored column is overwritten with the value 3 of the item. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Upsert_Ignore_NullableValueSelector([InsertOrUpdateDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			table.Upsert(
+				SelectorRow(1, 3),
+				b => b.Ignore(x => x.Rank!.Value));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(1);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9{1}but was",
+			Details = "The value 3 of the item is inserted instead of 9. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Upsert_InsertBranch_Set_NullableValueSelector([InsertOrUpdateDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntitySelectorRow>();
+
+			table.Upsert(
+				SelectorRow(1, 3),
+				b => b.Insert(i => i.Set(x => x.Rank!.Value, () => 9)));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9{1}but was",
+			Details = "The value 3 of the item is stored instead of 9. Measured on every local provider; their other versions and clients are not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Upsert_UpdateBranch_Set_NullableValueSelector([InsertOrUpdateDataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			table.Upsert(
+				SelectorRow(1, 3),
+				b => b.Update(v => v.Set(x => x.Rank!.Value, () => 9)));
+
+			table
+				.Single()
+				.Rank
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorMessage = "property Message containing \"Num + 1\"{0}But was:  no exception thrown",
+			Details = "The selector is ignored without an error, by both Set and Ignore. Measured on every local provider; their other versions and clients are not measured. An error without the selector text turns this red too. The update after the refusal is not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Update_ExpressionSelector_Throws([DataSources] string context, [Values] bool ignore)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			Action act = ignore
+				? () => table.Update(SelectorRow(1, 3), b => b.Ignore(x => x.Num + 1))
+				: () => table.Update(SelectorRow(1, 3), b => b.Set(x => x.Num + 1, () => 9));
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("Num + 1"));
+
+			table.Update(SelectorRow(1, 3), b => b.Set(x => x.Num, () => 9));
+
+			table
+				.Single()
+				.Num
+				.ShouldBe(9);
+		}
+
+		[ActiveIssue(6759, ErrorMessage = "property Message containing \"Name.Trim()\"{0}But was:  no exception thrown",
+			Details = "The selector is ignored without an error, by both Set and Ignore. Measured on every local provider; their other versions and clients are not measured. An error without the selector text turns this red too. The update after the refusal is not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Update_MethodCallSelector_Throws([DataSources] string context, [Values] bool ignore)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			Action act = ignore
+				? () => table.Update(SelectorRow(1, 3), b => b.Ignore(x => x.Name!.Trim()))
+				: () => table.Update(SelectorRow(1, 3), b => b.Set(x => x.Name!.Trim(), () => "b"));
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("Name.Trim()"));
+
+			table.Update(SelectorRow(1, 3), b => b.Set(x => x.Name, () => "b"));
+
+			table
+				.Single()
+				.Name
+				.ShouldBe("b");
+		}
+
+		[ActiveIssue(6759, ErrorMessage = "property Message containing \"Extra\"{0}But was:  no exception thrown",
+			Details = "The selector is ignored without an error, by both Set and Ignore. Measured on every local provider; their other versions and clients are not measured. An error without the selector text turns this red too. The update after the refusal is not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6759")]
+		public void Update_NotColumnSelector_Throws([DataSources] string context, [Values] bool ignore)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { SelectorRow(1, 1) });
+
+			Action act = ignore
+				? () => table.Update(SelectorRow(1, 3), b => b.Ignore(x => x.Extra))
+				: () => table.Update(SelectorRow(1, 3), b => b.Set(x => x.Extra, () => 9));
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("Extra"));
+
+			table.Update(SelectorRow(1, 3), b => b.Set(x => x.Num, () => 9));
+
+			table
+				.Single()
+				.Num
+				.ShouldBe(9);
+		}
+
 		[Test]
 		public async Task Async_Update([DataSources] string context)
 		{

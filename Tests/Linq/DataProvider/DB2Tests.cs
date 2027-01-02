@@ -662,6 +662,128 @@ namespace Tests.DataProvider
 			await BulkCopyTestAsync(context, BulkCopyType.ProviderSpecific, 5000, 10001);
 		}
 
+		[Table]
+		sealed class BulkCopyTransactionRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		static BulkCopyTransactionRow[] CreateBulkCopyTransactionRows()
+		{
+			return
+			[
+				new() { Id = 1, Value = 10 },
+				new() { Id = 2, Value = 20 },
+				new() { Id = 3, Value = 30 },
+			];
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6840")]
+		// DB2 only: the reported refusal is a DB2 client one. No remote context: it has no BeginTransaction
+		[ActiveIssue(6840, Configuration = TestProvName.AllDB2, ErrorType = typeof(InvalidOperationException), ErrorMessage = "can not operate under transactional control",
+			Details = "A ProviderSpecific BulkCopy throws when a transaction is open. Measured on DB2 LUW; the row and rollback assertions after it did not run.")]
+		public void ProviderSpecificBulkCopyInsideTransaction([IncludeDataSources(TestProvName.AllDB2)] string context)
+		{
+			using var db          = GetDataConnection(context);
+			using var table       = db.CreateLocalTable<BulkCopyTransactionRow>();
+			using var transaction = db.BeginTransaction();
+
+			var result = table.BulkCopy(
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific },
+				CreateBulkCopyTransactionRows());
+
+			result
+				.RowsCopied
+				.ShouldBe(3);
+
+			var values = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			values.ShouldBe([10, 20, 30]);
+
+			transaction.Rollback();
+
+			table
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6840")]
+		// DB2 only: the reported refusal is a DB2 client one. No remote context: it has no BeginTransaction
+		[ActiveIssue(6840, Configuration = TestProvName.AllDB2, ErrorType = typeof(InvalidOperationException), ErrorMessage = "can not operate under transactional control",
+			Details = "A ProviderSpecific BulkCopyAsync throws when a transaction is open. Measured on DB2 LUW; the row and rollback assertions after it did not run.")]
+		public async Task ProviderSpecificBulkCopyAsyncInsideTransaction([IncludeDataSources(TestProvName.AllDB2)] string context)
+		{
+			using var db          = GetDataConnection(context);
+			using var table       = db.CreateLocalTable<BulkCopyTransactionRow>();
+			using var transaction = db.BeginTransaction();
+
+			var result = await table.BulkCopyAsync(
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific },
+				CreateBulkCopyTransactionRows());
+
+			result
+				.RowsCopied
+				.ShouldBe(3);
+
+			var values = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			values.ShouldBe([10, 20, 30]);
+
+			transaction.Rollback();
+
+			table
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6840")]
+		// DB2 only: the reported refusal is a DB2 client one. No remote context: it has no BeginTransaction
+		[ActiveIssue(6840, Configuration = TestProvName.AllDB2, ErrorType = typeof(InvalidOperationException), ErrorMessage = "can not operate under transactional control",
+			Details = "A ProviderSpecific BulkCopyAsync of an IAsyncEnumerable throws when a transaction is open. Measured on DB2 LUW; the row and rollback assertions after it did not run.")]
+		public async Task ProviderSpecificBulkCopyAsyncEnumerableInsideTransaction([IncludeDataSources(TestProvName.AllDB2)] string context)
+		{
+			static async IAsyncEnumerable<BulkCopyTransactionRow> AsAsyncEnumerable(IEnumerable<BulkCopyTransactionRow> source)
+			{
+				foreach (var row in source)
+				{
+					await Task.Yield();
+					yield return row;
+				}
+			}
+
+			using var db          = GetDataConnection(context);
+			using var table       = db.CreateLocalTable<BulkCopyTransactionRow>();
+			using var transaction = db.BeginTransaction();
+
+			var result = await table.BulkCopyAsync(
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific },
+				AsAsyncEnumerable(CreateBulkCopyTransactionRows()));
+
+			result
+				.RowsCopied
+				.ShouldBe(3);
+
+			var values = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			values.ShouldBe([10, 20, 30]);
+
+			transaction.Rollback();
+
+			table
+				.Count()
+				.ShouldBe(0);
+		}
+
 		[Test]
 		public void BulkCopyLinqTypes([IncludeDataSources(CurrentProvider)] string context)
 		{

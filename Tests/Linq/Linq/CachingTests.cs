@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -980,6 +981,139 @@ namespace Tests.Linq
 			db
 				.Select(() => Bake(value))
 				.ShouldBe(11);
+		}
+
+		[Table]
+		sealed class Measure
+		{
+			[PrimaryKey(1)] public int      RowID    { get; set; }
+			[PrimaryKey(2)] public int      ColumnID { get; set; }
+			[Column]        public decimal? Value    { get; set; }
+		}
+
+		sealed class MeasurePivotRow
+		{
+			public int        RowID { get; set; }
+			public PivotCells Cells { get; set; } = null!;
+		}
+
+		sealed class MeasureCountRow
+		{
+			public int RowID { get; set; }
+			public int Count { get; set; }
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[ActiveIssue(6899, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0L{1}but was",
+			Details = "The second pass over 17 Pivot value sets misses the query cache 17 times. Measured on SQLite.MS and SQLite.Classic, direct and remote. The test runs with default settings, so a fix that only makes the limit configurable leaves it failing.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6899"), QueryCacheTest]
+		public void ManyBuildTimePivotValueSetsStayCached([IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<Measure>();
+
+			var sets = Enumerable
+				.Range(0, 17)
+				.Select(i => Enumerable.Range(i * 5 + 1, 5).ToArray())
+				.ToArray();
+
+			IQueryable<MeasurePivotRow> Build(int[] ids)
+			{
+				return table
+					.GroupBy(x => x.RowID)
+					.Select(g => new MeasurePivotRow
+					{
+						RowID = g.Key,
+						Cells = g
+							.Pivot(x => x.ColumnID, ids)
+							.Cell(rows => rows.Max(x => x.Value), id => "c" + id.ToString(CultureInfo.InvariantCulture))
+							.AsDictionary(),
+					});
+			}
+
+			foreach (var set in sets)
+				_ = Build(set)
+					.ToList();
+
+			var query     = Build(sets[0]);
+			var missCount = query.GetCacheMissCount();
+
+			foreach (var set in sets)
+				_ = Build(set)
+					.ToList();
+
+			(query.GetCacheMissCount() - missCount)
+				.ShouldBe(0);
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[ActiveIssue(6899, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0L{1}but was{2}constant values",
+			Details = "The second pass over 17 constants misses the query cache 17 times, while 17 captured values miss it 0 times. Measured on SQLite.MS and SQLite.Classic, direct and remote. The test runs with default settings, so a fix that only makes the limit configurable leaves it failing.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6899"), QueryCacheTest]
+		public void ManyBuildTimeConstantsStayCached([IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<Measure>();
+
+			IQueryable<MeasureCountRow> Build(Expression<Func<Measure, bool>> predicate)
+			{
+				return table
+					.Where(predicate)
+					.GroupBy(x => x.RowID)
+					.Select(g => new MeasureCountRow { RowID = g.Key, Count = g.Count() });
+			}
+
+			IQueryable<MeasureCountRow> BuildCaptured(int id)
+			{
+				return Build(x => x.ColumnID == id);
+			}
+
+			IQueryable<MeasureCountRow> BuildConstant(int id)
+			{
+				var p = Expression.Parameter(typeof(Measure), "x");
+
+				return Build(Expression.Lambda<Func<Measure, bool>>(
+					Expression.Equal(
+						Expression.Property(p, nameof(Measure.ColumnID)),
+						Expression.Constant(id)),
+					p));
+			}
+
+			var ids = Enumerable
+				.Range(1, 17)
+				.ToArray();
+
+			// control: the same number of captured values shares one query
+			foreach (var id in ids)
+				_ = BuildCaptured(id)
+					.ToList();
+
+			var query     = BuildCaptured(ids[0]);
+			var missCount = query.GetCacheMissCount();
+
+			foreach (var id in ids)
+				_ = BuildCaptured(id)
+					.ToList();
+
+			(query.GetCacheMissCount() - missCount)
+				.ShouldBe(0, "captured values");
+
+			foreach (var id in ids)
+				_ = BuildConstant(id)
+					.ToList();
+
+			missCount = query.GetCacheMissCount();
+
+			foreach (var id in ids)
+				_ = BuildConstant(id)
+					.ToList();
+
+			(query.GetCacheMissCount() - missCount)
+				.ShouldBe(0, "constant values");
 		}
 
 		[Sql.Extension("{field} IN (select * from {values})", IsPredicate = true, BuilderType = typeof(InExtExpressionItemBuilder), ServerSideOnly = true)]

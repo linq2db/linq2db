@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -387,6 +389,95 @@ namespace Tests.Linq
 			FSharp.MappedPropertiesTest.InsertAndSelectRecord(db);
 		}
 
+		[ActiveIssue(6846, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "to type 'System.Linq.Expressions.LambdaExpression'",
+			Details = "Selecting an entity whose calculated column holds a nested lambda fails with an InvalidCastException. Measured on every provider family the test runs on, direct and remote.")]
+		// YDB and ClickHouse: both refuse a correlated count in the projection, as CountTests.SubQuery4 declares.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6846")]
+		public void NestedLambdaInCalculatedColumnOfEntity([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			FSharp.MappedPropertiesTest
+				.CalculatedColumnWithNestedLambda(db)
+				.ShouldBe(["1:2", "2:0"]);
+		}
+
+		[ActiveIssue(6846, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "to type 'System.Linq.Expressions.LambdaExpression'",
+			Details = "An association query that calls an expression method holding a nested lambda fails with an InvalidCastException. Measured on every provider family the test runs on, direct and remote.")]
+		// YDB and ClickHouse: both refuse a correlated count in the projection, as CountTests.Count3 declares.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6846")]
+		public void NestedLambdaInExpressionMethodOfAssociationQuery([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Parent
+				.Select(p => Tuple.Create(p.ParentID, Child.Count(c => c.ParentID == p.ParentID)));
+
+			AreEqual(
+				expected,
+				FSharp.MappedPropertiesTest.AssociationQueryUsingExpressionMethod(db));
+		}
+
+		[ActiveIssue(6846, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "to type 'System.Linq.Expressions.LambdaExpression'",
+			Details = "An association query over a captured query that holds a nested lambda fails with an InvalidCastException. Measured on every provider family the test runs on, direct and remote.")]
+		// YDB and ClickHouse: both refuse a correlated count in the projection, as CountTests.Count3 declares.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6846")]
+		public void NestedLambdaInCapturedQueryOfAssociationQuery([DataSources(TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		{
+			var captured = new FSharp.MappedPropertiesTest.CapturedChildren();
+
+			using var db = GetDataContext(context, FSharp.MappedPropertiesTest.CapturedQueryAssociationSchema(captured));
+
+			captured.Capture(db);
+
+			var expected = Parent
+				.Select(p => Tuple.Create(
+					p.ParentID,
+					Child.Count(c => c.ParentID == p.ParentID && Child.Any(x => x.ParentID == c.ParentID && x.ChildID > 20))));
+
+			AreEqual(
+				expected,
+				FSharp.MappedPropertiesTest.AssociationQueryUsingCapturedQuery(db));
+		}
+
+		[ActiveIssue(6846, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "to type 'System.Linq.Expressions.LambdaExpression'",
+			Details = "A query filter that calls an expression method holding a nested lambda fails with an InvalidCastException. Measured on every provider family the test runs on, direct and remote.")]
+		// YDB: refuses a correlated EXISTS, as AllAnyTests.Any12 declares.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6846")]
+		public void NestedLambdaInExpressionMethodOfQueryFilter([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context, FSharp.MappedPropertiesTest.ExpressionMethodQueryFilterSchema());
+
+			var expected = Parent
+				.Where(p => Child.Any(c => c.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			AreEqual(
+				expected,
+				FSharp.MappedPropertiesTest.LoadFilteredParentIds(db));
+		}
+
+		[ActiveIssue(6846, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "to type 'System.Linq.Expressions.LambdaExpression'",
+			Details = "A query filter over a captured query that holds a nested lambda fails with an InvalidCastException. Measured on every provider family the test runs on, direct and remote.")]
+		// YDB: refuses a correlated EXISTS, as AllAnyTests.Any12 declares.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6846")]
+		public void NestedLambdaInCapturedQueryOfQueryFilter([DataSources(TestProvName.AllYdb)] string context)
+		{
+			var captured = new FSharp.MappedPropertiesTest.CapturedChildren();
+
+			using var db = GetDataContext(context, FSharp.MappedPropertiesTest.CapturedQueryFilterSchema(captured));
+
+			captured.Capture(db);
+
+			var expected = Parent
+				.Where(p => Child.Any(c => c.ParentID == p.ParentID && c.ChildID > 20))
+				.Select(p => p.ParentID);
+
+			AreEqual(
+				expected,
+				FSharp.MappedPropertiesTest.LoadFilteredParentIds(db));
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3357")]
 		public void ConcatTupleProjection([DataSources] string context)
 		{
@@ -436,11 +527,35 @@ namespace Tests.Linq
 			FSharp.RecordSetterTest.InsertRecordFromSetterLambda(db);
 		}
 
+		// Declared on the values: NUnit renders the assertion's own text as an empty "Assert.That(, )".
+		[ActiveIssue(6845, ErrorMessage = "Expected: \"i1\"{0}But was:  \"i2\"",
+			Details = "Column A is stored with the value meant for column B. Measured on every provider family, direct and remote. The later assertions on B and C were not reached.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6845")]
+		public void InsertSetterWithFieldsDifferingOnlyInCase([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.RecordSetterTest.InsertSetterWithFieldsDifferingOnlyInCase(db);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4132")]
 		public void UpdateRecordCopyWithPredicate([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			FSharp.RecordSetterTest.UpdateRecordCopyWithPredicate(db);
+		}
+
+		[ActiveIssue(6838, ErrorTypeName = "System.NotSupportedException", ErrorMessage = "Specified method is not supported.",
+			Details = "A setter that copies a record held in a member of its parameter fails with a NotSupportedException. Measured on every provider family the test runs on, direct and remote.")]
+		// ClickHouse, SqlCe and YDB: UpdateFromTests.UpdateFromJoinWithMaxSubquery, the same Update(target, setter) over a
+		// joined query, excludes the first two and declares a correlated subquery refusal for YDB.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6838")]
+		public void UpdateCopiesRecordHeldInMemberOfParameter([DataSources(TestProvName.AllClickHouse, ProviderName.SqlCe, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			FSharp.RecordSetterTest
+				.UpdateCopiesRecordHeldInMember(db)
+				.ShouldBe(["1:10:ten", "2:20:twenty", "3:99:third"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5598")]
@@ -667,6 +782,30 @@ namespace Tests.Linq
 			FSharp.OptionQueryTests
 				.ValueComparedToColumn(db)
 				.ShouldBe([4]);
+		}
+
+		[ActiveIssue(6837, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.{0}CustomerId->Equal->Some(",
+			Details = "An option column compared with Some of another column in a join key is not translated. Measured on every provider family, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6837")]
+		public void OptionColumnEqualsSomeOfColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			FSharp.OptionQueryTests
+				.SomeColumnInJoinKey(db)
+				.ShouldBe(["1-10", "3-20"]);
+		}
+
+		[ActiveIssue(6837, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'FSharpOption<int>.Some({0})' could not be converted to SQL.",
+			Details = "An option column compared with Some of another column in a where predicate is not translated. Measured on every provider family, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6837")]
+		public void OptionColumnEqualsSomeOfColumnInWhere([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			FSharp.OptionQueryTests
+				.SomeColumnInWhere(db)
+				.ShouldBe(["1-10", "3-20"]);
 		}
 
 		[Test(Description = "F# option .Value in a projection translates to the underlying column")]

@@ -5346,6 +5346,42 @@ namespace Tests.Linq
 			}
 		}
 
+		[ActiveIssue(6903, Configuration = TestProvName.AllFirebird3Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[({1})]{2}but was",
+			Details = "Returns duplicate rows: 10 instead of 4 for Except, 7 instead of 2 for Intersect. Measured on Firebird 3 and 5, direct and remote; Firebird 4 is not measured.")]
+		// Firebird 3+ is the provider of the report: it emulates EXCEPT and INTERSECT.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6903")]
+		public void EmulatedExceptWithLoadWithCollectionReturnsDistinctRows(
+			[IncludeDataSources(true, TestProvName.AllFirebird3Plus)] string context,
+			[Values] bool intersect)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var first  = db.Child.Select(c => new { P = c.Parent!, K = c.ParentID % 2 });
+			var second = db.Child
+				.Where(c => c.ParentID > 5)
+				.Select(c => new { P = c.Parent!, K = c.ParentID % 2 });
+
+			var query = intersect
+				? first.Intersect(second)
+				: first.Except(second);
+
+			var result = query
+				.LoadWith(x => x.P.Children)
+				.ToList();
+
+			var expected = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Where(id => intersect ? id > 5 : id <= 5)
+				.OrderBy(id => id)
+				.Select(id => (id, id % 2, string.Join(",", Child.Where(c => c.ParentID == id).Select(c => c.ChildID).OrderBy(i => i))));
+
+			result
+				.Select(r => (r.P.ParentID, r.K, string.Join(",", r.P.Children.Select(c => c.ChildID).OrderBy(i => i))))
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
+
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
@@ -5493,6 +5529,418 @@ namespace Tests.Linq
 					}
 				}
 			}
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, PostgreSQL 17 and SQL Server 2022, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedCollectionReadsNullableValueOfUpperLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID && p.Value1.HasValue && g.GrandChildID % 10 <= p.Value1.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Kids = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == c.ChildID && p.Value1.HasValue && g.GrandChildID % 10 <= p.Value1.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, PostgreSQL 17 and SQL Server 2022, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedCollectionReadsNullableDistinctValueOfUpperLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Select(p => new { p.ParentID, V = p.Value1 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.V.HasValue && g.GrandChildID % 10 <= x.V.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, V = p.Value1 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.V.HasValue && g.GrandChildID % 10 <= x.V.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		[Table]
+		sealed class NullableDateParent
+		{
+			[PrimaryKey] public int       ID             { get; set; }
+			[Column]     public DateTime? DateTimeValue2 { get; set; }
+
+			// ID is a ParentID with children and grandchildren; the month, and the day after, keep a part of them for 3 and 4
+			public static readonly NullableDateParent[] Data =
+			[
+				new() { ID = 1, DateTimeValue2 = new DateTime(2024, 1, 1) },
+				new() { ID = 2, DateTimeValue2 = null                     },
+				new() { ID = 3, DateTimeValue2 = new DateTime(2024, 2, 1) },
+				new() { ID = 4, DateTimeValue2 = new DateTime(2024, 3, 2) },
+			];
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, PostgreSQL 17 and SQL Server 2022, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedCollectionReadsMemberOfNullableValueOfUpperLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+			using var dates = db.CreateLocalTable(NullableDateParent.Data);
+
+			var result = dates
+				.Select(t => new { t.ID, D = t.DateTimeValue2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.D.HasValue && g.GrandChildID % 10 <= x.D.Value.Month)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ID)
+				.ToList();
+
+			var expected = NullableDateParent.Data
+				.Select(t => new { t.ID, D = t.DateTimeValue2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ID,
+					Kids = Child
+						.Where(c => c.ParentID == x.ID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.D.HasValue && g.GrandChildID % 10 <= x.D.Value.Month)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, PostgreSQL 17 and SQL Server 2022, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedCollectionReadsMemberOfComputedNullableValueOfUpperLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+			using var dates = db.CreateLocalTable(NullableDateParent.Data);
+
+			var result = dates
+				.Select(t => new { t.ID, D = t.DateTimeValue2 == null? (DateTime?)null : t.DateTimeValue2.Value.AddDays(1) })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.D.HasValue && g.GrandChildID % 10 <= x.D.Value.Day)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ID)
+				.ToList();
+
+			var expected = NullableDateParent.Data
+				.Select(t => new { t.ID, D = t.DateTimeValue2 == null? (DateTime?)null : t.DateTimeValue2.Value.AddDays(1) })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ID,
+					Kids = Child
+						.Where(c => c.ParentID == x.ID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == c.ChildID && x.D.HasValue && g.GrandChildID % 10 <= x.D.Value.Day)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, direct and remote. A declared refusal on SQLite turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void ThirdLevelCollectionReadsNullableDistinctValueOfSecondLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			AssertThirdLevelCollectionReadsNullableDistinctValue(context, strategy);
+		}
+
+		// SQLite.MS, PostgreSQL 17 and SQL Server 2022 are the providers the report measured.
+		[ActiveIssue(6904, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, direct and remote. A declared refusal on SQLite turns this red too.")]
+		[ActiveIssue(6904, Configurations = [TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022], ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Placeholder belongs to different context.",
+			Details = "The query throws instead of returning the rows. Measured on PostgreSQL 17 and SQL Server 2022, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void ThirdLevelCteUnionCollectionReadsNullableDistinctValueOfSecondLevel(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			AssertThirdLevelCollectionReadsNullableDistinctValue(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		void AssertThirdLevelCollectionReadsNullableDistinctValue(string context, EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var result = db.Parent
+				.Select(p => new { p.ParentID })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new { c.ChildID, W = c.ChildID % 3 == 0 ? (int?)null : c.ChildID % 10 })
+						.Distinct()
+						.Select(k => new
+						{
+							k.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == k.ChildID && k.W.HasValue && g.GrandChildID % 10 <= k.W.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Select(p => new { p.ParentID })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new { c.ChildID, W = c.ChildID % 3 == 0 ? (int?)null : c.ChildID % 10 })
+						.Distinct()
+						.Select(k => new
+						{
+							k.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == k.ChildID && k.W.HasValue && g.GrandChildID % 10 <= k.W.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		// SQLite.MS is the provider of the report, PostgreSQL 17 and SQL Server 2022 are the controls.
+		[ActiveIssue(6904, Configuration = ProviderName.SQLiteMS, SkipForLinqService = true, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Table '[Parent{0}]' not found",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, direct.")]
+		[ActiveIssue(6904, Configuration = ProviderName.SQLiteMS, SkipForNonLinqService = true, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Unknown object '[Parent{0}]'",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedOrderByNullableValueOfUpperLevelWithTake(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			AssertNestedOrderByNullableValueWithTake(context, strategy);
+		}
+
+		// SQLite.MS is the provider of the report, PostgreSQL 17 and SQL Server 2022 are the controls.
+		[ActiveIssue(6904, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Placeholder belongs to different context.",
+			Details = "The query throws instead of returning the rows. Measured on SQLite.MS, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6904")]
+		public void NestedCteUnionOrderByNullableValueOfUpperLevelWithTake(
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.PostgreSQL17, TestProvName.AllSqlServer2022)] string context)
+		{
+			AssertNestedOrderByNullableValueWithTake(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		void AssertNestedOrderByNullableValueWithTake(string context, EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var result = db.Parent
+				.Where(p => p.Value1 != null)
+				.Select(p => new { p.ParentID, V = p.Value1 * 2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.OrderBy(g => g.GrandChildID * x.V!.Value)
+								.Take(2)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.Value1 != null)
+				.Select(p => new { p.ParentID, V = p.Value1 * 2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.OrderBy(g => g.GrandChildID * x.V!.Value)
+								.Take(2)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
 		static void AssertWindowKeyed(

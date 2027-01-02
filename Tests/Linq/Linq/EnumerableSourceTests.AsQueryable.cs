@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -909,5 +911,130 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		sealed class ConvertedClientRow
+		{
+			public int       Id   { get; set; }
+			public string    Code { get; set; } = null!;
+			public List<int> Tags { get; set; } = null!;
+
+			public static readonly ConvertedClientRow[] Data =
+			[
+				new() { Id = 1, Code = "a", Tags = [1, 2] },
+			];
+		}
+
+		static MappingSchema ConvertedClientRowSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ConvertedClientRow>()
+					.Property(x => x.Id)
+						.IsPrimaryKey()
+					.Property(x => x.Code)
+						.HasDataType(DataType.NVarChar)
+						.HasLength(20)
+						.HasConversion(v => "#" + v, v => v.Substring(1))
+					.Property(x => x.Tags)
+						.HasDataType(DataType.NVarChar)
+						.HasLength(50)
+						.HasConversion(v => string.Join(";", v), v => v.Split(new[] { ';' }).Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToList())
+				.Build();
+
+			return ms;
+		}
+
+		// Native Access is left out: it refuses a client collection without a table (https://github.com/linq2db/linq2db/issues/6740)
+		[ActiveIssue(6783,
+			Configurations =
+			[
+				TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllSqlCe,
+				TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllOracle,
+				TestProvName.AllFirebird, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllInformix,
+				TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb,
+			],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "code read from the client collection",
+			Details = "The projection returns #a instead of a. Measured on SQLite, DuckDB, Access.LibRed.Accdb, SQL CE, PostgreSQL 9.2 to 9.5, 18 and 19, SQL Server 2017, 2022 and 2025, MySQL 5.7 and 8, MariaDB 11, Oracle 11 to 23 (managed), Firebird 2.5, 3 and 5, Sybase (managed), DB2, Informix (DB2 client), SAP HANA (native client), ClickHouse and YDB; the other versions and clients were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6783")]
+		public void ClientCollectionProjectionAppliesColumnValueConverter([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db    = GetDataContext(context, ConvertedClientRowSchema());
+			using var table = db.CreateLocalTable(ConvertedClientRow.Data);
+
+			// control: the same row read from a table
+			table
+				.Select(x => x.Code)
+				.Single()
+				.ShouldBe("a");
+
+			ConvertedClientRow.Data
+				.AsQueryable(db)
+				.Select(x => x.Code)
+				.Single()
+				.ShouldBe("a", "code read from the client collection");
+		}
+
+		// Native Access is left out: it refuses a client collection without a table (https://github.com/linq2db/linq2db/issues/6740)
+		[ActiveIssue(6783,
+			Configurations =
+			[
+				TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllSqlCe,
+				TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllOracle,
+				TestProvName.AllFirebird, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllInformix,
+				TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb,
+			],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "rows of the filtered client collection",
+			Details = "The filter finds no rows instead of one. Measured on SQLite, DuckDB, Access.LibRed.Accdb, SQL CE, PostgreSQL 9.2 to 9.5, 18 and 19, SQL Server 2017, 2022 and 2025, MySQL 5.7 and 8, MariaDB 11, Oracle 11 to 23 (managed), Firebird 2.5, 3 and 5, Sybase (managed), DB2, Informix (DB2 client), SAP HANA (native client), ClickHouse and YDB; the other versions and clients were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6783")]
+		public void ClientCollectionFilterAppliesColumnValueConverter([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db    = GetDataContext(context, ConvertedClientRowSchema());
+			using var table = db.CreateLocalTable(ConvertedClientRow.Data);
+
+			// control: the same row read from a table
+			table
+				.Where(x => x.Code == "a")
+				.Select(x => x.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			ConvertedClientRow.Data
+				.AsQueryable(db)
+				.Where(x => x.Code == "a")
+				.Select(x => x.Id)
+				.ToArray()
+				.ShouldBe([1], "rows of the filtered client collection");
+		}
+
+		// Native Access is left out: it refuses a client collection without a table (https://github.com/linq2db/linq2db/issues/6740)
+		[ActiveIssue(6783,
+			Configurations =
+			[
+				TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllSqlCe,
+				TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllOracle,
+				TestProvName.AllFirebird, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllInformix,
+				TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb,
+			],
+			ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Cannot convert value '1;2: System.String' to type 'System.Collections.Generic.List`1[[System.Int32",
+			Details = "The projection throws instead of returning the list. Measured on SQLite, DuckDB, Access.LibRed.Accdb, SQL CE, PostgreSQL 9.2 to 9.5, 18 and 19, SQL Server 2017, 2022 and 2025, MySQL 5.7 and 8, MariaDB 11, Oracle 11 to 23 (managed), Firebird 2.5, 3 and 5, Sybase (managed), DB2, Informix (DB2 client), SAP HANA (native client), ClickHouse and YDB; the other versions and clients were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6783")]
+		public void ClientCollectionListProjectionAppliesColumnValueConverter([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db    = GetDataContext(context, ConvertedClientRowSchema());
+			using var table = db.CreateLocalTable(ConvertedClientRow.Data);
+
+			// control: the same row read from a table
+			table
+				.Select(x => x.Tags)
+				.Single()
+				.ShouldBe(new[] { 1, 2 });
+
+			ConvertedClientRow.Data
+				.AsQueryable(db)
+				.Select(x => x.Tags)
+				.Single()
+				.ShouldBe(new[] { 1, 2 });
+		}
 	}
 }

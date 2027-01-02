@@ -352,6 +352,118 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class RnOrder
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Amount { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(RnOrderLine.OrderId))]
+			public List<RnOrderLine> Lines { get; set; } = null!;
+
+			public static RnOrder[] Seed()
+			{
+				return Enumerable
+					.Range(1, 10)
+					.Select(i => new RnOrder { Id = i, Amount = i * 10 })
+					.ToArray();
+			}
+		}
+
+		[Table]
+		sealed class RnOrderLine
+		{
+			[PrimaryKey] public int Id      { get; set; }
+			[Column]     public int OrderId { get; set; }
+			[Column]     public int Qty     { get; set; }
+			[Column]     public int Price   { get; set; }
+
+			// two lines per order, Qty * Price adds up to OrderId * 10
+			public static RnOrderLine[] Seed()
+			{
+				return Enumerable
+					.Range(1, 10)
+					.SelectMany(i => new[]
+					{
+						new RnOrderLine { Id = i * 2 - 1, OrderId = i, Qty = i, Price = 4 },
+						new RnOrderLine { Id = i * 2,     OrderId = i, Qty = i, Price = 6 },
+					})
+					.ToArray();
+			}
+		}
+
+		// SQL Server 2005/2008 and Oracle 11 are the dialects the issue reports; SQLite is its unaffected control.
+		[ActiveIssue(6721, Configurations = [TestProvName.AllOracle11, TestProvName.AllSqlServer2008Minus], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[8, 7, 6, 5]{1}but was{2}order key not selected",
+			Details = "The page has the right rows in the order 5, 6, 7, 8. Measured on Oracle 11 (managed client); the other clients were not run. SQL Server 2005 and 2008 are reported by the issue and not measured here")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6721")]
+		public void PagingKeepsOrderByKeyNotInProjection([IncludeDataSources(true, TestProvName.AllSqlServer2008Minus, TestProvName.AllOracle11, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var orders = db.CreateLocalTable(RnOrder.Seed());
+
+			var withKey = orders
+				.OrderByDescending(o => o.Amount)
+				.ThenBy(o => o.Id)
+				.Skip(2)
+				.Take(4)
+				.Select(o => new { o.Id, o.Amount })
+				.ToList();
+
+			withKey
+				.Select(o => o.Id)
+				.ShouldBe(new[] { 8, 7, 6, 5 });
+
+			var ids = orders
+				.OrderByDescending(o => o.Amount)
+				.ThenBy(o => o.Id)
+				.Skip(2)
+				.Take(4)
+				.Select(o => o.Id)
+				.ToList();
+
+			ids.ShouldBe(new[] { 8, 7, 6, 5 }, ignoreOrder: false, customMessage: "order key not selected");
+		}
+
+		// SQL Server 2005/2008 and Oracle 11 are the dialects the issue reports; SQLite is its unaffected control.
+		[ActiveIssue(6721, Configurations = [TestProvName.AllOracle11, TestProvName.AllSqlServer2008Minus], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[8, 7, 6, 5]{1}but was",
+			Details = "The page has the right rows in the order 5, 6, 7, 8. Measured on Oracle 11 (managed client); the other clients were not run. SQL Server 2005 and 2008 are reported by the issue and not measured here")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6721")]
+		public void PagingKeepsOrderByExpressionNotInProjection([IncludeDataSources(true, TestProvName.AllSqlServer2008Minus, TestProvName.AllOracle11, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var orders = db.CreateLocalTable(RnOrder.Seed());
+			using var lines  = db.CreateLocalTable(RnOrderLine.Seed());
+
+			var ids = orders
+				.OrderByDescending(o => o.Lines.Sum(l => l.Qty * l.Price))
+				.ThenBy(o => o.Id)
+				.Skip(2)
+				.Take(4)
+				.Select(o => o.Id)
+				.ToList();
+
+			ids.ShouldBe(new[] { 8, 7, 6, 5 });
+		}
+
+		// Oracle 11 is the dialect the issue reports for Take without Skip; SQLite is its unaffected control.
+		[ActiveIssue(6721, Configuration = TestProvName.AllOracle11, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[10, 9, 8, 7]{1}but was",
+			Details = "The right rows are returned in the order 7, 8, 9, 10. Measured on Oracle 11 (managed client); the other clients were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6721")]
+		public void TakeKeepsOrderByKeyNotInProjection([IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var orders = db.CreateLocalTable(RnOrder.Seed());
+
+			var ids = orders
+				.OrderByDescending(o => o.Amount)
+				.ThenBy(o => o.Id)
+				.Take(4)
+				.Select(o => o.Id)
+				.ToList();
+
+			ids.ShouldBe(new[] { 10, 9, 8, 7 });
+		}
+
 		[Test]
 		public void SkipTake2([DataSources] string context, [Values] bool withParameters)
 		{

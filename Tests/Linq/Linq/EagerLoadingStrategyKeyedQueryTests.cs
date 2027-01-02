@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.DataProvider.Oracle;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
@@ -2685,6 +2686,195 @@ namespace Tests.Linq
 		static string FormatParent(int id, string children)
 		{
 			return id.ToString(CultureInfo.InvariantCulture) + "=" + children;
+		}
+
+		// The nested select reads a column of the child row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6592")]
+		public void KeyedQuery_NestedSelectInChildProjectionReturnsValue(
+			[DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => new { c.ChildID, Next = db.Select(() => c.ChildID + 1) })
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (c.ChildID, Next: c.ChildID + 1))
+						.OrderBy(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children
+					.Select(c => (c.ChildID, c.Next))
+					.OrderBy(c => c.ChildID)
+					.ShouldBe(expected[i].Children);
+			}
+		}
+
+		public enum ConvKeyKind
+		{
+			First,
+			Second,
+			Third,
+		}
+
+		[Table]
+		sealed class ConvKeyOwner
+		{
+			[PrimaryKey] public int         Id   { get; set; }
+			[Column]     public ConvKeyKind Kind { get; set; }
+			[Column]     public short       Code { get; set; }
+
+			public static readonly ConvKeyOwner[] Data =
+			[
+				new() { Id = 1, Kind = ConvKeyKind.First,  Code = 10 },
+				new() { Id = 2, Kind = ConvKeyKind.Second, Code = 20 },
+				new() { Id = 3, Kind = ConvKeyKind.Third,  Code = 30 },
+			];
+		}
+
+		[Table]
+		sealed class ConvKeyItem
+		{
+			[PrimaryKey] public int         Id              { get; set; }
+			[Column]     public int         OwnerId         { get; set; }
+			[Column]     public int?        NullableOwnerId { get; set; }
+			[Column]     public long        LongOwnerId     { get; set; }
+			[Column]     public ConvKeyKind Kind            { get; set; }
+			[Column]     public short       Code            { get; set; }
+
+			// owner 1 has one item, owner 2 two, owner 3 none
+			public static readonly ConvKeyItem[] Data =
+			[
+				new() { Id = 10, OwnerId = 1, NullableOwnerId = 1, LongOwnerId = 1, Kind = ConvKeyKind.First,  Code = 10 },
+				new() { Id = 20, OwnerId = 2, NullableOwnerId = 2, LongOwnerId = 2, Kind = ConvKeyKind.Second, Code = 20 },
+				new() { Id = 21, OwnerId = 2, NullableOwnerId = 2, LongOwnerId = 2, Kind = ConvKeyKind.Second, Code = 20 },
+			];
+		}
+
+		public enum ConvertedKey
+		{
+			// not converted: the control from the report, in KeyedLoadWithPlainParentKey
+			Int,
+			NullableInt,
+			Long,
+			Enum,
+			Short,
+		}
+
+		[ActiveIssue(6844, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain{0}\"ConvKeyOwner\"{1}but",
+			Details = "The child query joins the parent table again. Measured on SQLite.MS, SQLite.Classic and Oracle 11-23 Managed; not measured: SQLite with MiniProfiler, Oracle Native and Devart. A remote run checks the rows only and passes. A documentation-only resolution leaves this red.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6844")]
+		// Building the strategy is provider independent: SQLite needs no server, Oracle is where the report saw a failure.
+		public void KeyedLoadWithConvertedParentKey(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle)] string context,
+			[Values(ConvertedKey.NullableInt, ConvertedKey.Long, ConvertedKey.Enum, ConvertedKey.Short)] ConvertedKey key)
+		{
+			AssertKeyedLoadWithParentKey(context, key);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6844")]
+		// The control of KeyedLoadWithConvertedParentKey, on the same providers.
+		public void KeyedLoadWithPlainParentKey(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle)] string context)
+		{
+			AssertKeyedLoadWithParentKey(context, ConvertedKey.Int);
+		}
+
+		void AssertKeyedLoadWithParentKey(string context, ConvertedKey key)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context);
+
+			if (!context.IsRemote())
+				db.AddInterceptor(collector);
+
+			using var owners = db.CreateLocalTable(ConvKeyOwner.Data);
+			using var items  = db.CreateLocalTable(ConvKeyItem.Data);
+
+			collector.Commands.Clear();
+
+			var query = key switch
+			{
+				ConvertedKey.Int         => owners.Select(p => new { p.Id, Items = items.Where(c => c.OwnerId         == p.Id).ToList()   }),
+				ConvertedKey.NullableInt => owners.Select(p => new { p.Id, Items = items.Where(c => c.NullableOwnerId == p.Id).ToList()   }),
+				ConvertedKey.Long        => owners.Select(p => new { p.Id, Items = items.Where(c => c.LongOwnerId     == p.Id).ToList()   }),
+				ConvertedKey.Enum        => owners.Select(p => new { p.Id, Items = items.Where(c => c.Kind            == p.Kind).ToList() }),
+				ConvertedKey.Short       => owners.Select(p => new { p.Id, Items = items.Where(c => c.Code            == p.Code).ToList() }),
+				_                        => throw new InvalidOperationException(),
+			};
+
+			var result = query
+				.WithKeyedLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Items.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3="]);
+
+			if (!context.IsRemote())
+			{
+				// the keyed child query filters by the keys already read and does not join the parent table
+				var childSql = collector.Commands.Single(sql => sql.Contains(nameof(ConvKeyItem), StringComparison.OrdinalIgnoreCase));
+
+				childSql.ShouldNotContain(nameof(ConvKeyOwner), Case.Insensitive);
+			}
+		}
+
+		[ActiveIssue(6844, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "FOR UPDATE is only supported on the outermost SELECT",
+			Details = "The load throws instead of returning the rows. Measured on Oracle 11-23 Managed; Oracle Native and Devart are not measured. A documentation-only resolution leaves this red.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6844")]
+		// FOR UPDATE with this failure is reported on Oracle. Direct connection only: the test opens a transaction, which IDataContext does not have.
+		public void KeyedLoadWithConvertedParentKeyForUpdate([IncludeDataSources(TestProvName.AllOracle)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var owners = db.CreateLocalTable(ConvKeyOwner.Data);
+			using var items  = db.CreateLocalTable(ConvKeyItem.Data);
+
+			using var transaction = db.BeginTransaction();
+
+			var result = owners
+				.AsQueryable()
+				.AsOracle()
+				.ForUpdateHint()
+				.Select(p => new
+				{
+					p.Id,
+					Items = items
+						.Where(c => c.NullableOwnerId == p.Id)
+						.ToList(),
+				})
+				.WithKeyedLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Items.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3="]);
 		}
 
 		// The issue shape: a second Select over the child projection, with a nested collection keyed by a computed member.

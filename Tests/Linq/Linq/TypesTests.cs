@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Linq;
+using System.Data.SqlTypes;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Async;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Mapping;
 
@@ -362,6 +365,37 @@ namespace Tests.Linq
 			var bound = new DateTime(1700, 1, 1);
 
 			t.Count(r => r.Value.Date > bound).ShouldBe(1);
+		}
+
+		[Table]
+		sealed class SqlDateTimeRow
+		{
+			[Column, PrimaryKey]                                  public int         Id       { get; set; }
+			[Column("FromDate", DataType = DataType.DateTime)]    public SqlDateTime FromDate { get; set; }
+			[Column("ToDate"  , DataType = DataType.DateTime)]    public SqlDateTime ToDate   { get; set; }
+		}
+
+		// SqlDateTime columns as the reporter maps them, on SQL Server, the reported database.
+		[ActiveIssue(5560, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.{0}.FromDate.Value.Date",
+			Details = "The filter over SqlDateTime.Value.Date is refused. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; the other versions, Azure, System.Data.SqlClient and the returned row were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5560")]
+		public async Task SqlDateTimeValueDateEqualsParameter([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new SqlDateTimeRow { Id = 1, FromDate = new DateTime(2024, 3, 10,  8, 15, 0), ToDate = new DateTime(2024, 3, 12,  8, 15, 0) },
+				new SqlDateTimeRow { Id = 2, FromDate = new DateTime(2024, 3, 11, 17, 45, 0), ToDate = new DateTime(2024, 3, 13, 17, 45, 0) },
+			});
+
+			var fromDate = new DateTime(2024, 3, 11, 11, 45, 0);
+
+			var row = await t
+				.Where(x => x.FromDate.Value.Date.Equals(fromDate.Date))
+				.FirstOrDefaultAsync();
+
+			row.ShouldNotBeNull();
+			row.Id.ShouldBe(2);
 		}
 
 		[Test]

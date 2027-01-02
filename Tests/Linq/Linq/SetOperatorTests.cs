@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 using LinqToDB.Tools.Comparers;
 
@@ -529,6 +530,479 @@ namespace Tests.Linq
 			sql.ShouldContain("ORDER");
 
 			except.ToArray();
+		}
+
+		[Table]
+		sealed class OrderedTakeRow
+		{
+			[Column, PrimaryKey] public int Id  { get; set; }
+			[Column]             public int Grp { get; set; }
+
+			public static readonly OrderedTakeRow[] Data =
+			{
+				new() { Id = 1, Grp = 30 },
+				new() { Id = 2, Grp = 10 },
+				new() { Id = 3, Grp = 20 },
+				new() { Id = 4, Grp = 30 },
+				new() { Id = 5, Grp = 20 },
+				new() { Id = 6, Grp = 30 },
+			};
+		}
+
+		[ActiveIssue(6751, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }, { Id = 1, Grp = 1 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on every local provider. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderInSetOperation([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Id)
+				.Select(x => new { x.Id, x.Grp })
+				.AsSubQuery()
+				.Take(2)
+				.Union(table
+					.Where(x => x.Id == 1)
+					.Select(x => new { x.Id, Grp = x.Id }));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }, new { Id = 1, Grp = 1 }], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6751, Configurations = [TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }, { Id = 1, Grp = 1 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and Sybase.Managed; the other SQL Server versions and clients and the native Sybase client are untested. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderInConcat([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Id)
+				.Select(x => new { x.Id, x.Grp })
+				.AsSubQuery()
+				.Take(2)
+				.Concat(table
+					.Where(x => x.Id == 1)
+					.Select(x => new { x.Id, Grp = x.Id }));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }, new { Id = 1, Grp = 1 }], ignoreOrder: true);
+		}
+
+		// Sybase ASE does not accept ORDER BY in a derived table (the issue).
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6751, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on Access.LibRed.Accdb, ClickHouse, DB2, DuckDB, Informix.DB2, MariaDB 11, MySQL 8 (MySqlConnector), Oracle 11-23 (Managed), PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SAP HANA (native), SQLite and SQL Server 2017, 2022 and 2025 (MS client); the other versions and clients of these families are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderInExcept([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Id)
+				.Select(x => new { x.Id, x.Grp })
+				.AsSubQuery()
+				.Take(2)
+				.Except(table
+					.Where(x => x.Id == 1)
+					.Select(x => new { x.Id, Grp = x.Id }));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }], ignoreOrder: true);
+		}
+
+		// Sybase ASE does not accept ORDER BY in a derived table (the issue).
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6751, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on Access.LibRed.Accdb, ClickHouse, DB2, DuckDB, Informix.DB2, MariaDB 11, MySQL 8 (MySqlConnector), Oracle 11-23 (Managed), PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SAP HANA (native), SQLite and SQL Server 2017, 2022 and 2025 (MS client); the other versions and clients of these families are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderInIntersect([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Id)
+				.Select(x => new { x.Id, x.Grp })
+				.AsSubQuery()
+				.Take(2)
+				.Intersect(table
+					.Where(x => x.Id > 1)
+					.Select(x => new { x.Id, x.Grp }));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6751, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }, { Id = 1, Grp = 1 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on every local provider. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderAsSecondOfUnion([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.Where(x => x.Id == 1)
+				.Select(x => new { x.Id, Grp = x.Id })
+				.Union(table
+					.OrderByDescending(x => x.Id)
+					.Select(x => new { x.Id, x.Grp })
+					.AsSubQuery()
+					.Take(2));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }, new { Id = 1, Grp = 1 }], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6751, Configurations = [TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Id = 6, Grp = 30 }, { Id = 5, Grp = 20 }, { Id = 1, Grp = 1 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and Sybase.Managed; the other SQL Server versions and clients and the native Sybase client are untested. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedSubqueryKeepsOrderAsSecondOfConcat([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.Where(x => x.Id == 1)
+				.Select(x => new { x.Id, Grp = x.Id })
+				.Concat(table
+					.OrderByDescending(x => x.Id)
+					.Select(x => new { x.Id, x.Grp })
+					.AsSubQuery()
+					.Take(2));
+
+			query
+				.ToList()
+				.ShouldBe([new { Id = 6, Grp = 30 }, new { Id = 5, Grp = 20 }, new { Id = 1, Grp = 1 }], ignoreOrder: true);
+		}
+
+		// Both directions, because without ORDER BY a database may pick the two expected groups of one direction by chance.
+		[ActiveIssue(6751, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[{ Key = 30, Count = 3 }, { Key = 20, Count = 2 }, { Key = 10, Count = 1 }]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on every local provider. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedGroupByKeepsOrderInSetOperation([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Grp)
+				.GroupBy(x => x.Grp)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.Take(2)
+				.Union(table
+					.OrderBy(x => x.Grp)
+					.GroupBy(x => x.Grp)
+					.Select(g => new { g.Key, Count = g.Count() })
+					.Take(2));
+
+			query
+				.ToList()
+				.ShouldBe([new { Key = 30, Count = 3 }, new { Key = 20, Count = 2 }, new { Key = 10, Count = 1 }], ignoreOrder: true);
+		}
+
+		// Both directions, because without ORDER BY a database may pick the two expected values of one direction by chance.
+		[ActiveIssue(6751, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[30, 20, 10]{1}but",
+			Details = "The limited query has no ORDER BY and returns other rows. Measured on every local provider. A refusal turns this red too: Sybase ASE does not accept ORDER BY in a derived table.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6751")]
+		public void TakeOverOrderedDistinctKeepsOrderInSetOperation([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(OrderedTakeRow.Data);
+
+			var query = table
+				.OrderByDescending(x => x.Grp)
+				.Select(x => x.Grp)
+				.Distinct()
+				.Take(2)
+				.Union(table
+					.OrderBy(x => x.Grp)
+					.Select(x => x.Grp)
+					.Distinct()
+					.Take(2));
+
+			query
+				.ToList()
+				.ShouldBe([30, 20, 10], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6935, ErrorMessage = "property Count equal to 151{0}But was:  144",
+			Details = "The parent excluded by the filter of the first part also loses the rows of the second part. Measured on every local provider. A refusal turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void SetOperationFilterReadingOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => p.ParentID > 1)
+					.Select(c => c.ChildID)
+					.Concat(db.Parent.Select(x => x.ParentID))
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6935, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range",
+			Details = "The query fails before it is sent to the database. Measured on every local provider. A refusal turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void SetOperationFilterReadingBothRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ChildID)
+					.Concat(db.Parent.Select(x => x.ParentID))
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6935, ErrorMessage = "property Count equal to 151{0}But was:  144",
+			Details = "The parent excluded by the filter of the first part also loses the rows of the second part. Measured on every local provider. A refusal turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void UnionFilterReadingOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => p.ParentID > 1)
+					.Select(c => c.ChildID)
+					.Union(db.Parent.Select(x => x.ParentID))
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllFirebirdLess4, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase)]
+		[ActiveIssue(6935, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range",
+			Details = "The query fails before it is sent to the database. Measured on every local provider of this list; Firebird 5 and SqlCe return the right rows, Firebird 4 is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void ExceptFilterReadingBothRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ChildID)
+					.Except(db.Child
+						.Where(x => x.ChildID > 30)
+						.Select(x => x.ChildID))
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllFirebirdLess4, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase)]
+		[ActiveIssue(6935, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range",
+			Details = "The query fails before it is sent to the database. Measured on every local provider of this list; Firebird 5 and SqlCe return the right rows, Firebird 4 is untested. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void IntersectFilterReadingBothRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ChildID)
+					.Intersect(db.Child
+						.Where(x => x.ChildID > 20)
+						.Select(x => x.ChildID))
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6935, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "property Count equal to 151{0}But was:  145",
+			Details = "The parent excluded by the filter of the first part gets one empty row instead of the rows of the second part. Measured on every local provider of this list; the other versions and clients of these families are untested. A refusal turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[ActiveIssue(6935, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "JOIN expression not supported",
+			Details = "The filter of the first part is in the ON clause of the LEFT JOIN, which Access rejects. Measured on Access ACE (OLE DB, ODBC); Jet is untested. A refusal by LINQ To DB turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[ActiveIssue(6935, Configuration = TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
+			Details = "The filter of the first part is in the ON clause of the LEFT JOIN, which YDB rejects. Measured on YDB. A refusal by LINQ To DB turns this red too, and is the expected answer of a database without APPLY / LATERAL.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6935")]
+		public void OuterApplySetOperationFilterReadingOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in db.Child
+					.Where(c => p.ParentID > 1)
+					.Select(c => c.ChildID)
+					.Concat(db.Parent.Select(x => x.ParentID))
+					.DefaultIfEmpty()
+				select new { p.ParentID, r };
+
+			AssertQuery(query);
+		}
+
+		[Table]
+		sealed class ClientMemberRow
+		{
+			[PrimaryKey]                             public int    Id    { get; set; }
+			[Column]                                 public int    Score { get; set; }
+			[Column(Length = 20, CanBeNull = false)] public string Name  { get; set; } = null!;
+
+			public static readonly ClientMemberRow[] Data =
+			{
+				new() { Id = 1, Score = 3, Name = "aa" },
+				new() { Id = 2, Score = 7, Name = "bb" },
+			};
+		}
+
+		static int Client(int value) => value;
+
+		static string ClientText(string value) => value;
+
+		static bool ClientAbove(int value, int limit) => value > limit;
+
+		// Sybase ASE fails every query of this shape for another reason: a BIT column cannot hold the NULL of the other part (the issue).
+		[ActiveIssue(6946, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorMessage = "{ Id = 1, F = False } <> { Id = 1, F = True }",
+			Details = "Score 3 is reported as greater than 5. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and YDB; the other versions and clients of these families are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "conversion error from string \"5\"",
+			Details = "The query fails on the literal. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Int32 type mapping: Boolean",
+			Details = "The query fails on the literal before it is sent to the database. Measured on all three ClickHouse clients.")]
+		[ActiveIssue(6946, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The server rejects the literal. Measured on Informix.DB2, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6946")]
+		public void ClientMemberLiteralInSetOperation([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ClientMemberRow.Data);
+
+			var query = table
+				.Select(r => new { r.Id, F = Client(r.Score) > 5 })
+				.Concat(table.Select(r => new { r.Id, F = false }));
+
+			AssertQuery(query);
+		}
+
+		// Sybase ASE fails every query of this shape for another reason: a BIT column cannot hold the NULL of the other part (the issue).
+		[ActiveIssue(6946, Configurations = [TestProvName.AllMySql, TestProvName.AllSQLite], ErrorMessage = "{ Id = 2, F = True } <> { Id = 2, F = False }",
+			Details = "The name \"bb\" is reported as different from \"bb\". Measured on MySQL 5.7 and 8 (MySqlConnector), MariaDB 11 and SQLite; the MySql.Data client and the MiniProfiler configurations of SQLite are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Cannot parse boolean value here: 'bb'",
+			Details = "The server rejects the literal. Measured on all three ClickHouse clients.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The server rejects the literal. Measured on DB2 LUW, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Could not convert string 'bb' to BOOL",
+			Details = "The database rejects the literal. Measured on DuckDB.")]
+		[ActiveIssue(6946, Configuration = ProviderName.Firebird25, ErrorMessage = "string right truncation",
+			Details = "The server rejects the literal. Measured on Firebird 2.5.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "conversion error from string \"bb\"",
+			Details = "The server rejects the literal. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6946, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The server rejects the literal. Measured on Informix.DB2, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01722",
+			Details = "The server rejects the literal. Measured on Oracle 11, 12, 18, 19, 21 and 23 (Managed); the native and Devart clients are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "invalid input syntax for type boolean: \"bb\"",
+			Details = "The server rejects the literal. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the versions in between are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllSapHana, ErrorMessage = "not a valid number string 'bb'",
+			Details = "The server rejects the literal. Measured on SAP HANA (native client); ODBC is untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed",
+			Details = "The database rejects the literal. Measured on SqlCe.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'bb' to data type bit",
+			Details = "The server rejects the literal. Measured on SQL Server 2017, 2022 and 2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to unwrap empty optional",
+			Details = "The server rejects the literal. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6946")]
+		public void ClientTextMemberLiteralInSetOperation([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ClientMemberRow.Data);
+
+			var query = table
+				.Select(r => new { r.Id, F = ClientText(r.Name) == "bb" })
+				.Concat(table.Select(r => new { r.Id, F = false }));
+
+			AssertQuery(query);
+		}
+
+		// Sybase ASE fails every query of this shape for another reason: a BIT column cannot hold the NULL of the other part (the issue).
+		[ActiveIssue(6946, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "conversion error from string \"0\"",
+			Details = "The query fails on the literal. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Int32 type mapping: Boolean",
+			Details = "The query fails on the literal before it is sent to the database. Measured on all three ClickHouse clients.")]
+		[ActiveIssue(6946, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The server rejects the literal. Measured on Informix.DB2, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6946")]
+		public void ClientMemberZeroLiteralInSetOperation([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ClientMemberRow.Data);
+
+			var query = table
+				.Select(r => new { r.Id, F = Client(r.Score) > 0 })
+				.Concat(table.Select(r => new { r.Id, F = false }));
+
+			AssertQuery(query);
+		}
+
+		// Sybase ASE fails every query of this shape for another reason: a BIT column cannot hold the NULL of the other part (the issue).
+		[ActiveIssue(6946, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorMessage = "{ Id = 1, F = False } <> { Id = 1, F = True }",
+			Details = "Score 3 is reported as greater than 5. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and YDB; the other versions and clients of these families are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "conversion error from string \"5\"",
+			Details = "The query fails on the literal. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Int32 type mapping: Boolean",
+			Details = "The query fails on the literal before it is sent to the database. Measured on all three ClickHouse clients.")]
+		[ActiveIssue(6946, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The server rejects the literal. Measured on Informix.DB2, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6946")]
+		public void ClientMemberLiteralArgumentInSetOperation([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ClientMemberRow.Data);
+
+			var query = table
+				.Select(r => new { r.Id, F = ClientAbove(r.Score, 5) })
+				.Concat(table.Select(r => new { r.Id, F = false }));
+
+			AssertQuery(query);
+		}
+
+		// Sybase ASE fails every query of this shape for another reason: a BIT column cannot hold the NULL of the other part (the issue).
+		[ActiveIssue(6946, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorMessage = "Expected: 0{0}But was:  1",
+			Details = "Score 3 is reported as greater than 5. Measured on DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SqlCe, SQL Server 2017, 2022 and 2025 (MS client) and YDB; the other versions and clients of these families are untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "conversion error from string \"5\"",
+			Details = "The query fails on the literal. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6946, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Int32 type mapping: Boolean",
+			Details = "The query fails on the literal before it is sent to the database. Measured on all three ClickHouse clients.")]
+		[ActiveIssue(6946, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The server rejects the literal. Measured on Informix.DB2, whose client lost the server text to a codepage error, so only the SQLSTATE is pinned.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6946")]
+		public void ClientMemberLiteralInUnion([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(ClientMemberRow.Data);
+
+			// The two parts have different Ids, so UNION has no duplicates to remove.
+			var query = table
+				.Select(r => new { r.Id, F = Client(r.Score) > 5 })
+				.Union(table.Select(r => new { Id = r.Id + 10, F = false }));
+
+			AssertQuery(query);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/395")]

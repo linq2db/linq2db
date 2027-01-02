@@ -1490,6 +1490,143 @@ namespace Tests.DataProvider
 				}
 			}
 
+		[Table("HintedTarget")]
+		sealed class HintedTarget
+		{
+			[PrimaryKey, Identity] public int     Id    { get; set; }
+			[Column(Length = 10)]  public string? Value { get; set; }
+		}
+
+		[Table("HintedSource")]
+		sealed class HintedSource
+		{
+			[PrimaryKey]          public int     Id    { get; set; }
+			[Column(Length = 10)] public string? Value { get; set; }
+		}
+
+		const string HintedInsert = "INSERT INTO [HintedTarget] WITH (TABLOCK)";
+
+		const string HintedInsertMissing        = "should contain{0}" + HintedInsert;
+		const string HintedInsertMissingDetails = "The SQL has no table hint on the INSERT target. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; the other versions, Azure and System.Data.SqlClient were not measured.";
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHint([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedTarget>();
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			target.Insert(() => new HintedTarget { Value = "a" });
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintFromSelect([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable<HintedTarget>();
+			using var source = db.CreateLocalTable(new[] { new HintedSource { Id = 1, Value = "a" } });
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			source.Insert(target, s => new HintedTarget { Value = s.Value });
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintWithIdentity([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedTarget>();
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			target.InsertWithInt32Identity(() => new HintedTarget { Value = "a" });
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintWithOutput([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedTarget>();
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			target.InsertWithOutput(() => new HintedTarget { Value = "a" });
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintByValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedTarget>();
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			target
+				.Value(t => t.Value, "a")
+				.Insert();
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintIntoByValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable<HintedTarget>();
+			using var source = db.CreateLocalTable(new[] { new HintedSource { Id = 1, Value = "a" } });
+
+			var target = db
+				.GetTable<HintedTarget>()
+				.With("TABLOCK");
+
+			source
+				.Into(target)
+				.Value(t => t.Value, s => s.Value)
+				.Insert();
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
+		[ActiveIssue(6942, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = HintedInsertMissing, Details = HintedInsertMissingDetails)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6942")]
+		public void InsertTargetTableHintWithTabLock([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<HintedTarget>();
+
+			db.GetTable<HintedTarget>()
+				.AsSqlServer()
+				.WithTabLock()
+				.Insert(() => new HintedTarget { Value = "a" });
+
+			LastQuery!.ShouldContain(HintedInsert);
+		}
+
 		[Test]
 		public void ExecProcedureTestAnonymParam([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{

@@ -415,6 +415,63 @@ namespace Tests.Linq
 			result.ShouldBe([at.AddMilliseconds(500)]);
 		}
 
+		[Table]
+		sealed class CorrelatedDifferenceRow
+		{
+			[PrimaryKey] public int            Id  { get; set; }
+			[Column]     public DateTime       Dt  { get; set; }
+			[Column]     public DateTimeOffset Dto { get; set; }
+		}
+
+		static CorrelatedDifferenceRow[] CorrelatedDifferenceRows()
+		{
+			return
+			[
+				new() { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0), Dto = new DateTimeOffset(2020, 6, 15, 12, 0, 0, TimeSpan.Zero) },
+				new() { Id = 2, Dt = new DateTime(2020, 6, 15, 14, 0, 0), Dto = new DateTimeOffset(2020, 6, 15, 14, 0, 0, TimeSpan.Zero) },
+			];
+		}
+
+		// ClickHouse: the report's provider (measured with ClickHouse.Octonica); DuckDB is the control.
+		[ActiveIssue(6557, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "System.InsufficientExecutionStackException", ErrorMessage = "Too many stack hops",
+			Details = "A DateTime difference with a correlated scalar subquery operand throws while the SQL is built. Measured on all three ClickHouse clients. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6557")]
+		public void DifferenceWithCorrelatedSubqueryOperandBuilds([IncludeDataSources(true, TestProvName.AllClickHouse, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CorrelatedDifferenceRows());
+
+			var hours = t
+				.Where(r => r.Id == 1)
+				.Select(a => Sql.AsSql((t
+					.Where(b => b.Id == 2)
+					.Select(b => b.Dt)
+					.Single() - a.Dt).TotalHours))
+				.Single();
+
+			hours.ShouldBe(2d);
+		}
+
+		// ClickHouse: the report's provider (measured with ClickHouse.Octonica); DuckDB is the control.
+		[ActiveIssue(6557, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "System.InsufficientExecutionStackException", ErrorMessage = "Too many stack hops",
+			Details = "A DateTimeOffset difference with a correlated scalar subquery operand throws while the SQL is built. Measured on all three ClickHouse clients. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6557")]
+		public void ZonedDifferenceWithCorrelatedSubqueryOperandBuilds([IncludeDataSources(true, TestProvName.AllClickHouse, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CorrelatedDifferenceRows());
+
+			var hours = t
+				.Where(r => r.Id == 1)
+				.Select(a => Sql.AsSql((t
+					.Where(b => b.Id == 2)
+					.Select(b => b.Dto)
+					.Single() - a.Dto).TotalHours))
+				.Single();
+
+			hours.ShouldBe(2d);
+		}
+
 		/// <summary>
 		/// A parameter compared with a value computed from a whole-second column takes the column's type, as it does
 		/// beside the column itself, so its sub-second part is lost.
