@@ -367,6 +367,62 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void InsertDefaultNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.InsertDefaultNestedRecord(db);
+		}
+
+		[Test]
+		public void UpdateNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.UpdateNestedRecord(db);
+		}
+
+		[Test]
+		public void UpdateFieldOfNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.UpdateFieldOfNestedRecord(db);
+		}
+
+		[Test]
+		public void SetNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.SetNestedRecord(db);
+		}
+
+		[Test]
+		public void InsertNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.InsertNestedRecord(db);
+		}
+
+		[Test]
+		public void NestedRecordWithNamesThatDifferInCase([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.NamesThatDifferInCase(db);
+		}
+
+		[Test]
+		public void CopyNestedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.CopyNestedRecord(db);
+		}
+
+		[Test]
+		public void CopyNestedRecordWithNamesThatDifferInCase([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.NestedRecordTest.CopyNamesThatDifferInCase(db);
+		}
+
+		[Test]
 		public void SelectLeftJoin([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
