@@ -6,6 +6,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Mapping
 {
 	[TestFixture]
@@ -87,6 +89,25 @@ namespace Tests.Mapping
 			var ed = ms.GetEntityDescriptor(typeof(MyClass));
 
 			Assert.That(ed["ID2"]!.IsPrimaryKey, Is.True);
+		}
+
+		[Test]
+		public void KeyAndIdentityOfDynamicColumnWithDotInName()
+		{
+			var ms = new MappingSchema();
+			var mb = new FluentMappingBuilder(ms);
+
+			mb.Entity<MyClass>()
+				.Property(x => Sql.Property<int>(x, "Some.ID2"))
+				.HasColumnName("ID2")
+				.IsPrimaryKey()
+				.IsIdentity()
+				.Build();
+
+			var column = ms.GetEntityDescriptor(typeof(MyClass))["Some.ID2"]!;
+
+			column.IsPrimaryKey.ShouldBeTrue();
+			column.IsIdentity.ShouldBeTrue();
 		}
 
 		[Test]

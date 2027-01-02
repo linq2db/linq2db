@@ -88,11 +88,14 @@ namespace LinqToDB.Mapping
 				StorageInfo = expr.Member;
 			}
 
+			// A dot in MemberName does not mean a nested column: an explicit interface implementation and a dynamic column can have one too.
+			var isNestedColumn = MemberAccessor.IsComplex && !MemberInfo.IsDynamicColumnProperty;
+
 			if (columnAttribute?.HasIsIdentity() == true)
 			{
 				IsIdentity = columnAttribute.IsIdentity;
 			}
-			else if (MemberName.IndexOf('.', StringComparison.Ordinal) < 0)
+			else if (!isNestedColumn)
 			{
 				var hasIdentity = mappingSchema.HasAttribute<IdentityAttribute>(MemberAccessor.TypeAccessor.Type, MemberInfo);
 				if (hasIdentity)
@@ -111,7 +114,7 @@ namespace LinqToDB.Mapping
 
 			if (columnAttribute?.HasIsPrimaryKey() == true)
 				IsPrimaryKey = columnAttribute.IsPrimaryKey;
-			else if (MemberName.IndexOf('.', StringComparison.Ordinal) < 0)
+			else if (!isNestedColumn)
 			{
 				var a = mappingSchema.GetAttribute<PrimaryKeyAttribute>(MemberAccessor.TypeAccessor.Type, MemberInfo);
 
