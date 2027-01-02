@@ -120,5 +120,118 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			db.TimeStamps.Where(e => e.TimestampTZ3 == ins).ToLinqToDB().ToArray();
 		}
 
+#if !NETFRAMEWORK // EF Core 3.1 has no translation of Period
+		const int PeriodRowId = 3;
+
+		static void AddPeriodRow(NpgSqlEntitiesContext db)
+		{
+			db.TimeStamps.Add(new TimeStampEntity
+			{
+				Id           = PeriodRowId,
+				Timestamp1   = new DateTime(2020, 1, 1),
+				Timestamp2   = new LocalDateTime(2020, 1, 1, 0, 0),
+				TimestampTZ1 = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+				TimestampTZ2 = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),
+				TimestampTZ3 = Instant.FromUtc(2020, 1, 1, 0, 0),
+			});
+			db.SaveChanges();
+		}
+
+		// PostgreSQL only here and below: the NodaTime Period translation comes from the Npgsql provider
+		[ActiveIssue(6811, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "2023",
+			Details = "Three years are added instead of three days. Measured with EF Core 10 and 11 on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6811")]
+		public void NodaTimePeriodFromDaysAddsDays([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db          = CreateContext(provider);
+			using var transaction = db.Database.BeginTransaction();
+
+			AddPeriodRow(db);
+
+			var result = db.TimeStamps
+				.Where(e => e.Id == PeriodRowId)
+				.ToLinqToDB()
+				.Select(e => e.Timestamp2 + Period.FromDays(e.Id))
+				.Single();
+
+			result.ShouldBe(new LocalDateTime(2020, 1, 4, 0, 0));
+		}
+
+		[ActiveIssue(6811, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "2023",
+			Details = "Three years are added instead of three days. Measured with EF Core 10 and 11 on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6811")]
+		public void NodaTimePeriodFromCapturedDaysAddsDays([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db          = CreateContext(provider);
+			using var transaction = db.Database.BeginTransaction();
+
+			AddPeriodRow(db);
+
+			var days = 3;
+
+			var result = db.TimeStamps
+				.Where(e => e.Id == PeriodRowId)
+				.ToLinqToDB()
+				.Select(e => e.Timestamp2 + Period.FromDays(days))
+				.Single();
+
+			result.ShouldBe(new LocalDateTime(2020, 1, 4, 0, 0));
+		}
+
+		[ActiveIssue(6811, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "2023",
+			Details = "Three years are added instead of three weeks. Measured with EF Core 10 and 11 on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6811")]
+		public void NodaTimePeriodFromWeeksAddsWeeks([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db          = CreateContext(provider);
+			using var transaction = db.Database.BeginTransaction();
+
+			AddPeriodRow(db);
+
+			var result = db.TimeStamps
+				.Where(e => e.Id == PeriodRowId)
+				.ToLinqToDB()
+				.Select(e => e.Timestamp2 + Period.FromWeeks(e.Id))
+				.Single();
+
+			result.ShouldBe(new LocalDateTime(2020, 1, 22, 0, 0));
+		}
+
+		[ActiveIssue(6811, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "2023",
+			Details = "Three years are added instead of three months. Measured with EF Core 10 and 11 on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6811")]
+		public void NodaTimePeriodFromMonthsAddsMonths([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db          = CreateContext(provider);
+			using var transaction = db.Database.BeginTransaction();
+
+			AddPeriodRow(db);
+
+			var result = db.TimeStamps
+				.Where(e => e.Id == PeriodRowId)
+				.ToLinqToDB()
+				.Select(e => e.Timestamp2 + Period.FromMonths(e.Id))
+				.Single();
+
+			result.ShouldBe(new LocalDateTime(2020, 4, 1, 0, 0));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6811")]
+		public void NodaTimePeriodFromYearsAddsYears([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var db          = CreateContext(provider);
+			using var transaction = db.Database.BeginTransaction();
+
+			AddPeriodRow(db);
+
+			var result = db.TimeStamps
+				.Where(e => e.Id == PeriodRowId)
+				.ToLinqToDB()
+				.Select(e => e.Timestamp2 + Period.FromYears(e.Id))
+				.Single();
+
+			result.ShouldBe(new LocalDateTime(2023, 1, 1, 0, 0));
+		}
+#endif
 	}
 }

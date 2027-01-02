@@ -15,6 +15,8 @@ using LinqToDB.Tools;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -1319,6 +1321,113 @@ namespace Tests.Linq
 
 				Assert.That(cnt, Is.Zero);
 			}
+		}
+
+		public enum AsyncReadMethod
+		{
+			ToList,
+			ToArray,
+			AsyncEnumerable,
+		}
+
+		static async Task<IReadOnlyList<int>> ReadAllAsync(IDataContext db, AsyncReadMethod method, bool withReader, string sql, DataParameter parameter)
+		{
+			switch (method)
+			{
+				case AsyncReadMethod.ToList:
+					return withReader
+						? await db.QueryToListAsync(r => r.GetInt32(0), sql, parameter)
+						: await db.QueryToListAsync<int>(sql, parameter);
+				case AsyncReadMethod.ToArray:
+					return withReader
+						? await db.QueryToArrayAsync(r => r.GetInt32(0), sql, parameter)
+						: await db.QueryToArrayAsync<int>(sql, parameter);
+				default:
+					var rows = new List<int>();
+
+					await foreach (var row in withReader
+						? db.QueryToAsyncEnumerable(r => r.GetInt32(0), sql, parameter)
+						: db.QueryToAsyncEnumerable<int>(sql, parameter))
+					{
+						rows.Add(row);
+					}
+
+					return rows;
+			}
+		}
+
+		// SQL Server: the report's provider; the statement is T-SQL.
+		[ActiveIssue(6762, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}42{1}but was",
+			Details = "The output parameter stays null after all rows are read. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and System.Data.SqlClient were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6762")]
+		public async ValueTask AsyncQueryFillsOutputParameters(
+			[IncludeDataSources(TestProvName.AllSqlServer)] string context,
+			[Values] AsyncReadMethod method,
+			[Values] bool withReader)
+		{
+			using var db = GetDataContext(context);
+
+			var parameter = new DataParameter("o", null, DataType.Int32) { Direction = ParameterDirection.Output };
+
+			var rows = await ReadAllAsync(db, method, withReader, "SET @o = 42; SELECT 1 AS V UNION ALL SELECT 2", parameter);
+
+			rows.Count.ShouldBe(2);
+			parameter.Value.ShouldBe(42);
+		}
+
+		// SQL Server: the report's provider; the statement is T-SQL.
+		[ActiveIssue(6762, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}42{1}but was",
+			Details = "The input/output parameter keeps its input value 41 after all rows are read. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and System.Data.SqlClient were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6762")]
+		public async ValueTask AsyncQueryFillsInputOutputParameters(
+			[IncludeDataSources(TestProvName.AllSqlServer)] string context,
+			[Values] AsyncReadMethod method,
+			[Values] bool withReader)
+		{
+			using var db = GetDataContext(context);
+
+			var parameter = new DataParameter("io", 41, DataType.Int32) { Direction = ParameterDirection.InputOutput };
+
+			var rows = await ReadAllAsync(db, method, withReader, "SET @io = @io + 1; SELECT 1 AS V UNION ALL SELECT 2", parameter);
+
+			rows.Count.ShouldBe(2);
+			parameter.Value.ShouldBe(42);
+		}
+
+		// SQL Server: the report's provider; Person_SelectByKey is a procedure of the SQL Server test database.
+		[ActiveIssue(6762, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "The return value parameter stays null after all rows are read. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient; the other versions and System.Data.SqlClient were not run.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6762")]
+		public async ValueTask AsyncQueryFillsReturnValueParameter(
+			[IncludeDataSources(TestProvName.AllSqlServer)] string context,
+			[Values] AsyncReadMethod method)
+		{
+			using var db = GetDataConnection(context);
+
+			var result  = new DataParameter("return", null, DataType.Int32) { Direction = ParameterDirection.ReturnValue };
+			var command = new CommandInfo(db, "Person_SelectByKey", DataParameter.Int32("id", 1), result)
+			{
+				CommandType = CommandType.StoredProcedure,
+			};
+
+			var count = 0;
+
+			switch (method)
+			{
+				case AsyncReadMethod.ToList:
+					count = (await command.QueryToListAsync<Person>()).Count;
+					break;
+				case AsyncReadMethod.ToArray:
+					count = (await command.QueryToArrayAsync<Person>()).Length;
+					break;
+				default:
+					await foreach (var _ in command.QueryToAsyncEnumerable<Person>())
+						count++;
+					break;
+			}
+
+			count.ShouldBe(1);
+			result.Value.ShouldBe(0);
 		}
 
 		[Test]

@@ -2230,6 +2230,229 @@ namespace Tests.Linq
 				}
 			}
 
+		sealed class SqlConstantStamp
+		{
+			[PrimaryKey] public int      Id   { get; set; }
+			[Column]     public DateTime Time { get; set; }
+		}
+
+		// SQLite and DuckDB: the providers the report measured.
+		[ActiveIssue(6956, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}1{1}item",
+			Details = "The command has a parameter for the Sql.Constant value. Measured on SQLite.MS, SQLite.Classic and DuckDB, not on the SQLite MiniProfiler configurations; the rows after it were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6956")]
+		public void SqlConstantUnderConversion([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var day = new DateTime(2026, 1, 1);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new SqlConstantStamp { Id = 1, Time = day.AddDays(-5) },
+				new SqlConstantStamp { Id = 2, Time = day.AddDays(-1) },
+			});
+
+			var control = table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.ToSql(day)) > 1);
+
+			control
+				.ToSqlQuery()
+				.Parameters
+				.Count
+				.ShouldBe(0);
+
+			var query = table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.Constant(day)) > 1);
+
+			query
+				.ToSqlQuery()
+				.Parameters
+				.ShouldBeEmpty();
+
+			var ids = query
+				.Select(t => t.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		// SQLite and DuckDB: the providers the report measured.
+		[ActiveIssue(6956, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}1{1}item",
+			Details = "The command has a parameter for the Sql.Constant value. Measured on SQLite.MS, SQLite.Classic and DuckDB, not on the SQLite MiniProfiler configurations; the rows after it were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6956")]
+		public void SqlConstantTodayUnderConversion([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new SqlConstantStamp { Id = 1, Time = DateTime.Today.AddDays(-5) },
+				new SqlConstantStamp { Id = 2, Time = DateTime.Today.AddDays(-1) },
+			});
+
+			var query = table.Where(t => Sql.DateDiff(Sql.DateParts.Day, t.Time, Sql.Constant(DateTime.Today)) > 1);
+
+			query
+				.ToSqlQuery()
+				.Parameters
+				.ShouldBeEmpty();
+
+			var ids = query
+				.Select(t => t.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		public enum DateDiffEnd
+		{
+			Variable,
+			Today,
+			Column,
+		}
+
+		sealed class DateDiffWriteRow
+		{
+			[PrimaryKey] public int      Id           { get; set; }
+			[Column]     public DateTime Time         { get; set; }
+			[Column]     public DateTime Finish       { get; set; }
+			[Column]     public int      Days         { get; set; }
+			[Column]     public long     LongDays     { get; set; }
+			[Column]     public int?     NullDays     { get; set; }
+			[Column]     public long?    NullLongDays { get; set; }
+
+			// Time is three days before the end date that the case uses
+			public static DateDiffWriteRow[] Seed(DateDiffEnd endKind)
+			{
+				var finish = endKind == DateDiffEnd.Today ? DateTime.Today : new DateTime(2026, 1, 4);
+
+				return [new DateDiffWriteRow { Id = 1, Time = finish.AddDays(-3), Finish = finish }];
+			}
+		}
+
+		static void AssertStoredDays(long days, DateDiffEnd endKind)
+		{
+			// the server's current date can be a day away from the client's
+			if (endKind == DateDiffEnd.Today)
+				days.ShouldBeInRange(2L, 4L);
+			else
+				days.ShouldBe(3L);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6957, Configuration = TestProvName.AllYdb, ErrorMessage = "Can't set NULL or optional value to not null column: Days",
+			Details = "The server refuses the update of the int column. Measured on YDB, direct and remote, with all three end dates.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6957")]
+		public void DateDiffWriteToIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context, [Values] DateDiffEnd endKind)
+		{
+			var end = new DateTime(2026, 1, 4);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(DateDiffWriteRow.Seed(endKind));
+
+			// control: a long? column takes the value
+			switch (endKind)
+			{
+				case DateDiffEnd.Variable:
+					table
+						.Set(t => t.NullLongDays, t => (long?)Sql.DateDiff(Sql.DateParts.Day, t.Time, end))
+						.Update();
+					table
+						.Set(t => t.Days, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, end)!.Value)
+						.Update();
+					break;
+				case DateDiffEnd.Today:
+					table
+						.Set(t => t.NullLongDays, t => (long?)Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today))
+						.Update();
+					table
+						.Set(t => t.Days, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)!.Value)
+						.Update();
+					break;
+				case DateDiffEnd.Column:
+					table
+						.Set(t => t.NullLongDays, t => (long?)Sql.DateDiff(Sql.DateParts.Day, t.Time, t.Finish))
+						.Update();
+					table
+						.Set(t => t.Days, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, t.Finish)!.Value)
+						.Update();
+					break;
+			}
+
+			var row = table.Single();
+
+			row.NullLongDays.ShouldNotBeNull();
+			AssertStoredDays(row.NullLongDays.Value, endKind);
+			AssertStoredDays(row.Days, endKind);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6957, Configuration = TestProvName.AllYdb, ErrorMessage = "Can't set NULL or optional value to not null column: LongDays",
+			Details = "The server refuses the update of the long column. Measured on YDB, direct and remote, with all three end dates.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6957")]
+		public void DateDiffWriteToLongColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context, [Values] DateDiffEnd endKind)
+		{
+			var end = new DateTime(2026, 1, 4);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(DateDiffWriteRow.Seed(endKind));
+
+			switch (endKind)
+			{
+				case DateDiffEnd.Variable:
+					table
+						.Set(t => t.LongDays, t => (long)Sql.DateDiff(Sql.DateParts.Day, t.Time, end)!.Value)
+						.Update();
+					break;
+				case DateDiffEnd.Today:
+					table
+						.Set(t => t.LongDays, t => (long)Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today)!.Value)
+						.Update();
+					break;
+				case DateDiffEnd.Column:
+					table
+						.Set(t => t.LongDays, t => (long)Sql.DateDiff(Sql.DateParts.Day, t.Time, t.Finish)!.Value)
+						.Update();
+					break;
+			}
+
+			var row = table.Single();
+
+			AssertStoredDays(row.LongDays, endKind);
+		}
+
+		// YDB: the reported provider. SQLite is the control.
+		[ActiveIssue(6957, Configuration = TestProvName.AllYdb, ErrorMessage = "Failed to convert 'NullDays': Optional<Int64> to Optional<Int32>",
+			Details = "The server refuses the update of the int? column. Measured on YDB, direct and remote, with all three end dates.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6957")]
+		public void DateDiffWriteToNullableIntColumn([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLite)] string context, [Values] DateDiffEnd endKind)
+		{
+			var end = new DateTime(2026, 1, 4);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(DateDiffWriteRow.Seed(endKind));
+
+			switch (endKind)
+			{
+				case DateDiffEnd.Variable:
+					table
+						.Set(t => t.NullDays, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, end))
+						.Update();
+					break;
+				case DateDiffEnd.Today:
+					table
+						.Set(t => t.NullDays, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, DateTime.Today))
+						.Update();
+					break;
+				case DateDiffEnd.Column:
+					table
+						.Set(t => t.NullDays, t => Sql.DateDiff(Sql.DateParts.Day, t.Time, t.Finish))
+						.Update();
+					break;
+			}
+
+			var row = table.Single();
+
+			row.NullDays.ShouldNotBeNull();
+			AssertStoredDays(row.NullDays.Value, endKind);
+		}
+
 		#endregion
 
 		#region MakeDateTime

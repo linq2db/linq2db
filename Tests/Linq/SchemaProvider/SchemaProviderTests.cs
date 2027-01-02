@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 using LinqToDB;
@@ -361,6 +362,62 @@ namespace Tests.SchemaProvider
 
 			Assert.That(sc, Is.Not.Null);
 			Assert.That(sc.Tables.SelectMany(_ => _.ForeignKeys).Where(_ => _.MemberName.Any(char.IsDigit)), Is.Empty);
+		}
+
+		// The report shows the path in the generated context class name, which is built from the value checked here and below.
+		// When the fix changes only the class name, these tests have to check that name instead.
+		// Access only: the report is about an Access file. SQLite has its own test below.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3191")]
+		[ActiveIssue(3191, Configurations = [TestProvName.AllAccessOdbc, TestProvName.AllAccessLibRed], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain",
+			Details = "DatabaseSchema.Database is the path of the database file. Measured on Access.Ace.Odbc and Access.LibRed.Accdb on Windows, not on Access.Jet.Odbc and Access.LibRed.Mdb.")]
+		public void SchemaDatabaseNameIsNotAFilePath([IncludeDataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			AssertSchemaDatabaseNameIsNotAFilePath(db);
+		}
+
+		// SQLite is not reported, it is inferred from the title ("file-based databases").
+		[ActiveIssue(3191, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain",
+			Details = "DatabaseSchema.Database is the path of the database file. Measured on SQLite.MS on Windows; SQLite.Classic returns the name without the folder.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3191")]
+		public void SchemaDatabaseNameOfSQLiteFileIsNotAFilePath([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			// a file of its own, because the SQLite test configurations use in-memory databases
+			var path    = Path.GetFullPath($"SchemaDatabaseName_{context}.sqlite");
+			var options = new DataOptions()
+				.UseConnectionString(DataConnection.GetDataProvider(context), $"Data Source={path};Pooling=False");
+
+			try
+			{
+				using var db = new DataConnection(options);
+
+				AssertSchemaDatabaseNameIsNotAFilePath(db);
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		static void AssertSchemaDatabaseNameIsNotAFilePath(DataConnection db)
+		{
+			var options = new GetSchemaOptions()
+			{
+				GetTables     = false,
+				GetProcedures = false,
+			};
+
+			var schema = db.DataProvider
+				.GetSchemaProvider()
+				.GetSchema(db, options);
+
+			var database = schema.Database;
+
+			database.ShouldNotBeNullOrWhiteSpace();
+			database.ShouldNotContain("\\");
+			database.ShouldNotContain("/");
+			database.ShouldNotContain(":");
 		}
 
 		// TODO: temporary disabled for oracle, as it takes 10 minutes for Oracle12 to process schema exceptions

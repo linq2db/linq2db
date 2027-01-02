@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -199,6 +200,39 @@ namespace Tests.Data
 			}, Throws.TypeOf<TestException>());
 
 			Assert.That(ret.Count, Is.EqualTo(2)); // 1 - open connection, 1 - execute command
+		}
+
+		// ClickHouse.Octonica is the reported provider; SQL Server is the control, the report says that it uses every option.
+		// Direct only: RetryPolicy is a DataConnection property, a remote context has none.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6842")]
+		[ActiveIssue(6842, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "The policy has the default MaxRetryCount (5) instead of the configured 1. Measured on ClickHouse.Octonica; the other options are asserted after it and were not measured.")]
+		public void ClickHouseOctonicaDefaultRetryPolicyUsesOptions(
+			[IncludeDataSources(false, ProviderName.ClickHouseOctonica, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataConnection(context, o => o
+				.UseDefaultRetryPolicyFactory()
+				.UseMaxRetryCount(1)
+				.UseMaxDelay(TimeSpan.FromMilliseconds(7))
+				.UseRandomFactor(1.5)
+				.UseExponentialBase(3.0)
+				.UseCoefficient(TimeSpan.FromMilliseconds(5)));
+
+			var policy = db.RetryPolicy.ShouldBeAssignableTo<RetryPolicyBase>()!;
+
+			// read instead of executed, so the test never waits for retry delays
+			var maxRetryCount = typeof(RetryPolicyBase)
+				.GetProperty("MaxRetryCount", BindingFlags.Instance | BindingFlags.NonPublic)!
+				.GetValue(policy);
+			var maxRetryDelay = typeof(RetryPolicyBase)
+				.GetProperty("MaxRetryDelay", BindingFlags.Instance | BindingFlags.NonPublic)!
+				.GetValue(policy);
+
+			maxRetryCount.ShouldBe(1);
+			maxRetryDelay.ShouldBe(TimeSpan.FromMilliseconds(7));
+			policy.RandomFactor.ShouldBe(1.5);
+			policy.ExponentialBase.ShouldBe(3.0);
+			policy.Coefficient.ShouldBe(TimeSpan.FromMilliseconds(5));
 		}
 
 		[Test]

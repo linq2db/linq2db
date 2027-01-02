@@ -977,6 +977,55 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// DuckDB: reported; PostgreSQL: reported as wrong, not checked by the reporter; SQLite: control.
+		[ActiveIssue(5937, Configurations = [TestProvName.AllDuckDB, ProviderName.PostgreSQL93, ProviderName.PostgreSQL95], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2:[22,21]; 3:[33,32,31]; 4:[42,41]{1}but was",
+			Details = "The child collections lose their descending order. Measured on DuckDB, PostgreSQL 9.3 and 9.5; PostgreSQL 9.2 and 10 to 19 return the expected order.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5937")]
+		public void DistinctByKeepsDescendingOrderOfEagerCollection([IncludeDataSources(true, ProviderName.DuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Kids =
+						(
+							from c in db.Child
+								.Where(c => c.ParentID == p.ParentID)
+								.OrderByDescending(c => c.ChildID)
+							join g in db.GrandChild on (int?)c.ChildID equals g.ChildID
+							select new { c.ChildID, g.GrandChildID }
+						)
+						.DistinctBy(x => x.ChildID)
+						.ToList(),
+				});
+
+			var actual = query
+				.ToList()
+				.Select(p => $"{p.ParentID}:[{string.Join(",", p.Kids.Select(k => k.ChildID))}]");
+
+			// Only the order of ChildID is checked: the GrandChildID kept for each ChildID is not determined.
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p =>
+				{
+					var ids =
+						from c in Child
+							.Where(c => c.ParentID == p.ParentID)
+							.OrderByDescending(c => c.ChildID)
+						join g in GrandChild on (int?)c.ChildID equals g.ChildID
+						select c.ChildID;
+
+					return $"{p.ParentID}:[{string.Join(",", ids.Distinct())}]";
+				});
+
+			string
+				.Join("; ", actual)
+				.ShouldBe(string.Join("; ", expected));
+		}
+
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterInnerJoinWithOrderedInner([DataSources] string context)

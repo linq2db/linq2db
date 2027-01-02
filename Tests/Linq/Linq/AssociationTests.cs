@@ -617,6 +617,304 @@ namespace Tests.Linq
 			Assert.That(actual, Is.Null);
 		}
 
+		[Table("MissedBase")]
+		sealed class MissedBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table("MissedParent")]
+		sealed class MissedParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(MissedChild.ParentId))]
+			public List<MissedChild> Children { get; set; } = null!;
+		}
+
+		[Table("MissedChild")]
+		sealed class MissedChild
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int? ParentId { get; set; }
+		}
+
+		static readonly MissedBase[]   MissedBaseData   = [new() { Id = 1 }, new() { Id = 2 }, new() { Id = 3 }];
+		static readonly MissedParent[] MissedParentData = [new() { Id = 1 }, new() { Id = 2 }];
+		static readonly MissedChild[]  MissedChildData  = [new() { Id = 1, ParentId = 1 }, new() { Id = 2, ParentId = null }];
+
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1. Measured on Access, DB2, DuckDB, Firebird, Informix, MariaDB, MySQL, Oracle, PostgreSQL, SAP HANA, SQL CE, SQLite, SQL Server and Sybase.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingLeftJoinedRowIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				from p in parents.LeftJoin(p => p.Id == e.Id)
+				orderby e.Id
+				select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[True, False, False]{1}but was",
+			Details = "Any() is true for the row without a parent, because of the child with a NULL foreign key. Measured on Access, ClickHouse, DB2, DuckDB, Firebird, Informix, MariaDB, MySQL, Oracle, PostgreSQL, SAP HANA, SQL CE, SQLite, SQL Server and Sybase.")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationAnyOfMissingLeftJoinedRowIsFalse([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				from p in parents.LeftJoin(p => p.Id == e.Id)
+				orderby e.Id
+				select p.Children.Any();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { true, false, false });
+		}
+
+		// Native Access refuses this join, also with the missing condition in place: JOIN expression not supported
+		[ActiveIssue(6973, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllYdb],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ BaseId = 1, ChildId = 1 }]{1}but was",
+			Details = "The row without a parent is returned with the child whose foreign key is NULL. Measured on Access LibRed (.accdb), ClickHouse, DB2, DuckDB, Firebird 2.5, 3 and 5, Informix, MariaDB 11, MySQL 5.7 and 8, Oracle 11 to 23, PostgreSQL 9.2 to 9.5, 18 and 19, SAP HANA (native client), SQL CE, SQLite, SQL Server 2017, 2022 and 2025, Sybase and YDB; their other versions and clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void SelectManyOverCollectionAssociationOfMissingLeftJoinedRowIsEmpty([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				from p in parents.LeftJoin(p => p.Id == e.Id)
+				from c in p.Children
+				select new
+				{
+					BaseId  = e.Id,
+					ChildId = c.Id,
+				};
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { new { BaseId = 1, ChildId = 1 } });
+		}
+
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1. Measured on Access, DB2, DuckDB, Firebird, Informix, MariaDB, MySQL, Oracle, PostgreSQL, SAP HANA, SQL CE, SQLite, SQL Server and Sybase.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingRightJoinedRowIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from p in parents
+				from e in bases.RightJoin(e => e.Id == p.Id)
+				orderby e.Id
+				select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		// Native Access, SQL CE, MySQL / MariaDB and Sybase have no FULL JOIN
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1. Measured on Access LibRed, DB2, DuckDB, Firebird, Informix, Oracle, PostgreSQL, SAP HANA, SQLite and SQL Server.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingFullJoinedRowIsEmpty([DataSources(
+			TestProvName.AllNativeAccess,
+			ProviderName.SqlCe,
+			TestProvName.AllMySql,
+			TestProvName.AllSybase)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				from p in parents.FullJoin(p => p.Id == e.Id)
+				orderby e.Id
+				select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+#if NET10_0_OR_GREATER
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1. Measured on Access, DB2, DuckDB, Firebird, Informix, MariaDB, MySQL, Oracle, PostgreSQL, SAP HANA, SQL CE, SQLite, SQL Server and Sybase.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingQueryableLeftJoinRowIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var joined = Queryable.LeftJoin(bases, parents, e => e.Id, p => p.Id, (e, p) => new { e, p });
+
+			var query =
+				from x in joined
+				orderby x.e.Id
+				select x.p!.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+#endif
+
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1. Measured on Access, DB2, DuckDB, Firebird, Informix, MariaDB, MySQL, Oracle, PostgreSQL, SAP HANA, SQL CE, SQLite, SQL Server and Sybase.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingRowFromSubQueryIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var joined =
+				from e in bases
+				from p in parents.LeftJoin(p => p.Id == e.Id)
+				select new
+				{
+					BaseId = e.Id,
+					p,
+				};
+
+			var query =
+				from x in joined.AsSubQuery()
+				orderby x.BaseId
+				select x.p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		[ActiveIssue(6973, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 0, 0]{1}but was",
+			Details = "The row without a parent counts the child with a NULL foreign key: 1, 0, 1, also with DefaultIfEmpty(). Measured on DB2, DuckDB, Firebird, Informix, MariaDB, MySQL 8, Oracle, PostgreSQL, SAP HANA, SQLite and SQL Server.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationOfMissingLeftJoinedCteRowIsEmpty([CteContextSource] string context, [Values] bool defaultIfEmpty)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var cte = parents.AsCte();
+
+			var query = defaultIfEmpty
+				?
+					from e in bases
+					from p in cte
+						.Where(p => p.Id == e.Id)
+						.DefaultIfEmpty()
+					orderby e.Id
+					select p.Children.Count()
+				:
+					from e in bases
+					from p in cte.LeftJoin(p => p.Id == e.Id)
+					orderby e.Id
+					select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		// control: the report has the right counts for this form
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationAfterDefaultIfEmptyIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				from p in parents
+					.Where(p => p.Id == e.Id)
+					.DefaultIfEmpty()
+				orderby e.Id
+				select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		// control: the report has the right counts for this form
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationAfterGroupJoinDefaultIfEmptyIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query =
+				from e in bases
+				join p in parents on e.Id equals p.Id into g
+				from p in g.DefaultIfEmpty()
+				orderby e.Id
+				select p.Children.Count();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
+		// control: the report has the right counts for this form
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6973")]
+		public void CollectionAssociationAfterLeftJoinWithResultSelectorIsEmpty([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var bases   = db.CreateLocalTable(MissedBaseData);
+			using var parents = db.CreateLocalTable(MissedParentData);
+			using var childs  = db.CreateLocalTable(MissedChildData);
+
+			var query = bases
+				.LeftJoin(parents, (e, p) => p.Id == e.Id, (e, p) => new { e, p })
+				.OrderBy(x => x.e.Id)
+				.Select(x => x.p.Children.Count());
+
+			var result = query.ToArray();
+
+			result.ShouldBe(new[] { 1, 0, 0 });
+		}
+
 		[Table("Child")]
 		[UsedImplicitly]
 		sealed class StorageTestClass
@@ -3475,6 +3773,168 @@ namespace Tests.Linq
 		{
 			public LocAssocPersonLocationLink? TheLink  { get; set; }
 			public LocAssocLocationDto         Location { get; set; } = default!;
+		}
+
+		sealed class ChoiceDataConnection : DataConnection
+		{
+			public ChoiceDataConnection(string configuration) : base(configuration)
+			{
+			}
+
+			public bool Flag { get; set; }
+		}
+
+		[Table("ChoiceItem")]
+		sealed class ChoiceItem
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			[Association(QueryExpressionMethod = nameof(ChosenImpl))]
+			public IEnumerable<ChoiceParent> Chosen { get; set; } = null!;
+
+			static Expression<Func<ChoiceItem, ChoiceDataConnection, IQueryable<ChoiceParent>>> ChosenImpl()
+			{
+				return (i, db) => (db.Flag
+						? db
+							.GetTable<ChoiceParent>()
+							.Where(p => p.Id == 1)
+						: db
+							.GetTable<ChoiceParent>()
+							.Where(p => p.Id != 1))
+					.Where(p => p.Id == i.ParentId);
+			}
+		}
+
+		[Table("ChoiceParent")]
+		sealed class ChoiceParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		static readonly ChoiceItem[]   ChoiceItemData   = [new() { Id = 1, ParentId = 1 }, new() { Id = 2, ParentId = 2 }, new() { Id = 3, ParentId = 2 }];
+		static readonly ChoiceParent[] ChoiceParentData = [new() { Id = 1 }, new() { Id = 2 }];
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'db' could not be converted to SQL.",
+			Details = "Count() over the chosen query throws for both choices. Measured on every provider family; ClickHouse and YDB don't support the correlated sub-query of the right query either.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValue([DataSources(false)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.Select(i => i.Chosen.Count())
+				.ToList();
+
+			result.ShouldBe(flag ? new[] { 1, 0, 0 } : new[] { 0, 1, 1 }, ignoreOrder: true);
+		}
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'db' could not be converted to SQL.",
+			Details = "Any() over the chosen query throws for both choices. Measured on every provider family; YDB doesn't support the correlated sub-query of the right query either.")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValueAny([DataSources(false)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.Select(i => i.Chosen.Any())
+				.ToList();
+
+			result.ShouldBe(flag ? new[] { true, false, false } : new[] { false, true, true }, ignoreOrder: true);
+		}
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'db' could not be converted to SQL.",
+			Details = "ToList() over the chosen query throws for both choices. Measured on every provider family.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValueToList([DataSources(false)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.Select(i => i.Chosen.ToList())
+				.ToList();
+
+			var chosen = result
+				.Select(list => string.Join(",", list.Select(p => p.Id)))
+				.ToList();
+
+			chosen.ShouldBe(flag ? new[] { "1", "", "" } : new[] { "", "2", "2" }, ignoreOrder: true);
+		}
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		// YDB is excluded: it doesn't support the correlated sub-query that the right query needs.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}i.Chosen{1}.Any()",
+			Details = "A filter with Any() over the chosen query throws for both choices. Measured on every provider family.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValueWhereAny([DataSources(false, TestProvName.AllYdb)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.Where(i => i.Chosen.Any())
+				.ToList();
+
+			var ids = result
+				.Select(i => i.Id)
+				.ToList();
+
+			ids.ShouldBe(flag ? new[] { 1 } : new[] { 2, 3 }, ignoreOrder: true);
+		}
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		// ClickHouse and YDB are excluded: they don't support the correlated sub-query that the right query needs.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}i.Chosen{1}.Count()",
+			Details = "A filter with Count() over the chosen query throws for both choices. Measured on every provider family.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValueWhereCount([DataSources(false, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.Where(i => i.Chosen.Count() > 0)
+				.ToList();
+
+			var ids = result
+				.Select(i => i.Id)
+				.ToList();
+
+			ids.ShouldBe(flag ? new[] { 1 } : new[] { 2, 3 }, ignoreOrder: true);
+		}
+
+		// No remote context: the association's query method takes a DataConnection subclass.
+		[ActiveIssue(6878, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}db.Flag",
+			Details = "SelectMany() over the chosen query throws for both choices. Measured on every provider family.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6878")]
+		public void AssociationChoosingQueryByContextValueSelectMany([DataSources(false)] string context, [Values] bool flag)
+		{
+			using var db      = new ChoiceDataConnection(context) { Flag = flag };
+			using var items   = db.CreateLocalTable(ChoiceItemData);
+			using var parents = db.CreateLocalTable(ChoiceParentData);
+
+			var result = db.GetTable<ChoiceItem>()
+				.SelectMany(i => i.Chosen)
+				.ToList();
+
+			var ids = result
+				.Select(p => p.Id)
+				.ToList();
+
+			ids.ShouldBe(flag ? new[] { 1 } : new[] { 2, 2 }, ignoreOrder: true);
 		}
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]

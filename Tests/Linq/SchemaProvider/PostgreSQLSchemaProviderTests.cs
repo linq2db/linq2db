@@ -13,6 +13,8 @@ using NpgsqlTypes;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.SchemaProvider
 {
 	[TestFixture]
@@ -674,6 +676,52 @@ namespace Tests.SchemaProvider
 			{
 				db.Execute($"DROP TABLE IF EXISTS {tableName}");
 				db.Execute($"DROP SEQUENCE IF EXISTS {codeSequence}");
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4707")]
+		// PostgreSQL only: the report is about the type names this provider's schema read returns.
+		// Composite types stand in for the reported ltree, which needs an extension.
+		[ActiveIssue(4707, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"schema_udt_first\"{1}but",
+			Details = "ColumnType of a column of a user-defined type is USER-DEFINED. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, not on 10 to 17; the assertions on the second type did not run.")]
+		public void SchemaProviderReportsUserDefinedTypeName([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			const string tableName  = "schema_udt_columns";
+			const string firstType  = "schema_udt_first";
+			const string secondType = "schema_udt_second";
+
+			try
+			{
+				db.Execute($"DROP TABLE IF EXISTS {tableName}");
+				db.Execute($"DROP TYPE IF EXISTS {firstType}");
+				db.Execute($"DROP TYPE IF EXISTS {secondType}");
+
+				db.Execute($"CREATE TYPE {firstType} AS (code integer)");
+				db.Execute($"CREATE TYPE {secondType} AS (code integer)");
+				db.Execute($"CREATE TABLE {tableName} (first_value {firstType}, second_value {secondType})");
+
+				var schema = db.DataProvider.GetSchemaProvider().GetSchema(
+					db,
+					new GetSchemaOptions { IncludedSchemas = ["public"] });
+
+				var table = schema.Tables.Single(t => t.TableName == tableName);
+
+				var first  = table.Columns.Single(c => c.ColumnName == "first_value").ColumnType;
+				var second = table.Columns.Single(c => c.ColumnName == "second_value").ColumnType;
+
+				first.ShouldNotBeNull();
+				first.ShouldContain(firstType);
+				second.ShouldNotBeNull();
+				second.ShouldContain(secondType);
+				first.ShouldNotBe(second);
+			}
+			finally
+			{
+				db.Execute($"DROP TABLE IF EXISTS {tableName}");
+				db.Execute($"DROP TYPE IF EXISTS {firstType}");
+				db.Execute($"DROP TYPE IF EXISTS {secondType}");
 			}
 		}
 

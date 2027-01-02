@@ -635,6 +635,83 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			}
 		}
 
+		[ActiveIssue(6765, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}False{1}but was",
+			Details = "The read is tracked after a tracking query. Measured with EF Core 3.1, 10 and 11 on PostgreSQL 18, SQLite and SQL Server 2022; MySQL and MariaDB were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6765")]
+		public void GetTableTrackingDoesNotDependOnPreviousQuery([EFDataSources] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			bool ReadIsTracked()
+			{
+				ResetChangeTracker(ctx);
+
+				db
+					.GetTable<Category>()
+					.First();
+
+				return ctx.ChangeTracker
+					.Entries<Category>()
+					.Any();
+			}
+
+			var trackedFirst = ReadIsTracked();
+
+			ctx.Categories
+				.Where(c => c.CategoryId == -1)
+				.ToLinqToDB(db)
+				.ToList();
+
+			var trackedAfterQuery = ReadIsTracked();
+
+			trackedAfterQuery.ShouldBe(trackedFirst);
+		}
+
+		[ActiveIssue(6765, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
+			Details = "The read is not tracked after a no-tracking query, but is after a tracking one. Measured with EF Core 3.1, 10 and 11 on PostgreSQL 18, SQLite and SQL Server 2022; MySQL and MariaDB were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6765")]
+		public void GetTableTrackingIsSameAfterNoTrackingQuery([EFDataSources] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			bool ReadIsTracked()
+			{
+				ResetChangeTracker(ctx);
+
+				db
+					.GetTable<Category>()
+					.First();
+
+				return ctx.ChangeTracker
+					.Entries<Category>()
+					.Any();
+			}
+
+			ctx.Categories
+				.Where(c => c.CategoryId == -1)
+				.ToLinqToDB(db)
+				.ToList();
+
+			ctx.Categories
+				.AsNoTracking()
+				.Where(c => c.CategoryId == -1)
+				.ToLinqToDB(db)
+				.ToList();
+
+			var trackedAfterNoTracking = ReadIsTracked();
+
+			ctx.Categories
+				.Where(c => c.CategoryId == -1)
+				.ToLinqToDB(db)
+				.ToList();
+
+			var trackedAfterTracking = ReadIsTracked();
+
+			trackedAfterNoTracking.ShouldBe(trackedAfterTracking);
+		}
+
 		[Test]
 		public async Task TestChangeTrackerTemporaryTable([EFIncludeDataSources(TestProvName.AllSqlServer)] string provider, [Values] bool enableFilter)
 		{

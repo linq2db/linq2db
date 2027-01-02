@@ -2584,6 +2584,136 @@ namespace Tests.Linq
 						 }).FirstOrDefault();
 		}
 
+		// SqlServer: the report's failing provider. SqlCe and SQLite: controls, the report says they return 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for count operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterCount([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new { g.Key, Count = g.Count(p => flag && p.ID > 1) });
+
+			AssertQuery(query);
+		}
+
+		// SqlServer: the report's failing provider. SqlCe and SQLite: controls, the report says they return 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for count operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterLongCount([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new { g.Key, Count = g.LongCount(p => flag && p.ID > 1) });
+
+			AssertQuery(query);
+		}
+
+		// SqlServer: the report's failing provider. SqlCe and SQLite: controls, the report says they return 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for count operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterWhereCount([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new
+				{
+					g.Key,
+					Count = g
+						.Where(p => flag && p.ID > 1)
+						.Count(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// SqlServer: the report's failing provider. SqlCe and SQLite: controls, the report says they return 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for count operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterDistinctCount([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new
+				{
+					g.Key,
+					Count = g
+						.Where(p => flag && p.ID > 1)
+						.Select(p => p.FirstName)
+						.Distinct()
+						.Count(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// SqlServer and SqlCe: the report's failing providers. SQLite: control, the report says it returns 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for sum operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Name of function(if known) = SUM",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL CE 4.0.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterSum([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new
+				{
+					g.Key,
+					Sum = g
+						.Where(p => flag && p.ID > 1)
+						.Sum(p => p.ID),
+				});
+
+			AssertQuery(query);
+		}
+
+		// SqlServer: the report's failing provider. SqlCe and SQLite: controls, the report says they return 0 / null.
+		[ActiveIssue(6874, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Operand data type NULL is invalid for max operator",
+			Details = "The aggregate gets a bare NULL as its argument and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6874")]
+		public void GroupAggregateWithClientFalseFilterMax([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flag = false;
+
+			var query = db.Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new
+				{
+					g.Key,
+					Max = g
+						.Where(p => flag && p.ID > 1)
+						.Max(p => (int?)p.ID),
+				});
+
+			AssertQuery(query);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2306")]
 		public void GuardGroupingOffOnThenDisableGuard([DataSources] string context)
 		{
@@ -3057,6 +3187,21 @@ namespace Tests.Linq
 				group c by new { c.ChildId, c.ParentId }
 				into g
 				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6796, ErrorMessage = "property Count equal to 1{0}But was:",
+			Details = "The join returns one row per source row of the group instead of one row per group. Measured on at least one version of every provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6796")]
+		public void JoinOnConstantGroupKeyWithoutAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				join g in db.Child.GroupBy(c => 1) on p.ParentID equals g.Key
+				select p.ParentID;
 
 			AssertQuery(query);
 		}
@@ -3823,6 +3968,192 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class CompoundKeyRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public static readonly CompoundKeyRow[] Data =
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 3 },
+				new() { Id = 4 },
+			];
+		}
+
+		[Table]
+		sealed class CompoundKeyDetail
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column]     public bool Flag   { get; set; }
+			[Column]     public int  Num    { get; set; }
+			[Column]     public int? Amount { get; set; }
+
+			public static readonly CompoundKeyDetail[] Data =
+			[
+				new() { Id = 1, Flag = true,  Num = 3, Amount = 3    },
+				new() { Id = 2, Flag = true,  Num = 1, Amount = null },
+				new() { Id = 3, Flag = false, Num = 3, Amount = 3    },
+			];
+		}
+
+		[ActiveIssue(6825, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "column \"g_2.Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; not run on 10 to 17.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDuckDB, ErrorMessage = "column \"Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on DuckDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Column 'g_2.Key_1' is invalid in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Select clause = g_2,Key_1",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL CE 4.0.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllAccess, ErrorMessage = "does not include the specified expression 'Key_1' as part of an aggregate function",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on ACE OLE DB, ACE ODBC and LibRed ACCDB; not run on Jet or LibRed MDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllFirebird, ErrorMessage = "Invalid expression in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Firebird 2.5, 3 and 5; not run on 4.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-00979: \"G_2\".\"Key_1\"",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Oracle 23 with the managed client, not run on the native or Devart clients; Oracle 11 to 21 return the right rows.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDB2, ErrorMessage = "42803",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on DB2.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Informix with the DB2 client; not run on the Informix client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSapHana, ErrorMessage = "'g_2.Key_1' must be in group by clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SAP HANA with the native client; not run on ODBC.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Column 'g_2.Key_1' is not under aggregate function and not in GROUP BY keys",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on ClickHouse with all three clients.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllYdb, ErrorMessage = "Column `g_2.Key_1` must either be a key column in GROUP BY",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on YDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ Key = False, Count = 3 }, { Key = True, Count = 1 }]{1}but was",
+			Details = "The selected key is not the grouped column, and the server repeats a group for each of its rows. Measured on Sybase ASE with the managed client; not run on the native client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6825")]
+		public void GroupByCompoundConditionOverLeftJoinSelectsKey([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(CompoundKeyRow.Data);
+			using var details = db.CreateLocalTable(CompoundKeyDetail.Data);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Num };
+
+			var result = rows
+				.GroupBy(r => r.Flag && r.Num > 2)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToList();
+
+			result
+				.OrderBy(r => r.Key)
+				.ShouldBe(new[]
+				{
+					new { Key = false, Count = 3 },
+					new { Key = true,  Count = 1 },
+				});
+		}
+
+		[ActiveIssue(6825, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "column \"g_2.Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; not run on 10 to 17.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDuckDB, ErrorMessage = "column \"Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on DuckDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Column 'g_2.Key_1' is invalid in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Select clause = g_2,Key_1",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL CE 4.0.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllAccess, ErrorMessage = "does not include the specified expression 'Key_1' as part of an aggregate function",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on ACE OLE DB, ACE ODBC and LibRed ACCDB; not run on Jet or LibRed MDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllFirebird, ErrorMessage = "Invalid expression in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Firebird 2.5, 3 and 5; not run on 4.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-00979: \"G_2\".\"Key_1\"",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Oracle 23 with the managed client, not run on the native or Devart clients; Oracle 11 to 21 return the right rows.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDB2, ErrorMessage = "42803",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on DB2.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Informix with the DB2 client; not run on the Informix client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSapHana, ErrorMessage = "'g_2.Key_1' must be in group by clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SAP HANA with the native client; not run on ODBC.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Column 'g_2.Key_1' is not under aggregate function and not in GROUP BY keys",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on ClickHouse with all three clients.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllYdb, ErrorMessage = "Column `g_2.Key_1` must either be a key column in GROUP BY",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on YDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ Key = False, Count = 3 }, { Key = True, Count = 1 }]{1}but was",
+			Details = "The selected key is not the grouped column, and the server repeats a group for each of its rows. Measured on Sybase ASE with the managed client; not run on the native client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6825")]
+		public void GroupByNullableAndConditionOverLeftJoinSelectsKey([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(CompoundKeyRow.Data);
+			using var details = db.CreateLocalTable(CompoundKeyDetail.Data);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Amount };
+
+			var result = rows
+				.GroupBy(r => r.Flag && r.Amount > 2)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToList();
+
+			result
+				.OrderBy(r => r.Key)
+				.ShouldBe(new[]
+				{
+					new { Key = false, Count = 3 },
+					new { Key = true,  Count = 1 },
+				});
+		}
+
+		[ActiveIssue(6825, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "column \"g_2.Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; not run on 10 to 17.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDuckDB, ErrorMessage = "column \"Key_1\" must appear in the GROUP BY clause",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on DuckDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Column 'g_2.Key_1' is invalid in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Select clause = g_2,Key_1",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SQL CE 4.0.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllAccess, ErrorMessage = "does not include the specified expression 'Key_1' as part of an aggregate function",
+			Details = "The selected key is not the grouped column and the engine rejects it. Measured on ACE OLE DB, ACE ODBC and LibRed ACCDB; not run on Jet or LibRed MDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllFirebird, ErrorMessage = "Invalid expression in the select list",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Firebird 2.5, 3 and 5; not run on 4.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-00979: \"G_2\".\"Key_1\"",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Oracle 23 with the managed client, not run on the native or Devart clients; Oracle 11 to 21 return the right rows.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllDB2, ErrorMessage = "42803",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on DB2.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on Informix with the DB2 client; not run on the Informix client.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSapHana, ErrorMessage = "'g_2.Key_1' must be in group by clause",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on SAP HANA with the native client; not run on ODBC.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Column 'g_2.Key_1' is not under aggregate function and not in GROUP BY keys",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on ClickHouse with all three clients.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllYdb, ErrorMessage = "Column `g_2.Key_1` must either be a key column in GROUP BY",
+			Details = "The selected key is not the grouped column and the server rejects it. Measured on YDB.")]
+		[ActiveIssue(6825, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ Key = False, Count = 1 }, { Key = True, Count = 3 }]{1}but was",
+			Details = "The selected key is not the grouped column, and the server repeats a group for each of its rows. Measured on Sybase ASE with the managed client; not run on the native client.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6825")]
+		public void GroupByNullableOrConditionOverLeftJoinSelectsKey([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(CompoundKeyRow.Data);
+			using var details = db.CreateLocalTable(CompoundKeyDetail.Data);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Amount };
+
+			var result = rows
+				.GroupBy(r => r.Flag || r.Amount > 2)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToList();
+
+			result
+				.OrderBy(r => r.Key)
+				.ShouldBe(new[]
+				{
+					new { Key = false, Count = 1 },
+					new { Key = true,  Count = 3 },
+				});
+		}
+
 		[Test]
 		public void GroupByFilterWithBetweenOfAggregate([DataSources] string context)
 		{
@@ -4067,6 +4398,84 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class ConsumerGroupItem
+		{
+			[PrimaryKey] public int Id  { get; set; }
+			[Column]     public int Cat { get; set; }
+			[Column]     public int Val { get; set; }
+
+			public static readonly ConsumerGroupItem[] Data =
+			[
+				new() { Id = 1,  Cat = 1, Val = 5  },
+				new() { Id = 2,  Cat = 1, Val = 15 },
+				new() { Id = 3,  Cat = 1, Val = 25 },
+				new() { Id = 4,  Cat = 2, Val = 10 },
+				new() { Id = 5,  Cat = 2, Val = 20 },
+				new() { Id = 6,  Cat = 2, Val = 21 },
+				new() { Id = 7,  Cat = 3, Val = 1  },
+				new() { Id = 8,  Cat = 3, Val = 7  },
+				new() { Id = 9,  Cat = 3, Val = 8  },
+				new() { Id = 10, Cat = 3, Val = 8  },
+			];
+		}
+
+		[Table]
+		sealed class ConsumerGroupCategory
+		{
+			[PrimaryKey] public int Id        { get; set; }
+			[Column]     public int Threshold { get; set; }
+
+			public static readonly ConsumerGroupCategory[] Data =
+			[
+				new() { Id = 1, Threshold = 10 },
+				new() { Id = 2, Threshold = 20 },
+				new() { Id = 3, Threshold = 0  },
+			];
+		}
+
+		[ActiveIssue(6698, Configurations = [TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllSapHana, TestProvName.AllFirebird], ErrorMessage = "c_1.Threshold",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on SQLite, SQL Server 2017, 2022 and 2025, MySQL 5.7 and 8.0, MariaDB 11, SAP HANA (native client) and Firebird 2.5, 3 and 5; not run on the other versions and clients of these servers.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"c_1\" not found",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on DuckDB.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"c_1\"",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; not run on 10 to 17.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"C_1\".\"Threshold\"",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on Oracle 11 to 23 with the managed client; not run on the native or Devart clients.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'c_1' does not match",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on Sybase with the managed client; not run on the native client.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllSqlCe, ErrorMessage = "c_1,Column name = Threshold",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on SQL CE 4.0.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on DB2.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on Informix with the DB2 client; not run on the Informix client.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on ACE ODBC; not run on Jet.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
+			Details = "The query reads a column of the joined table where that table is not in scope. Measured on ACE OLE DB; not run on Jet.")]
+		[ActiveIssue(6698, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Function COUNT is not supported",
+			Details = "The query reads a column of the joined table where that table is not in scope; this engine reports the aggregate instead. Measured on LibRed ACCDB; not run on LibRed MDB.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6698")]
+		public void GroupAggregateInConsumerSubqueryReadsJoinedSource([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var items = db.CreateLocalTable(ConsumerGroupItem.Data);
+			using var cats  = db.CreateLocalTable(ConsumerGroupCategory.Data);
+
+			var query =
+				from g in items.GroupBy(x => x.Cat)
+				join c in cats on g.Key equals c.Id
+				select new
+				{
+					g.Key,
+					N = cats.Count(o => o.Id <= g.Count(i => i.Val > c.Threshold)),
+				};
+
+			AssertQuery(query);
+		}
+
 		sealed class GroupByKeyValueTable
 		{
 			[PrimaryKey]
@@ -4262,6 +4671,57 @@ namespace Tests.Linq
 			var lengths = query.ToArray();
 
 			lengths.ShouldBe([3]);
+		}
+
+		[ActiveIssue(6969, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of aggregate function MIN()",
+			Details = "One aggregate is nested in another and the engine rejects it. Measured on SQLite. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL93Minus], ErrorMessage = "aggregate function calls cannot be nested",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on DuckDB and PostgreSQL 9.2 and 9.3. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllPostgreSQL95Plus, ErrorMessage = "aggregate functions are not allowed in FILTER",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on PostgreSQL 9.5, 18 and 19; not run on 10 to 17. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Cannot perform an aggregate function on an expression containing an aggregate or a subquery",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on SQL Server 2017, 2022 and 2025 with the Microsoft client; not run on the other versions or the System client. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Nested aggregate expressions are not allowed",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on SQL CE 4.0. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllMySql, ErrorMessage = "Invalid use of group function",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on MySQL 5.7 and 8.0 and MariaDB 11 with MySqlConnector; not run on MySql.Data. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00937",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on Oracle 11 to 23 with the managed client; not run on the native or Devart clients. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllFirebird, ErrorMessage = "Nested aggregate and window functions are not allowed",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on Firebird 2.5, 3 and 5; not run on 4. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllSapHana, ErrorMessage = "group function is nested",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on SAP HANA with the native client; not run on ODBC. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "Cannot have aggregate function in expression",
+			Details = "One aggregate is nested in another and the engine rejects it. Measured on ACE OLE DB and ACE ODBC; not run on Jet. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Function MIN is not supported",
+			Details = "One aggregate is nested in another and the engine rejects it. Measured on LibRed ACCDB; not run on LibRed MDB. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllClickHouse, ErrorMessage = "is found inside another aggregate function",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on ClickHouse with all three clients. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllDB2, ErrorMessage = "42607",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on DB2. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on Informix with the DB2 client; not run on the Informix client. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllYdb, ErrorMessage = "Member not found: Min0",
+			Details = "One aggregate is nested in another and the server rejects it. Measured on YDB. A refusal turns this red too.")]
+		[ActiveIssue(6969, Configuration = TestProvName.AllSybase, ErrorMessage = "Expected: 0{0}But was:  6",
+			Details = "One aggregate is nested in another, and the server returns the same sum for every group. Measured on Sybase ASE with the managed client; not run on the native client. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6969")]
+		public void GroupAggregateFilterReadingAnotherAggregateOfSameGroup([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Sum = g
+						.Where(c => c.ChildID > g.Min(x => x.ChildID))
+						.Sum(c => c.ChildID),
+				};
+
+			AssertQuery(query);
 		}
 
 		[Table]
@@ -4891,6 +5351,46 @@ namespace Tests.Linq
 			//    zz = zz.OrderBy(a => a.FirstName);
 
 			var res = zz.ToList();
+		}
+
+		// SqlCe: the report's provider. SQLite: control, the report's other providers return the right rows.
+		[ActiveIssue(6752, Configuration = TestProvName.AllSqlCe, ErrorMessage = "<> { Key = , Count = 2, All = False }",
+			Details = "All returns false for the group with the NULL key, where the rows give true. Measured on SQL CE 4.0.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6752")]
+		public void SubqueryOverGroupBesideAggregate([IncludeDataSources(true, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new
+				{
+					g.Key,
+					Count = g.Count(),
+					All   = g.All(p => p.ParentID > 1),
+				});
+
+			AssertQuery(query);
+		}
+
+		// SqlCe: the report's provider. SQLite: control, the report's other providers return the right rows.
+		[ActiveIssue(6752, Configuration = TestProvName.AllSqlCe, ErrorMessage = "<> { Key = , Count = 2, Any = True }",
+			Details = "Any returns true for the group with the NULL key, where the rows give false. Measured on SQL CE 4.0.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6752")]
+		public void AnySubqueryOverGroupBesideAggregate([IncludeDataSources(true, ProviderName.SqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new
+				{
+					g.Key,
+					Count = g.Count(),
+					Any   = g.Any(p => p.ParentID < 2),
+				});
+
+			AssertQuery(query);
 		}
 
 		[Table]

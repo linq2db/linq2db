@@ -2400,6 +2400,343 @@ namespace Tests.Linq
 			Assert.That(q1, Is.EqualTo(q2));
 		}
 
+		sealed class NestedAggParent
+		{
+			[PrimaryKey] public int ParentID { get; set; }
+
+			public static readonly NestedAggParent[] Data =
+			[
+				new() { ParentID = 1 },
+				new() { ParentID = 2 },
+			];
+		}
+
+		sealed class NestedAggChild
+		{
+			[PrimaryKey] public int      ChildID  { get; set; }
+			[Column]     public int      ParentID { get; set; }
+			[Column]     public double   Amount   { get; set; }
+			[Column]     public DateTime Created  { get; set; }
+
+			public static readonly NestedAggChild[] Data =
+			[
+				new() { ChildID = 11, ParentID = 1, Amount = 1.5, Created = new DateTime(2020, 1, 1) },
+				new() { ChildID = 12, ParentID = 1, Amount = 2.5, Created = new DateTime(2020, 2, 2) },
+				new() { ChildID = 21, ParentID = 2, Amount = 4,   Created = new DateTime(2020, 3, 3) },
+			];
+		}
+
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql80], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "The rows are right, but the query selects 3 columns instead of 2. Measured on SQLite.MS, SQLite.Classic, Access.LibRed.Accdb and MySqlConnector 8.0, direct and remote; SQLite with MiniProfiler, the LibRed mdb file and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Could not convert string 'M{0}' to INT32",
+			Details = "The query fails, the column count is not reached. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'M{0}' to data type int",
+			Details = "The query fails, the column count is not reached. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorMessage = "invalid input syntax for{0}integer: \"M",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 were not run.")]
+		[ActiveIssue(6971, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "failed to find conversion function from unknown to text",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.2, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-01722",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 12, 18, 19, 21 and 23 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-01427",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 11 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSapHana, ErrorMessage = "not a valid number string 'M",
+			Details = "The query fails, the column count is not reached. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebird4Plus, ErrorMessage = "conversion error from string \"M",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 5, direct and remote; Firebird 4 was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebirdLess4, ErrorMessage = "multiple rows in singleton select",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 2.5 and 3, direct and remote.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = "Subquery return{0}more than 1",
+			Details = "The query fails, the column count is not reached. Measured on Sybase.Managed, MySqlConnector 5.7 and MariaDB 11, direct and remote; the native Sybase client and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllDB2, ProviderName.InformixDB2], ErrorMessage = "ERROR [21000]",
+			Details = "The query fails, the column count is not reached. Measured on DB2 and Informix.DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "The provider could not determine the String value",
+			Details = "Reading the rows fails, the column count is not reached. Measured on Access.Ace.OleDb, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The query fails, the column count is not reached. Measured on Access.Ace.Odbc, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed",
+			Details = "The query fails, the column count is not reached. Measured on SqlCe, direct and remote.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6971")]
+		public void SetOperationOverNestedNonNullableAggregateMinMax([DataSources] string context, [Values] bool max)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(NestedAggParent.Data);
+			using var children = db.CreateLocalTable(NestedAggChild.Data);
+
+			var source = max
+				? from p in parents
+				  select new
+				  {
+					  p.ParentID,
+					  N = children
+						  .Where(c => c.ParentID == p.ParentID)
+						  .Max(c => c.ChildID),
+				  }
+				: from p in parents
+				  select new
+				  {
+					  p.ParentID,
+					  N = children
+						  .Where(c => c.ParentID == p.ParentID)
+						  .Min(c => c.ChildID),
+				  };
+
+			var query = source.Concat(source);
+
+			AssertQuery(query);
+
+			query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count
+				.ShouldBe(2);
+		}
+
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql80], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "The rows are right, but the query selects 3 columns instead of 2. Measured on SQLite.MS, SQLite.Classic, Access.LibRed.Accdb and MySqlConnector 8.0, direct and remote; SQLite with MiniProfiler, the LibRed mdb file and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Could not convert string 'Average' to DOUBLE",
+			Details = "The query fails, the column count is not reached. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Error converting data type nvarchar to float",
+			Details = "The query fails, the column count is not reached. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorMessage = "invalid input syntax for type double precision: \"Average\"",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 were not run.")]
+		[ActiveIssue(6971, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "failed to find conversion function from unknown to text",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.2, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-01722",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 12, 18, 19, 21 and 23 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-01427",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 11 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSapHana, ErrorMessage = "not a valid number string 'Average'",
+			Details = "The query fails, the column count is not reached. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebird4Plus, ErrorMessage = "conversion error from string \"Average\"",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 5, direct and remote; Firebird 4 was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebirdLess4, ErrorMessage = "multiple rows in singleton select",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 2.5 and 3, direct and remote.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = "Subquery return{0}more than 1",
+			Details = "The query fails, the column count is not reached. Measured on Sybase.Managed, MySqlConnector 5.7 and MariaDB 11, direct and remote; the native Sybase client and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllDB2, ProviderName.InformixDB2], ErrorMessage = "ERROR [21000]",
+			Details = "The query fails, the column count is not reached. Measured on DB2 and Informix.DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "The provider could not determine the String value",
+			Details = "Reading the rows fails, the column count is not reached. Measured on Access.Ace.OleDb, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The query fails, the column count is not reached. Measured on Access.Ace.Odbc, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed",
+			Details = "The query fails, the column count is not reached. Measured on SqlCe, direct and remote.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6971")]
+		public void SetOperationOverNestedNonNullableAggregateAverage([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(NestedAggParent.Data);
+			using var children = db.CreateLocalTable(NestedAggChild.Data);
+
+			var source =
+				from p in parents
+				select new
+				{
+					p.ParentID,
+					N = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Average(c => c.Amount),
+				};
+
+			var query = source.Concat(source);
+
+			AssertQuery(query);
+
+			query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count
+				.ShouldBe(2);
+		}
+
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql80], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "The rows are right, but the query selects 3 columns instead of 2. Measured on SQLite.MS, SQLite.Classic, Access.LibRed.Accdb and MySqlConnector 8.0, direct and remote; SQLite with MiniProfiler, the LibRed mdb file and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDuckDB, ErrorMessage = "invalid timestamp field format: \"Max\"",
+			Details = "The query fails, the column count is not reached. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting date and/or time from character string",
+			Details = "The query fails, the column count is not reached. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorMessage = "invalid input syntax for type timestamp: \"Max\"",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 were not run.")]
+		[ActiveIssue(6971, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "failed to find conversion function from unknown to text",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.2, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-01858",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 12, 18, 19, 21 and 23 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-01427",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 11 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSapHana, ErrorMessage = "Error while parsing Max as TIMESTAMP",
+			Details = "The query fails, the column count is not reached. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebird4Plus, ErrorMessage = "conversion error from string \"Max\"",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 5, direct and remote; Firebird 4 was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebirdLess4, ErrorMessage = "multiple rows in singleton select",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 2.5 and 3, direct and remote.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = "Subquery return{0}more than 1",
+			Details = "The query fails, the column count is not reached. Measured on Sybase.Managed, MySqlConnector 5.7 and MariaDB 11, direct and remote; the native Sybase client and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllDB2, ProviderName.InformixDB2], ErrorMessage = "ERROR [21000]",
+			Details = "The query fails, the column count is not reached. Measured on DB2 and Informix.DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "The provider could not determine the String value",
+			Details = "Reading the rows fails, the column count is not reached. Measured on Access.Ace.OleDb, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The query fails, the column count is not reached. Measured on Access.Ace.Odbc, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlCe, ErrorMessage = "syntax error in the date format. [ Expression = Max ]",
+			Details = "The query fails, the column count is not reached. Measured on SqlCe, direct and remote.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6971")]
+		public void SetOperationOverNestedNonNullableAggregateDateTime([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(NestedAggParent.Data);
+			using var children = db.CreateLocalTable(NestedAggChild.Data);
+
+			var source =
+				from p in parents
+				select new
+				{
+					p.ParentID,
+					N = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => c.Created),
+				};
+
+			var query = source.Concat(source);
+
+			AssertQuery(query);
+
+			query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count
+				.ShouldBe(2);
+		}
+
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql80], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"'Min'\"",
+			Details = "The rows are right, but the query selects the name of the aggregate. Measured on SQLite.MS, SQLite.Classic, Access.LibRed.Accdb and MySqlConnector 8.0, direct and remote; SQLite with MiniProfiler, the LibRed mdb file and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Could not convert string 'Min' to INT32",
+			Details = "The query fails, the SQL check is not reached. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'Min' to data type int",
+			Details = "The query fails, the SQL check is not reached. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorMessage = "invalid input syntax for{0}integer: \"Min\"",
+			Details = "The query fails, the SQL check is not reached. Measured on PostgreSQL 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 were not run.")]
+		[ActiveIssue(6971, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "failed to find conversion function from unknown to integer",
+			Details = "The query fails, the SQL check is not reached. Measured on PostgreSQL 9.2, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-01722",
+			Details = "The query fails, the SQL check is not reached. Measured on Oracle 12, 18, 19, 21 and 23 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-01427",
+			Details = "The query fails, the SQL check is not reached. Measured on Oracle 11 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSapHana, ErrorMessage = "not a valid number string 'Min'",
+			Details = "The query fails, the SQL check is not reached. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebird4Plus, ErrorMessage = "conversion error from string \"Min\"",
+			Details = "The query fails, the SQL check is not reached. Measured on Firebird 5, direct and remote; Firebird 4 was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebirdLess4, ErrorMessage = "multiple rows in singleton select",
+			Details = "The query fails, the SQL check is not reached. Measured on Firebird 2.5 and 3, direct and remote.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = "Subquery return{0}more than 1",
+			Details = "The query fails, the SQL check is not reached. Measured on Sybase.Managed, MySqlConnector 5.7 and MariaDB 11, direct and remote; the native Sybase client and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [21000]",
+			Details = "The query fails, the SQL check is not reached. Measured on DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = ProviderName.InformixDB2, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails, the SQL check is not reached. Measured on Informix.DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "The provider could not determine the String value",
+			Details = "Reading the rows fails, the SQL check is not reached. Measured on Access.Ace.OleDb, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The query fails, the SQL check is not reached. Measured on Access.Ace.Odbc, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed",
+			Details = "The query fails, the SQL check is not reached. Measured on SqlCe, direct and remote.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6971")]
+		public void SetOperationOverNestedNonNullableAggregateInOneBranch([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(NestedAggParent.Data);
+			using var children = db.CreateLocalTable(NestedAggChild.Data);
+
+			var aggregated =
+				from p in parents
+				select new
+				{
+					p.ParentID,
+					N = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Min(c => c.ChildID),
+				};
+
+			var plain =
+				from p in parents
+				select new
+				{
+					p.ParentID,
+					N = 0,
+				};
+
+			var query = aggregated.Concat(plain);
+
+			AssertQuery(query);
+
+			query.ToSqlQuery().Sql.ShouldNotContain("'Min'");
+		}
+
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql80], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "The rows are right, but the query selects 3 columns instead of 2. Measured on SQLite.MS, SQLite.Classic, Access.LibRed.Accdb and MySqlConnector 8.0, direct and remote; SQLite with MiniProfiler, the LibRed mdb file and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Could not convert string 'Min' to INT32",
+			Details = "The query fails, the column count is not reached. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'Min' to data type int",
+			Details = "The query fails, the column count is not reached. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorMessage = "invalid input syntax for{0}integer: \"Min\"",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 were not run.")]
+		[ActiveIssue(6971, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "failed to find conversion function from unknown to text",
+			Details = "The query fails, the column count is not reached. Measured on PostgreSQL 9.2, direct and remote.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-01722",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 12, 18, 19, 21 and 23 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-01427",
+			Details = "The query fails, the column count is not reached. Measured on Oracle 11 Managed, direct and remote; Oracle Native and Devart were not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSapHana, ErrorMessage = "not a valid number string 'Min'",
+			Details = "The query fails, the column count is not reached. Measured on SAP HANA with the native client, direct and remote; ODBC was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebird4Plus, ErrorMessage = "conversion error from string \"Min\"",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 5, direct and remote; Firebird 4 was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllFirebirdLess4, ErrorMessage = "multiple rows in singleton select",
+			Details = "The query fails, the column count is not reached. Measured on Firebird 2.5 and 3, direct and remote.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB], ErrorMessage = "Subquery return{0}more than 1",
+			Details = "The query fails, the column count is not reached. Measured on Sybase.Managed, MySqlConnector 5.7 and MariaDB 11, direct and remote; the native Sybase client and MySql.Data were not run.")]
+		[ActiveIssue(6971, Configurations = [TestProvName.AllDB2, ProviderName.InformixDB2], ErrorMessage = "ERROR [21000]",
+			Details = "The query fails, the column count is not reached. Measured on DB2 and Informix.DB2, direct and remote; the client showed only the SQLSTATE, the server text was not seen.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The query fails, the column count is not reached. Measured on Access.Ace.OleDb and Access.Ace.Odbc, direct and remote; Jet was not run.")]
+		[ActiveIssue(6971, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed",
+			Details = "The query fails, the column count is not reached. Measured on SqlCe, direct and remote.")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6971")]
+		public void SetOperationOverNestedNonNullableAggregateUnion([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(NestedAggParent.Data);
+			using var children = db.CreateLocalTable(NestedAggChild.Data);
+
+			var source =
+				from p in parents
+				select new
+				{
+					p.ParentID,
+					N = children
+						.Where(c => c.ParentID == p.ParentID)
+						.Min(c => c.ChildID),
+				};
+
+			var query = source.Union(source);
+
+			AssertQuery(query);
+
+			query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count
+				.ShouldBe(2);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4220")]
 		public void UnionAllSiblingEntitiesWithTypedNullPlaceholders([DataSources] string context)
 		{

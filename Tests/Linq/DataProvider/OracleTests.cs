@@ -2536,6 +2536,20 @@ namespace Tests.DataProvider
 			}
 		}
 
+		// Managed ODP.NET only: the reported failures are there; the native and Devart clients were not measured.
+		[ActiveIssue(6147, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}02:00:00{1}but was",
+			Details = "A TIMESTAMP WITH TIME ZONE at 02:13:21 Europe/Berlin CEST in the repeated hour is read with the offset +01:00; the server returns +02:00 for it. Measured on Oracle 11, 12, 18, 19, 21 and 23.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6147")]
+		public void TimestampTZInRepeatedHourKeepsOffset([IncludeDataSources(TestProvName.AllOracleManaged)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var value = db.Execute<DateTimeOffset>("SELECT TO_TIMESTAMP_TZ('2025-10-26 02:13:21 Europe/Berlin CEST', 'YYYY-MM-DD HH24:MI:SS TZR TZD') FROM DUAL");
+
+			value.DateTime.ShouldBe(new DateTime(2025, 10, 26, 2, 13, 21));
+			value.Offset.ShouldBe(TimeSpan.FromHours(2));
+		}
+
 		private static IEnumerable<Person> PersonSelectByKey(IDataContext dataConnection, int id)
 		{
 			return dataConnection.QueryProc<Person>("PERSON_SELECTBYKEY",

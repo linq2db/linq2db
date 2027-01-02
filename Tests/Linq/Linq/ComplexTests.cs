@@ -817,6 +817,34 @@ namespace Tests.Linq
 			depth.Z2.ShouldBe(44);
 		}
 
+		public record Palette(string Foreground, string Background);
+
+		[Column("ColourForeground", "Palette.Foreground", DataType = DataType.NChar, Length = 6, CanBeNull = false)]
+		[Column("ColourBackground", "Palette.Background", DataType = DataType.NChar, Length = 6, CanBeNull = false)]
+		sealed class PaletteEntity
+		{
+			[PrimaryKey] public required int     Id      { get; init; }
+			             public required Palette Palette { get; init; }
+		}
+
+		[ActiveIssue(4758, ErrorTypeName = "System.ArgumentException", ErrorMessage = "ComplexTests+Palette' does not have a default constructor",
+			Details = "The mapping of a positional record as a composite property is refused before the table is created, so the insert and the read were not reached. Measured on every local provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4758")]
+		public void CompositeRecordPropertyIsMaterialized([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new PaletteEntity { Id = 1, Palette = new Palette("FF0000", "00FF00") },
+			});
+
+			var rows = table.ToList();
+
+			rows.Count.ShouldBe(1);
+			rows[0].Id.ShouldBe(1);
+			rows[0].Palette.ShouldBe(new Palette("FF0000", "00FF00"));
+		}
+
 		// The message opens with a TableContext id that changes every run, so the fragment starts after it. One
 		// cause across all 112 cases, direct and remote.
 		[ActiveIssue(4139, ErrorTypeName = "LinqToDB.LinqToDBException",

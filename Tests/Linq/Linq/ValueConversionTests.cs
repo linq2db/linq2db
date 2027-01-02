@@ -488,6 +488,269 @@ namespace Tests.Linq
 			count.ShouldBe(4);
 		}
 
+		enum BranchKind
+		{
+			A,
+			B,
+		}
+
+		[Table]
+		sealed class ConvertedBranchRow
+		{
+			[PrimaryKey]          public int        Id { get; set; }
+			[Column]              public int        I  { get; set; }
+			[Column(Length = 1)]  public bool       YN { get; set; }
+			[Column(Length = 1)]  public BranchKind E  { get; set; }
+			[Column(Length = 10)] public int        N  { get; set; }
+		}
+
+		static MappingSchema ConvertedBranchMappingSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ConvertedBranchRow>()
+					.Property(e => e.YN)
+						.HasConversion(v => v ? "Y" : "N", v => v == "Y")
+					.Property(e => e.E)
+						.HasConversion(v => v == BranchKind.A ? "A" : "B", v => v == "A" ? BranchKind.A : BranchKind.B)
+					.Property(e => e.N)
+						.HasConversion(v => v.ToString(CultureInfo.InvariantCulture), v => int.Parse(v, CultureInfo.InvariantCulture))
+				.Build();
+
+			return ms;
+		}
+
+		static readonly ConvertedBranchRow[] ConvertedBranchData =
+		[
+			new() { Id = 1, I = 1, YN = true, E = BranchKind.B, N = 20 },
+			new() { Id = 2, I = 5, YN = true, E = BranchKind.B, N = 20 },
+		];
+
+		[ActiveIssue(6774, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types boolean and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'Y' to data type int",
+			Details = "The query fails. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The query fails. Measured on DB2 LUW, direct and remote, where the client lost the server text; DB2 z/OS is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid number",
+			Details = "The query fails. Measured on SAP HANA with the native client, direct and remote; ODBC is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed.",
+			Details = "The query fails. Measured on SQL CE, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type BOOLEAN and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Bool",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "The column branch is read as false. Measured on ClickHouse.Driver, direct and remote; the other two clients return the expected values.")]
+		[ActiveIssue(6774, Configuration = ProviderName.SQLiteMS, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "The column branch is read as false. Measured on SQLite.MS, direct; the remote context returns the expected values.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6774")]
+		public void ConditionalConstantBranchUsesColumnConverter([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ConvertedBranchMappingSchema());
+			using var t  = db.CreateLocalTable(ConvertedBranchData);
+
+			var result = t
+				.OrderBy(r => r.I)
+				.Select(r => r.I > 1 ? r.YN : false)
+				.ToArray();
+
+			result.ShouldBe([false, true]);
+		}
+
+		[ActiveIssue(6774, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types boolean and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'Y' to data type int",
+			Details = "The query fails. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The query fails. Measured on DB2 LUW, direct and remote, where the client lost the server text; DB2 z/OS is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid number",
+			Details = "The query fails. Measured on SAP HANA with the native client, direct and remote; ODBC is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed.",
+			Details = "The query fails. Measured on SQL CE, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type BOOLEAN and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Bool",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6774, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllSQLite], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[True, True]{1}but was",
+			Details = "The constant true is read as false; on SQLite.MS (direct) and ClickHouse.Driver the column branch is read as false too. Measured on Access ACE (OLE DB, ODBC), Access.LibRed.Accdb, ClickHouse (three clients), Firebird 2.5, 3 and 5, MySQL 5.7 and 8 (MySqlConnector), MariaDB 11 and both SQLite clients, direct and remote; Jet, LibRed.Mdb, Firebird 4 and MySql.Data are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6774")]
+		public void ConditionalTrueConstantBranchUsesColumnConverter([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ConvertedBranchMappingSchema());
+			using var t  = db.CreateLocalTable(ConvertedBranchData);
+
+			var result = t
+				.OrderBy(r => r.I)
+				.Select(r => r.I > 1 ? r.YN : true)
+				.ToArray();
+
+			result.ShouldBe([true, true]);
+		}
+
+		[ActiveIssue(6774, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types integer and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'B' to data type int",
+			Details = "The query fails. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The query fails. Measured on DB2 LUW, direct and remote, where the client lost the server text; DB2 z/OS is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid number",
+			Details = "The query fails. Measured on SAP HANA with the native client, direct and remote; ODBC is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed.",
+			Details = "The query fails. Measured on SQL CE, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type INTEGER_LITERAL and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Int32",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6774, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllSQLite], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[BranchKind.A, BranchKind.B]{1}but was",
+			Details = "The constant A is read as B. Measured on Access ACE (OLE DB, ODBC), Access.LibRed.Accdb, ClickHouse (three clients), Firebird 2.5, 3 and 5, MySQL 5.7 and 8 (MySqlConnector), MariaDB 11 and both SQLite clients, direct and remote; Jet, LibRed.Mdb, Firebird 4 and MySql.Data are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6774")]
+		public void ConditionalEnumConstantBranchUsesColumnConverter([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ConvertedBranchMappingSchema());
+			using var t  = db.CreateLocalTable(ConvertedBranchData);
+
+			var result = t
+				.OrderBy(r => r.I)
+				.Select(r => r.I > 1 ? r.E : BranchKind.A)
+				.ToArray();
+
+			result.ShouldBe([BranchKind.A, BranchKind.B]);
+		}
+
+		// SQLite is not gated: the issue reports LinqToDBConvertException there with 6.6.0, and this test passes.
+		[ActiveIssue(6774,Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types integer and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type INTEGER_LITERAL and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Int32",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column{0}value failed",
+			Details = "The result cannot be read. Measured on ClickHouse.Driver, direct and remote; the other two clients return the expected values.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6774")]
+		public void ConditionalNumberConstantBranchUsesColumnConverter([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ConvertedBranchMappingSchema());
+			using var t  = db.CreateLocalTable(ConvertedBranchData);
+
+			var result = t
+				.OrderBy(r => r.I)
+				.Select(r => r.I > 1 ? r.N : 7)
+				.ToArray();
+
+			result.ShouldBe([7, 20]);
+		}
+
+		[ActiveIssue(6774, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types boolean and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'Y' to data type bit",
+			Details = "The query fails. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The query fails. Measured on DB2 LUW, direct and remote, where the client lost the server text; DB2 z/OS is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed.",
+			Details = "The query fails. Measured on SQL CE, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'BIT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type BOOLEAN and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Bool",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6774, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "The column branch is read as false. Measured on ClickHouse.Driver, direct and remote; the other two clients return the expected values.")]
+		[ActiveIssue(6774, Configuration = ProviderName.SQLiteMS, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "The column branch is read as false. Measured on SQLite.MS, direct; the remote context returns the expected values.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6774")]
+		public void ConditionalVariableBranchUsesColumnConverter([DataSources] string context)
+		{
+			var fallback = false;
+
+			using var db = GetDataContext(context, ConvertedBranchMappingSchema());
+			using var t  = db.CreateLocalTable(ConvertedBranchData);
+
+			var result = t
+				.OrderBy(r => r.I)
+				.Select(r => r.I > 1 ? r.YN : fallback)
+				.ToArray();
+
+			result.ShouldBe([false, true]);
+		}
+
+		sealed class JNConverter() : ValueConverter<bool, string>(v => v ? "J" : "N", v => v == "J", false);
+
+		[Table]
+		sealed class JNRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(JNConverter))]
+			public bool JN { get; set; }
+		}
+
+		[ActiveIssue(6791, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "CASE types boolean and text cannot be matched",
+			Details = "The query fails. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; 10 to 17 are untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Conversion failed when converting the nvarchar value 'N' to data type int",
+			Details = "The query fails. Measured on SQL Server 2017, 2022 and 2025 with Microsoft.Data.SqlClient, direct and remote; other versions and System.Data.SqlClient are untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00932",
+			Details = "The query fails. Measured on Oracle 11, 12, 18, 19, 21 and 23 with the managed client, direct and remote; the native and Devart clients are untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [22018]",
+			Details = "The query fails. Measured on DB2 LUW, direct and remote, where the client lost the server text; DB2 z/OS is untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The query fails. Measured on Informix.DB2, direct and remote, where the client lost the server text; the native client is untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid number",
+			Details = "The query fails. Measured on SAP HANA with the native client, direct and remote; ODBC is untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Data conversion failed.",
+			Details = "The query fails. Measured on SQL CE, direct and remote.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllSybase, ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "The query fails. Measured on Sybase.Managed, direct and remote; the native client is untested.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Cannot mix values of type BOOLEAN and VARCHAR in CASE expression",
+			Details = "The query fails. Measured on DuckDB, direct and remote.")]
+		[ActiveIssue(6791, Configuration = TestProvName.AllYdb, ErrorMessage = "Cannot infer common type for Utf8 and Bool",
+			Details = "The query fails. Measured on YDB, direct and remote.")]
+		[ActiveIssue(6791, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "The column value true is read as false. Measured on ClickHouse.Driver, direct and remote; the other two clients return the expected values.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6791")]
+		public void ConditionalBooleanConstantBranchUsesColumnConverter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new JNRow[] { new() { Id = 1, JN = false }, new() { Id = 2, JN = true } });
+
+			var result = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(t.Id > 0 ? t.JN : false))
+				.ToList();
+
+			result.ShouldBe([false, true]);
+		}
+
 		[Test]
 		public void CoalesceConcatTest([DataSources(false)] string context)
 		{
@@ -2764,6 +3027,278 @@ namespace Tests.Linq
 			count.ShouldBe(3);
 		}
 
+		[ActiveIssue(6850, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}6{1}but was",
+			Details = "The column is read back as 600. Measured on every provider family, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void UpdateExpressionOverConvertedColumnConvertsOnce([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new ConvertedAmount[]
+			{
+				new() { Id = 1, Group = 1, Cents = 5 },
+			});
+
+			table
+				.Where(r => r.Id == 1)
+				.Set(r => r.Cents, r => r.Cents + 1)
+				.Update();
+
+			var row = table.Single();
+
+			row.Cents.ShouldBe(6);
+		}
+
+		sealed class HourConverter() : ValueConverter<DateTime, DateTime>(v => v.AddHours(-1), v => v.AddHours(1), false);
+
+		[Table]
+		sealed class HourShiftedAppointment
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTime), ValueConverter(ConverterType = typeof(HourConverter))]
+			public DateTime StartsAt { get; set; }
+
+			[Column(DataType = DataType.DateTime), ValueConverter(ConverterType = typeof(HourConverter))]
+			public DateTime EndsAt { get; set; }
+		}
+
+		static readonly DateTime AppointmentStart = new(2026, 5, 4, 12, 30, 0);
+
+		static HourShiftedAppointment[] HourShiftedData() =>
+		[
+			new() { Id = 1, StartsAt = AppointmentStart, EndsAt = AppointmentStart },
+		];
+
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on every provider family except YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void UpdateFromOtherColumnExpressionConvertsOnce([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Set(r => r.EndsAt, r => r.StartsAt.AddHours(3))
+				.Update();
+
+			var row = table.Single();
+
+			row.EndsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on every provider family except YDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void InsertFromOtherColumnExpressionConvertsOnce([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Where(r => r.Id == 1)
+				.Insert(table, r => new HourShiftedAppointment { Id = 2, StartsAt = r.StartsAt, EndsAt = r.StartsAt.AddHours(3) });
+
+			var row = table.Single(r => r.Id == 2);
+
+			row.EndsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllOracle, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on DB2 LUW, DuckDB, Informix.DB2, Oracle 11 to 23 (managed client) and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void UpdateSameColumnDateExpressionConvertsOnce([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Set(r => r.StartsAt, r => r.StartsAt.AddHours(3))
+				.Update();
+
+			var row = table.Single();
+
+			row.StartsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		// The excluded providers fail on "date + TimeSpan" itself, see DateTimeFunctionsTests.DateTimeAddTimeSpan; SQLite writes a wrong date for it
+		// (https://github.com/linq2db/linq2db/issues/6850#issuecomment-8136445472), and Access refuses a time parameter there over OLE DB.
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllAccessOdbc, TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on Access ACE ODBC, Access.LibRed.Accdb, ClickHouse (three clients), DuckDB, MySQL 5.7 and 8 (MySqlConnector), MariaDB 11, Oracle 11 to 23 (managed client) and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; Jet, LibRed.Mdb and MySql.Data are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void UpdateFromOtherColumnPlusTimeSpanConvertsOnce([DataSources(TestProvName.AllAccessOleDb, TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllYdb)] string context)
+		{
+			var span = TimeSpan.FromHours(3);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Set(r => r.EndsAt, r => r.StartsAt + span)
+				.Update();
+
+			var row = table.Single();
+
+			row.EndsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		// The excluded providers fail on "date + TimeSpan" itself, see DateTimeFunctionsTests.DateTimeAddTimeSpan; SQLite writes a wrong date for it
+		// (https://github.com/linq2db/linq2db/issues/6850#issuecomment-8136445472), and Access refuses a time parameter there over OLE DB.
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllAccessOdbc, TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on Access ACE ODBC, Access.LibRed.Accdb, ClickHouse (three clients), DuckDB, MySQL 5.7 and 8 (MySqlConnector), MariaDB 11, Oracle 11 to 23 (managed client) and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; Jet, LibRed.Mdb and MySql.Data are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void InsertFromOtherColumnPlusTimeSpanConvertsOnce([DataSources(TestProvName.AllAccessOleDb, TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllYdb)] string context)
+		{
+			var span = TimeSpan.FromHours(3);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Where(r => r.Id == 1)
+				.Insert(table, r => new HourShiftedAppointment { Id = 2, StartsAt = r.StartsAt, EndsAt = r.StartsAt + span });
+
+			var row = table.Single(r => r.Id == 2);
+
+			row.EndsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		// The excluded providers fail on "date + TimeSpan" itself, see DateTimeFunctionsTests.DateTimeAddTimeSpan; SQLite writes a wrong date for it
+		// (https://github.com/linq2db/linq2db/issues/6850#issuecomment-8136445472), and Access refuses a time parameter there over OLE DB.
+		// YDB is left out: it refuses the computed value, which is optional there, for a not null column;
+		// https://github.com/linq2db/linq2db/issues/5595 is the same server error for a string
+		[ActiveIssue(6850, Configurations = [TestProvName.AllAccessOdbc, TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}15:30:00{1}but was",
+			Details = "The column is read back one hour early, as 14:30:00. Measured on Access ACE ODBC, Access.LibRed.Accdb, ClickHouse (three clients), DuckDB, MySQL 5.7 and 8 (MySqlConnector), MariaDB 11, Oracle 11 to 23 (managed client) and PostgreSQL 9.2, 9.3, 9.5, 18 and 19, direct and remote; Jet, LibRed.Mdb and MySql.Data are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6850")]
+		public void UpdateSameColumnPlusTimeSpanConvertsOnce([DataSources(TestProvName.AllAccessOleDb, TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllYdb)] string context)
+		{
+			var span = TimeSpan.FromHours(3);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(HourShiftedData());
+
+			table
+				.Set(r => r.StartsAt, r => r.StartsAt + span)
+				.Update();
+
+			var row = table.Single();
+
+			row.StartsAt.ShouldBe(AppointmentStart.AddHours(3));
+		}
+
+		[Table]
+		sealed class ScaledColumnsRow
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Cents  { get; set; }
+			[Column]     public int Plain  { get; set; }
+			[Column]     public int Tenths { get; set; }
+		}
+
+		static MappingSchema ScaledColumnsMappingSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ScaledColumnsRow>()
+					.Property(e => e.Cents)
+						.HasConversion(v => v * 100, v => v / 100)
+					.Property(e => e.Tenths)
+						.HasConversion(v => v * 10, v => v / 10)
+				.Build();
+
+			return ms;
+		}
+
+		static ScaledColumnsRow[] ScaledColumnsData() =>
+		[
+			new() { Id = 1, Cents = 5 },
+		];
+
+		[ActiveIssue(6849, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5{1}but was",
+			Details = "The plain column receives 500. Measured on every provider family, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6849")]
+		public void AssignConvertedColumnToPlainColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ScaledColumnsMappingSchema());
+			using var t  = db.CreateLocalTable(ScaledColumnsData());
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Plain, r => r.Cents)
+				.Update();
+
+			var row = t.Single();
+
+			row.Plain.ShouldBe(5);
+		}
+
+		[ActiveIssue(6849, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5{1}but was",
+			Details = "The target column is read back as 50. Measured on every provider family, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6849")]
+		public void AssignBetweenDifferentlyConvertedColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ScaledColumnsMappingSchema());
+			using var t  = db.CreateLocalTable(ScaledColumnsData());
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Tenths, r => r.Cents)
+				.Update();
+
+			var row = t.Single();
+
+			row.Tenths.ShouldBe(5);
+		}
+
+		[ActiveIssue(6849, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}{ Plain = 5, Tenths = 5 }{1}but was",
+			Details = "The inserted row is read back as Plain = 500, Tenths = 50. Measured on every provider family, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6849")]
+		public void InsertFromSelectBetweenDifferentlyConvertedColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context, ScaledColumnsMappingSchema());
+			using var t  = db.CreateLocalTable(ScaledColumnsData());
+
+			t
+				.Where(r => r.Id == 1)
+				.Insert(t, r => new ScaledColumnsRow { Id = 2, Cents = r.Cents, Plain = r.Cents, Tenths = r.Cents });
+
+			var row = t.Single(r => r.Id == 2);
+
+			new { row.Plain, row.Tenths }.ShouldBe(new { Plain = 5, Tenths = 5 });
+		}
+
+		[ActiveIssue(6849, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}{ Plain = 5, Tenths = 5 }{1}but was",
+			Details = "The updated row is read back as Plain = 500, Tenths = 50. Measured on every provider family that runs the test, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6849")]
+		public void MergeBetweenDifferentlyConvertedColumns([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context, ScaledColumnsMappingSchema());
+			using var t  = db.CreateLocalTable(ScaledColumnsData());
+
+			t
+				.Merge()
+				.Using(t.Where(r => r.Id == 1))
+				.On((target, source) => target.Id == source.Id)
+				.UpdateWhenMatched((target, source) => new ScaledColumnsRow { Plain = source.Cents, Tenths = source.Cents })
+				.Merge();
+
+			var row = t.Single();
+
+			new { row.Plain, row.Tenths }.ShouldBe(new { Plain = 5, Tenths = 5 });
+		}
+
 		public class CustomStringField
 		{
 			public string Field1 { get; set; } = null!;
@@ -3172,6 +3707,216 @@ namespace Tests.Linq
 					.ToList();
 
 			Assert.That(inList, Has.Count.EqualTo(2));
+		}
+
+		public readonly record struct Did(DateTime V)
+		{
+			public static bool operator <(Did left, Did right) => left.V < right.V;
+			public static bool operator >(Did left, Did right) => left.V > right.V;
+		}
+
+		public enum DidMapping
+		{
+			Conversion,
+			ConversionWithDataType,
+			DateTimeParameter,
+			DateTime2Parameter,
+		}
+
+		[Table]
+		sealed class DidRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public Did Stamp { get; set; }
+		}
+
+		static MappingSchema DidMappingSchema(DidMapping mapping)
+		{
+			var ms = new MappingSchema();
+
+			if (mapping is DidMapping.Conversion or DidMapping.ConversionWithDataType)
+			{
+				var property = new FluentMappingBuilder(ms)
+					.Entity<DidRow>()
+						.Property(e => e.Stamp);
+
+				if (mapping is DidMapping.ConversionWithDataType)
+					property.HasDataType(DataType.DateTime);
+
+				property
+					.HasConversion(v => v.V, v => new Did(v))
+					.Build();
+			}
+			else
+			{
+				var dataType = mapping is DidMapping.DateTimeParameter ? DataType.DateTime : DataType.DateTime2;
+
+				ms.AddScalarType(typeof(Did), dataType);
+				ms.SetConverter<Did, DataParameter>(v => new DataParameter { Value = v.V, DataType = dataType });
+				ms.SetConverter<DateTime, Did>(v => new Did(v));
+			}
+
+			return ms;
+		}
+
+		static DidRow[] DidData() =>
+		[
+			new() { Id = 1, Stamp = new(new DateTime(2026, 5, 1)) },
+			new() { Id = 2, Stamp = new(new DateTime(2026, 5, 2)) },
+			new() { Id = 3, Stamp = new(new DateTime(2026, 5, 3)) },
+			new() { Id = 4, Stamp = new(new DateTime(2025, 5, 1)) },
+		];
+
+		// The report is about SQLite, where the list form returns the right row; DuckDB is the unaffected control.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnInList([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context, [Values] DidMapping mapping)
+		{
+			var mayTwo = new Did(new DateTime(2026, 5, 2));
+			var list   = new[] { mayTwo };
+
+			using var db = GetDataContext(context, DidMappingSchema(mapping));
+			using var t  = db.CreateLocalTable(DidData());
+
+			var contained = t
+				.Where(a => list.Contains(a.Stamp))
+				.Select(a => a.Id)
+				.ToArray();
+
+			contained.ShouldBe([2]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "The filter returns the three rows of 2026. Measured on SQLite.MS and SQLite.Classic, direct and remote, with all four mappings.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnComparison([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context, [Values] DidMapping mapping)
+		{
+			var mayTwo = new Did(new DateTime(2026, 5, 2));
+
+			using var db = GetDataContext(context, DidMappingSchema(mapping));
+			using var t  = db.CreateLocalTable(DidData());
+
+			var equal = t
+				.Where(a => a.Stamp == mayTwo)
+				.Select(a => a.Id)
+				.ToArray();
+
+			equal.ShouldBe([2]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 4]{1}but was",
+			Details = "The filter returns only the row of 2025. Measured on SQLite.MS and SQLite.Classic, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnInequality([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var mayTwo = new Did(new DateTime(2026, 5, 2));
+
+			using var db = GetDataContext(context, DidMappingSchema(DidMapping.Conversion));
+			using var t  = db.CreateLocalTable(DidData());
+
+			var result = t
+				.Where(a => a.Stamp != mayTwo)
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			result.ShouldBe([1, 3, 4]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 4]{1}but was",
+			Details = "The filter returns only the row of 2025. Measured on SQLite.MS and SQLite.Classic, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnLessThan([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var mayTwo = new Did(new DateTime(2026, 5, 2));
+
+			using var db = GetDataContext(context, DidMappingSchema(DidMapping.Conversion));
+			using var t  = db.CreateLocalTable(DidData());
+
+			var result = t
+				.Where(a => a.Stamp < mayTwo)
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			result.ShouldBe([1, 4]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 4]{1}but was",
+			Details = "The three rows of 2026 are deleted instead of one. Measured on SQLite.MS and SQLite.Classic, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnDeleteByValue([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var mayTwo = new Did(new DateTime(2026, 5, 2));
+
+			using var db = GetDataContext(context, DidMappingSchema(DidMapping.Conversion));
+			using var t  = db.CreateLocalTable(DidData());
+
+			t
+				.Where(a => a.Stamp == mayTwo)
+				.Delete();
+
+			var left = t
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			left.ShouldBe([1, 3, 4]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 9, 3, 1]{1}but was",
+			Details = "The three rows of 2026 are updated instead of one. Measured on SQLite.MS and SQLite.Classic, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnUpdateByValue([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var mayTwo  = new Did(new DateTime(2026, 5, 2));
+			var mayNine = new Did(new DateTime(2026, 5, 9));
+
+			using var db = GetDataContext(context, DidMappingSchema(DidMapping.Conversion));
+			using var t  = db.CreateLocalTable(DidData());
+
+			t
+				.Where(a => a.Stamp == mayTwo)
+				.Set(a => a.Stamp, mayNine)
+				.Update();
+
+			var stamps = t
+				.OrderBy(a => a.Id)
+				.ToArray()
+				.Select(a => a.Stamp.V.Day)
+				.ToArray();
+
+			stamps.ShouldBe([1, 9, 3, 1]);
+		}
+
+		// The report is about SQLite (System.Data.SQLite was not run there); DuckDB is the unaffected control.
+		[ActiveIssue(6951, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ Left = 1, Right = 1 }, { Left = 2, Right = 2 }, { Left = 3, Right = 3 }, { Left = 4, Right = 4 }]{1}but was",
+			Details = "The join matches every pair of rows of 2026. Measured on SQLite.MS and SQLite.Classic, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6951")]
+		public void ConvertedDateTimeColumnJoin([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context, DidMappingSchema(DidMapping.Conversion));
+			using var t  = db.CreateLocalTable(DidData());
+
+			var query =
+				from a in t
+				join b in t on a.Stamp equals b.Stamp
+				orderby a.Id, b.Id
+				select new { Left = a.Id, Right = b.Id };
+
+			var result = query.ToArray();
+
+			result.ShouldBe(
+			[
+				new { Left = 1, Right = 1 },
+				new { Left = 2, Right = 2 },
+				new { Left = 3, Right = 3 },
+				new { Left = 4, Right = 4 },
+			]);
 		}
 
 		public readonly struct WrappedShort(short value) : IEquatable<WrappedShort>

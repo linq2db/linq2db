@@ -652,6 +652,130 @@ namespace Tests.DataProvider
 		}
 
 		[Table]
+		sealed class AliasOuterRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column]     public int V  { get; set; }
+
+			public static readonly AliasOuterRow[] Data =
+			[
+				new() { Id = 1, V = 10 },
+				new() { Id = 2, V = 20 },
+				new() { Id = 3, V = 30 },
+			];
+		}
+
+		[Table]
+		sealed class AliasLowRow
+		{
+			[PrimaryKey] public int Pid { get; set; }
+			[Column]     public int R   { get; set; }
+
+			public static readonly AliasLowRow[] Data =
+			[
+				new() { Pid = 1, R = 5  },
+				new() { Pid = 2, R = 50 },
+			];
+		}
+
+		[Table]
+		sealed class AliasHighRow
+		{
+			[PrimaryKey] public int Pid { get; set; }
+			[Column]     public int R   { get; set; }
+
+			public static readonly AliasHighRow[] Data =
+			[
+				new() { Pid = 1, R = 7  },
+				new() { Pid = 2, R = 40 },
+			];
+		}
+
+		// DuckDB is the provider the issue reports; SQLite, where the issue says the query works, is the control.
+		// The lambda parameter is named r on purpose: it matches column R of both joined tables.
+		[ActiveIssue(6958, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Ambiguous reference to column name \"r\"",
+			Details = "The SELECT fails with a binder error. Measured on DuckDB, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6958")]
+		public void TableAliasMatchingJoinedColumnName([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var outer = db.CreateLocalTable(AliasOuterRow.Data);
+			using var low   = db.CreateLocalTable(AliasLowRow.Data);
+			using var high  = db.CreateLocalTable(AliasHighRow.Data);
+
+			// no Select in the query: the name of its parameter would replace r as the table alias
+			var rows = outer
+				.Where(r => (
+					from d in low
+					join e in high on d.Pid equals e.Pid
+					where d.Pid == r.Id && d.R <= e.R
+					select d).Any())
+				.ToList();
+
+			rows
+				.Select(x => x.Id)
+				.ShouldBe(new[] { 1 });
+		}
+
+		// DuckDB is the provider the issue reports; SQLite, where the issue says the query works, is the control.
+		// The lambda parameter is named r on purpose: it matches column R of both joined tables.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6958")]
+		[ActiveIssue(6958, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Ambiguous reference to column name \"r\"",
+			Details = "The DELETE fails with a binder error. Measured on DuckDB, direct and remote.")]
+		public void TableAliasMatchingJoinedColumnNameInDelete([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var outer = db.CreateLocalTable(AliasOuterRow.Data);
+			using var low   = db.CreateLocalTable(AliasLowRow.Data);
+			using var high  = db.CreateLocalTable(AliasHighRow.Data);
+
+			outer
+				.Where(r => (
+					from d in low
+					join e in high on d.Pid equals e.Pid
+					where d.Pid == r.Id && d.R <= e.R
+					select d).Any())
+				.Delete();
+
+			var ids = outer
+				.Select(x => x.Id)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(new[] { 2, 3 });
+		}
+
+		// DuckDB is the provider the issue reports; SQLite, where the issue says the query works, is the control.
+		// The lambda parameter is named r on purpose: it matches column R of both joined tables.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6958")]
+		[ActiveIssue(6958, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Ambiguous reference to column name \"r\"",
+			Details = "The SELECT with a correlated Count() fails with a binder error. Measured on DuckDB, direct and remote.")]
+		public void TableAliasMatchingJoinedColumnNameInCount([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var outer = db.CreateLocalTable(AliasOuterRow.Data);
+			using var low   = db.CreateLocalTable(AliasLowRow.Data);
+			using var high  = db.CreateLocalTable(AliasHighRow.Data);
+
+			var rows = outer
+				.Select(r => new
+				{
+					r.Id,
+					Count = (
+						from d in low
+						join e in high on d.Pid equals e.Pid
+						where d.Pid == r.Id && d.R <= e.R
+						select d).Count(),
+				})
+				.ToList()
+				.OrderBy(x => x.Id)
+				.Select(x => (x.Id, x.Count))
+				.ToList();
+
+			rows.ShouldBe(new[] { (1, 1), (2, 0), (3, 0) });
+		}
+
+		[Table]
 		sealed class BetweenUsesRow
 		{
 			[PrimaryKey]                       public int      Id    { get; set; }

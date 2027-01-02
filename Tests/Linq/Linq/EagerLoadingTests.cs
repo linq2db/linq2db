@@ -1261,6 +1261,390 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class LimitParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class LimitChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+		}
+
+		// parent 1 has three children, parent 2 one, parent 3 none; inserted out of Id order so that ordering decides the row
+		static LimitParent[] LimitParents() =>
+		[
+			new LimitParent { Id = 1 },
+			new LimitParent { Id = 2 },
+			new LimitParent { Id = 3 },
+		];
+
+		static LimitChild[] LimitChildren() =>
+		[
+			new LimitChild { Id = 12, ParentId = 1 },
+			new LimitChild { Id = 20, ParentId = 2 },
+			new LimitChild { Id = 11, ParentId = 1 },
+			new LimitChild { Id = 10, ParentId = 1 },
+		];
+
+		static string FormatLimited(int parentId, IEnumerable<int> childIds)
+		{
+			return parentId + ":" + string.Join(",", childIds.OrderBy(id => id));
+		}
+
+		[ActiveIssue(6936, Configurations = [TestProvName.AllSybase, TestProvName.AllMySql57, ProviderName.Firebird25],
+			ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "There is no method '{0}' on type 'LinqToDB.LinqExtensions' that matches the specified arguments",
+			Details = "Take(() => n) and Skip(() => 1) throw, Take(n) and Skip(1) return the rows. Measured on Sybase.Managed, MySqlConnector 5.7 and Firebird 2.5; untested: the native Sybase client and MySql.Data 5.7. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6936")]
+		// Sybase ASE, MySQL 5.7 and Firebird 2.5 are the reported providers; SQLite is the control from the report.
+		public void EagerLoadTakeSkipByExpression(
+			[IncludeDataSources(true, TestProvName.AllSybase, TestProvName.AllMySql57, ProviderName.Firebird25, TestProvName.AllSQLiteBase)] string context,
+			[Values] bool skip)
+		{
+			var n = 1;
+
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(LimitParents());
+			using var children = db.CreateLocalTable(LimitChildren());
+
+			var expected = skip
+				? new[] { "1:11,12", "2:", "3:" }
+				: new[] { "1:10",    "2:20", "3:" };
+
+			// control: the overloads with a value
+			var controlQuery = skip
+				? parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Skip(1)
+							.ToList(),
+					})
+				: parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(n)
+							.ToList(),
+					});
+
+			controlQuery
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatLimited(r.Id, r.Items.Select(c => c.Id)))
+				.ShouldBe(expected);
+
+			var query = skip
+				? parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Skip(() => 1)
+							.ToList(),
+					})
+				: parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(() => n)
+							.ToList(),
+					});
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatLimited(r.Id, r.Items.Select(c => c.Id)))
+				.ShouldBe(expected);
+		}
+
+		public enum TakeOneShape
+		{
+			Entity,
+			OneColumn,
+			TwoColumns,
+			WithoutOrderBy,
+			KeyedStrategy,
+			SkipThenTake,
+			ByExpression,
+			ByVariable,
+			Two,
+		}
+
+		[ActiveIssue(6937, Configurations = [ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = ErrorHelper.Error_OUTER_Joins,
+			Details = "Take(1) is refused, Take(one) returns the rows. Measured on Firebird 2.5, MySqlConnector 5.7, Access ACE ODBC and ACE OLE DB; untested: MySql.Data 5.7 and Access Jet.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// Firebird 2.5, MySQL 5.7 and Access are the reported providers; Sybase ASE and SQLite are the controls from the report.
+		public void EagerLoadTakeOne(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context,
+			[Values(TakeOneShape.Entity, TakeOneShape.OneColumn, TakeOneShape.TwoColumns, TakeOneShape.WithoutOrderBy)] TakeOneShape shape)
+		{
+			AssertTakeOne(context, shape);
+		}
+
+		[ActiveIssue(6937, Configurations = [ProviderName.Firebird25, TestProvName.AllMySql57],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = ErrorHelper.Error_OUTER_Joins,
+			Details = "Take(1) is refused with the KeyedQuery strategy. Measured on Firebird 2.5 and MySqlConnector 5.7; untested: MySql.Data 5.7.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// The providers of EagerLoadTakeOne. Native Access is left out although it is reported: it would still refuse the list of keys (https://github.com/linq2db/linq2db/issues/6740).
+		public void EagerLoadTakeOneKeyedStrategy(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
+		{
+			AssertTakeOne(context, TakeOneShape.KeyedStrategy);
+		}
+
+		[ActiveIssue(6937, Configurations = [ProviderName.Firebird25, TestProvName.AllMySql57],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = ErrorHelper.Error_OUTER_Joins,
+			Details = "Skip(1).Take(1) is refused. Measured on Firebird 2.5 and MySqlConnector 5.7; untested: MySql.Data 5.7.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// The providers of EagerLoadTakeOne; Access returns the rows here.
+		public void EagerLoadTakeOneAfterSkip(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
+		{
+			AssertTakeOne(context, TakeOneShape.SkipThenTake);
+		}
+
+		[Table]
+		sealed class LimitValue
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+			[Column]     public int Value    { get; set; }
+
+			// parent 1 has a repeated value and a smaller one, parent 2 one value, parent 3 none
+			public static readonly LimitValue[] Data =
+			[
+				new() { Id = 10, ParentId = 1, Value = 5 },
+				new() { Id = 11, ParentId = 1, Value = 5 },
+				new() { Id = 12, ParentId = 1, Value = 3 },
+				new() { Id = 20, ParentId = 2, Value = 7 },
+			];
+		}
+
+		[ActiveIssue(6937, Configurations = [ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = ErrorHelper.Error_OUTER_Joins,
+			Details = "Take(1) after Distinct() is refused. Measured on Firebird 2.5, MySqlConnector 5.7, Access ACE ODBC and ACE OLE DB; untested: MySql.Data 5.7 and Access Jet.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// Firebird 2.5, MySQL 5.7 and Access are the reported providers, Sybase ASE is the control from the report; SQLite is not covered here.
+		public void EagerLoadTakeOneAfterDistinct(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(LimitParents());
+			using var values  = db.CreateLocalTable(LimitValue.Data);
+
+			parents
+				.Select(p => new
+				{
+					p.Id,
+					Items = values
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Value })
+						.Distinct()
+						.OrderBy(c => c.Value)
+						.Take(1)
+						.ToList(),
+				})
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatLimited(r.Id, r.Items.Select(c => c.Value)))
+				.ShouldBe(new[] { "1:3", "2:7", "3:" });
+		}
+
+		[ActiveIssue(6937, Configurations = [ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = ErrorHelper.Error_OUTER_Joins,
+			Details = "Take(() => 1) is refused; the rows need #6936 as well. Measured on Firebird 2.5, MySqlConnector 5.7, Access ACE ODBC and ACE OLE DB; untested: MySql.Data 5.7 and Access Jet.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// The providers of EagerLoadTakeOne; EagerLoadTakeSkipByExpression covers this limit on Sybase ASE.
+		public void EagerLoadTakeOneByExpression(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			AssertTakeOne(context, TakeOneShape.ByExpression);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6937")]
+		// The providers of EagerLoadTakeOne. Control: a limit in a variable and a limit of two return the rows.
+		public void EagerLoadTakeOneControl(
+			[IncludeDataSources(true, ProviderName.Firebird25, TestProvName.AllMySql57, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context,
+			[Values(TakeOneShape.ByVariable, TakeOneShape.Two)] TakeOneShape shape)
+		{
+			AssertTakeOne(context, shape);
+		}
+
+		void AssertTakeOne(string context, TakeOneShape shape)
+		{
+			var one = 1;
+
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(LimitParents());
+			using var children = db.CreateLocalTable(LimitChildren());
+
+			if (shape == TakeOneShape.WithoutOrderBy)
+			{
+				var unordered = parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.Take(1)
+							.ToList(),
+					})
+					.ToArray()
+					.OrderBy(r => r.Id)
+					.ToArray();
+
+				unordered
+					.Select(r => r.Items.Count)
+					.ShouldBe(new[] { 1, 1, 0 });
+				unordered
+					.SelectMany(r => r.Items, (r, c) => c.ParentId == r.Id)
+					.ShouldAllBe(isOwnChild => isOwnChild);
+
+				return;
+			}
+
+			var result = shape switch
+			{
+				TakeOneShape.Entity => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(1)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.OneColumn => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Select(c => c.Id)
+							.Take(1)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items))),
+
+				TakeOneShape.TwoColumns => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Select(c => new { c.Id, c.ParentId })
+							.Take(1)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.KeyedStrategy => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(1)
+							.ToList(),
+					})
+					.WithKeyedLoadStrategy()
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.SkipThenTake => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Skip(1)
+							.Take(1)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.ByExpression => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(() => 1)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.ByVariable => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(one)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				TakeOneShape.Two => parents
+					.Select(p => new
+					{
+						p.Id,
+						Items = children
+							.Where(c => c.ParentId == p.Id)
+							.OrderBy(c => c.Id)
+							.Take(2)
+							.ToList(),
+					})
+					.ToArray()
+					.Select(r => (r.Id, Items: FormatLimited(r.Id, r.Items.Select(c => c.Id)))),
+
+				_ => throw new InvalidOperationException(),
+			};
+
+			var expected = shape switch
+			{
+				TakeOneShape.SkipThenTake => new[] { "1:11",    "2:",   "3:" },
+				TakeOneShape.Two          => new[] { "1:10,11", "2:20", "3:" },
+				_                         => new[] { "1:10",    "2:20", "3:" },
+			};
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Items)
+				.ShouldBe(expected);
+		}
+
 		// SQLite only: the defect is in the expression build passes, not in any provider's SQL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
 		public void AssociationFilterIsNullOrWhiteSpace([IncludeDataSources(TestProvName.AllSQLite)] string context)
@@ -1807,6 +2191,101 @@ namespace Tests.Linq
 			query.ToList();
 		}
 
+		[Table("MixedParent")]
+		sealed class MixedKeyParentRow
+		{
+			[Column, PrimaryKey] public int Id   { get; set; }
+			[Column]             public int Kind { get; set; }
+		}
+
+		[Table("MixedChild")]
+		sealed class MixedKeyChildRow
+		{
+			[Column, PrimaryKey] public int Id   { get; set; }
+			[Column]             public int Kind { get; set; }
+		}
+
+		[Table("MixedParent", IsColumnAttributeRequired = true)]
+		sealed class MixedKeyParent
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table("MixedChild", IsColumnAttributeRequired = true)]
+		sealed class MixedKeyChild
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+		}
+
+#if NETFRAMEWORK
+		[ActiveIssue(6926, ErrorTypeName = "System.Security.VerificationException", ErrorMessage = "Operation could destabilize the runtime",
+			Details = "The filter runs on the client, and .NET Framework refuses the compiled call of the dynamic column getter. Measured on SQLite.Classic, SqlCe and Access.Ace.OleDb. A refusal turns this red too.")]
+#else
+		[ActiveIssue(6926, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Dynamic column getter is not to be called",
+			Details = "The query throws for a converter on either side, with both strategies. Measured on every local provider. A refusal turns this red too.")]
+#endif
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6926")]
+		public void EagerLoadSqlPropertyKeyWithOneSidedConverter(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool converterOnParent)
+		{
+			var converter = new ValueConverterAttribute { ValueConverter = new ValueConverter<int, int>(v => v - 100, v => v + 100, false) };
+
+			var ms      = new MappingSchema();
+			var builder = new FluentMappingBuilder(ms);
+
+			if (converterOnParent)
+			{
+				builder
+					.Entity<MixedKeyParent>()
+					.HasAttribute(p => Sql.Property<int>(p, "Kind"), converter);
+			}
+			else
+			{
+				builder
+					.Entity<MixedKeyChild>()
+					.HasAttribute(c => Sql.Property<int>(c, "Kind"), converter);
+			}
+
+			builder.Build();
+
+			// stored values: the side with the converter holds model value - 100
+			var parentKind = converterOnParent ? -99 : 1;
+			var childKind  = converterOnParent ? 1 : -99;
+
+			using var db      = GetDataContext(context, ms);
+			using var parents = db.CreateLocalTable(
+			[
+				new MixedKeyParentRow { Id = 1, Kind = parentKind },
+			]);
+			using var children = db.CreateLocalTable(
+			[
+				new MixedKeyChildRow { Id = 11, Kind = childKind     },
+				new MixedKeyChildRow { Id = 12, Kind = childKind + 1 },
+			]);
+
+			var query = db.GetTable<MixedKeyParent>()
+				.Select(p => new
+				{
+					p.Id,
+					Children = db.GetTable<MixedKeyChild>()
+						.Where(c => Sql.Property<int>(c, "Kind") == Sql.Property<int>(p, "Kind"))
+						.ToList(),
+				});
+
+			if (strategy == EagerLoadingStrategy.KeyedQuery)
+				query = query.WithKeyedLoadStrategy();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(1);
+			result[0].Id.ShouldBe(1);
+			result[0].Children
+				.Select(c => c.Id)
+				.ShouldBe(new[] { 11 });
+		}
+
 		[Table]
 		sealed class LoadAsTableUser
 		{
@@ -2171,6 +2650,336 @@ namespace Tests.Linq
 				.Concat(db.Person.Where(p => p.ID == 3))
 				.LoadWith(p => p.Patient)
 				.ToList();
+		}
+
+		const string LoadWithAfterSetOperationMeasuredAll =
+			"Measured on every local provider. A refusal turns this red too.";
+
+		const string LoadWithAfterSetOperationMeasuredExcept =
+			"Measured on SQLite, DuckDB, Access.LibRed.Accdb, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQL Server 2017, 2022 and 2025 (MS client), MySqlConnector 8.0, MariaDB 11, Oracle 11 to 23 (managed), DB2, Informix.DB2, SapHana.Native and all ClickHouse clients; "
+			+ "untested: SQLite MiniProfiler, Access.LibRed.Mdb, PostgreSQL 10 to 17, the other SQL Server versions, databases and client, MySql.Data 8.0, Oracle native and Devart, Informix and SapHana.Odbc. A refusal turns this red too.";
+
+		[ActiveIssue(6804, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsAssociation(
+			[DataSources] string context,
+			[Values(SetOperation.Union, SetOperation.UnionAll)] SetOperation operation)
+		{
+			AssertSetOperationLoadsAssociation(context, operation);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredExcept)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsAssociationExceptIntersect(
+			[DataSources] string context,
+			[Values(SetOperation.Except, SetOperation.Intersect)] SetOperation operation)
+		{
+			AssertSetOperationLoadsAssociation(context, operation);
+		}
+
+		void AssertSetOperationLoadsAssociation(string context, SetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var children = CombineChildren(db, operation)
+				.LoadWith(c => c.Parent)
+				.ToList();
+
+			AssertChildrenWithParent(children, ExpectedCombinedChildren(operation));
+		}
+
+		[ActiveIssue(6804, ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsCollectionThenLoad(
+			[DataSources] string context,
+			[Values(SetOperation.Union, SetOperation.UnionAll)] SetOperation operation)
+		{
+			AssertSetOperationLoadsCollectionThenLoad(context, operation);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredExcept)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsCollectionThenLoadExceptIntersect(
+			[DataSources] string context,
+			[Values(SetOperation.Except, SetOperation.Intersect)] SetOperation operation)
+		{
+			AssertSetOperationLoadsCollectionThenLoad(context, operation);
+		}
+
+		void AssertSetOperationLoadsCollectionThenLoad(string context, SetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = CombineParents(db, operation)
+				.LoadWith(p => p.Children)
+				.ThenLoad(c => c.GrandChildren)
+				.ToList();
+
+			var actual = parents
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID + ":" + string.Join(";", p.Children
+					.OrderBy(c => c.ChildID)
+					.Select(c => c.ChildID + "=" + string.Join(",", c.GrandChildren
+						.Select(g => g.GrandChildID)
+						.OrderBy(id => id)))));
+
+			var expected = new[] { 1, 2, 3 }
+				.Select(parentId => parentId + ":" + string.Join(";", Child
+					.Where(c => c.ParentID == parentId)
+					.OrderBy(c => c.ChildID)
+					.Select(c => c.ChildID + "=" + string.Join(",", GrandChild
+						.Where(g => g.ParentID == c.ParentID && g.ChildID == c.ChildID)
+						.Select(g => g.GrandChildID)
+						.OrderBy(id => id)))));
+
+			actual.ShouldBe(expected);
+		}
+
+		[ActiveIssue(6804, ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsFilteredCollection(
+			[DataSources] string context,
+			[Values(SetOperation.Union, SetOperation.UnionAll)] SetOperation operation)
+		{
+			AssertSetOperationLoadsFilteredCollection(context, operation);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredExcept)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsFilteredCollectionExceptIntersect(
+			[DataSources] string context,
+			[Values(SetOperation.Except, SetOperation.Intersect)] SetOperation operation)
+		{
+			AssertSetOperationLoadsFilteredCollection(context, operation);
+		}
+
+		void AssertSetOperationLoadsFilteredCollection(string context, SetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = CombineParents(db, operation)
+				.LoadWith(p => p.Children, q => q.Where(c => c.ChildID > 21))
+				.ToList();
+
+			var actual = parents
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID + ":" + string.Join(",", p.Children
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)));
+
+			var expected = new[] { 1, 2, 3 }
+				.Select(parentId => parentId + ":" + string.Join(",", Child
+					.Where(c => c.ParentID == parentId && c.ChildID > 21)
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)));
+
+			actual.ShouldBe(expected);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredExcept)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterFilteredSetOperationLoadsAssociation(
+			[DataSources] string context,
+			[Values] bool asSubQuery)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child.Except(db.Child.Where(c => c.ParentID == 1));
+
+			query = asSubQuery
+				? query.AsSubQuery()
+				: query.Where(c => c.ChildID > 21);
+
+			var children = query
+				.LoadWith(c => c.Parent)
+				.ToList();
+
+			var expected = Child.Where(c => c.ParentID != 1 && (asSubQuery || c.ChildID > 21));
+
+			AssertChildrenWithParent(children, expected);
+		}
+
+		// Native Access is left out: it refuses the list of keys that these strategies send (https://github.com/linq2db/linq2db/issues/6740)
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllYdb],
+			ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsCollectionWithStrategy(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			AssertSetOperationLoadsCollectionWithStrategy(context, SetOperation.UnionAll, strategy);
+		}
+
+		// Native Access is left out: it refuses the list of keys that these strategies send (https://github.com/linq2db/linq2db/issues/6740)
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6804, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}source",
+			Details = "Children stays null. " + LoadWithAfterSetOperationMeasuredExcept)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterSetOperationLoadsCollectionWithStrategyExcept(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			AssertSetOperationLoadsCollectionWithStrategy(context, SetOperation.Except, strategy);
+		}
+
+		void AssertSetOperationLoadsCollectionWithStrategy(string context, SetOperation operation, EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<Parent> query = CombineParents(db, operation)
+				.LoadWith(p => p.Children);
+
+			query = strategy == EagerLoadingStrategy.KeyedQuery
+				? query.WithKeyedLoadStrategy()
+				: query.WithUnionLoadStrategy();
+
+			var actual = query
+				.ToList()
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.ParentID + ":" + string.Join(",", p.Children
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)));
+
+			var expected = new[] { 1, 2, 3 }
+				.Select(parentId => parentId + ":" + string.Join(",", Child
+					.Where(c => c.ParentID == parentId)
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)));
+
+			actual.ShouldBe(expected);
+		}
+
+		[ActiveIssue(6804, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterTwoSetOperationsLoadsAssociation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child.Where(c => c.ParentID == 1)
+				.Concat(db.Child.Where(c => c.ParentID == 2))
+				.Union(db.Child.Where(c => c.ParentID == 3))
+				.LoadWith(c => c.Parent)
+				.ToList();
+
+			AssertChildrenWithParent(children, Child.Where(c => c.ParentID <= 3));
+		}
+
+		[ActiveIssue(6804, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterConcatThenOrderByTakeLoadsAssociation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child.Where(c => c.ParentID == 2)
+				.Concat(db.Child.Where(c => c.ParentID == 3))
+				.LoadWith(c => c.Parent)
+				.OrderBy(c => c.ChildID)
+				.Take(3)
+				.ToList();
+
+			var expected = Child
+				.Where(c => c.ParentID == 2 || c.ParentID == 3)
+				.OrderBy(c => c.ChildID)
+				.Take(3);
+
+			AssertChildrenWithParent(children, expected);
+		}
+
+		[ActiveIssue(6804, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "(2, 22, )",
+			Details = "Parent stays null. " + LoadWithAfterSetOperationMeasuredAll)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6804")]
+		public void LoadWithAfterConcatUsedInJoinLoadsAssociation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var loaded = db.Child.Where(c => c.ParentID == 2)
+				.Concat(db.Child.Where(c => c.ParentID == 3))
+				.LoadWith(c => c.Parent);
+
+			var query =
+				from c in loaded
+				join p in db.Parent on c.ParentID equals p.ParentID
+				select c;
+
+			var children = query.ToList();
+
+			AssertChildrenWithParent(children, Child.Where(c => c.ParentID == 2 || c.ParentID == 3));
+		}
+
+		static IQueryable<Child> CombineChildren(ITestDataContext db, SetOperation operation)
+		{
+			return operation switch
+			{
+				SetOperation.Union     => db.Child
+					.Where(c => c.ParentID <= 2)
+					.Union(db.Child.Where(c => c.ParentID >= 2 && c.ParentID <= 3)),
+				SetOperation.UnionAll  => db.Child
+					.Where(c => c.ParentID <= 2)
+					.Concat(db.Child.Where(c => c.ParentID == 3)),
+				SetOperation.Except    => db.Child.Except(db.Child.Where(c => c.ParentID == 1)),
+				SetOperation.Intersect => db.Child.Intersect(db.Child.Where(c => c.ParentID != 1)),
+				_                      => throw new InvalidOperationException(),
+			};
+		}
+
+		IEnumerable<Child> ExpectedCombinedChildren(SetOperation operation)
+		{
+			return operation is SetOperation.Union or SetOperation.UnionAll
+				? Child.Where(c => c.ParentID <= 3)
+				: Child.Where(c => c.ParentID != 1);
+		}
+
+		// every operation leaves parents 1, 2 and 3
+		static IQueryable<Parent> CombineParents(ITestDataContext db, SetOperation operation)
+		{
+			return operation switch
+			{
+				SetOperation.Union     => db.Parent
+					.Where(p => p.ParentID <= 2)
+					.Union(db.Parent.Where(p => p.ParentID >= 2 && p.ParentID <= 3)),
+				SetOperation.UnionAll  => db.Parent
+					.Where(p => p.ParentID <= 2)
+					.Concat(db.Parent.Where(p => p.ParentID == 3)),
+				SetOperation.Except    => db.Parent
+					.Where(p => p.ParentID <= 4)
+					.Except(db.Parent.Where(p => p.ParentID == 4)),
+				SetOperation.Intersect => db.Parent
+					.Where(p => p.ParentID <= 3)
+					.Intersect(db.Parent.Where(p => p.ParentID >= 1)),
+				_                      => throw new InvalidOperationException(),
+			};
+		}
+
+		static void AssertChildrenWithParent(IEnumerable<Child> actual, IEnumerable<Child> expected)
+		{
+			var actualRows = actual
+				.Select(c => (c.ParentID, c.ChildID, LoadedParentID: c.Parent == null ? (int?)null : c.Parent.ParentID))
+				.OrderBy(r => r.ChildID);
+
+			var expectedRows = expected
+				.Select(c => (c.ParentID, c.ChildID, LoadedParentID: (int?)c.ParentID))
+				.OrderBy(r => r.ChildID);
+
+			actualRows.ShouldBe(expectedRows);
 		}
 
 		[Table]
@@ -4805,5 +5614,334 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		[Table]
+		sealed class OptionalRowParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class OptionalRowChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+		}
+
+		[Table]
+		sealed class OptionalRowGrandChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+			[Column]     public int ChildId  { get; set; }
+		}
+
+		sealed class OptionalRowDto
+		{
+			public int? Key   { get; set; }
+			public int? Value { get; set; }
+		}
+
+		// the first digit of a key names its parent; parent 6 has a child and no grandchild
+		static OptionalRowParent[] OptionalRowParents() =>
+		[
+			new OptionalRowParent { Id = 1 },
+			new OptionalRowParent { Id = 2 },
+			new OptionalRowParent { Id = 6 },
+		];
+
+		static OptionalRowChild[] OptionalRowChildren() =>
+		[
+			new OptionalRowChild { Id = 11, ParentId = 1 },
+			new OptionalRowChild { Id = 21, ParentId = 2 },
+			new OptionalRowChild { Id = 22, ParentId = 2 },
+			new OptionalRowChild { Id = 61, ParentId = 6 },
+		];
+
+		static OptionalRowGrandChild[] OptionalRowGrandChildren() =>
+		[
+			new OptionalRowGrandChild { Id = 111, ParentId = 1, ChildId = 11 },
+			new OptionalRowGrandChild { Id = 221, ParentId = 2, ChildId = 22 },
+		];
+
+		static string FormatOptionalRow<T>(int parentId, IEnumerable<T> items)
+		{
+			return parentId + ":" + string.Join(",", items
+				.OrderBy(i => i)
+				.Select(i => i?.ToString() ?? "null"));
+		}
+
+		// Native Access and Oracle 11 are left out: they return a joined constant for a missing row also from a derived table (#6534).
+		[ActiveIssue(6982, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"1:14\", \"2:24,25\", \"6:68\"]{1}but was",
+			Details = "The constant is read as 3 instead of NULL for the parent without a grandchild, so its item is 64 instead of 68. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6982")]
+		public void ClientSelectOverLoadedItemsReadsLeftJoinedConstant([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var constants = grandChildren
+				.Select(g => new { g.ParentId, Value = (int?)3 });
+
+			var query =
+				from p in parents
+				from v in constants.LeftJoin(v => v.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.ToList()
+						.Select(c => c.Id + (v!.Value ?? 7))
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:14", "2:24,25", "6:68" });
+		}
+
+		// Native Access and Oracle 11 are left out: they return a joined constant for a missing row also from a derived table (#6534).
+		[ActiveIssue(6982, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"1:\", \"2:\", \"6:61\"]{1}but was",
+			Details = "The constant is read as 3 instead of NULL for the parent without a grandchild, so its item is filtered out. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6982")]
+		public void ClientWhereOverLoadedItemsReadsLeftJoinedConstant([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var constants = grandChildren
+				.Select(g => new { g.ParentId, Value = (int?)3 });
+
+			var query =
+				from p in parents
+				from v in constants.LeftJoin(v => v.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.ToList()
+						.Where(c => v!.Value == null)
+						.Select(c => c.Id)
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:", "2:", "6:61" });
+		}
+
+		// control: the value is a column of the joined table
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6982")]
+		public void ClientSelectOverLoadedItemsReadsLeftJoinedColumn([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var columns = grandChildren
+				.Select(g => new { g.ParentId, Value = (int?)g.ChildId });
+
+			var query =
+				from p in parents
+				from v in columns.LeftJoin(v => v.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.ToList()
+						.Select(c => c.Id + (v!.Value ?? 7))
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:22", "2:43,44", "6:68" });
+		}
+
+		// SQLite.MS only: the query fails while it is built, before a provider is involved, and a failing case takes 15 seconds on Linux.
+		[ActiveIssue(6983, ErrorTypeName = "System.InsufficientExecutionStackException", ErrorMessage = "Too many stack hops (> 5). Recursion cannot safely continue.",
+			Details = "The query fails while it is built. Measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6983")]
+		public void LoadedItemsReadSourceWithDefaultValueUnderOrderBy([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var query =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.Select(g => new OptionalRowDto { Key = g.ParentId, Value = g.ChildId })
+					.DefaultIfEmpty(new OptionalRowDto { Key = 0, Value = 9 })
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => v.Value)
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:11", "2:22,22", "6:9" });
+		}
+
+		// SQLite.MS only: the query fails while it is built, before a provider is involved, and a failing case takes 15 seconds on Linux.
+		[ActiveIssue(6983, ErrorTypeName = "System.InsufficientExecutionStackException", ErrorMessage = "Too many stack hops (> 5). Recursion cannot safely continue.",
+			Details = "The query fails while it is built. Measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6983")]
+		public void LoadedItemsReadSourceWithDefaultValue([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var query =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.Select(g => new OptionalRowDto { Key = g.ParentId, Value = g.ChildId })
+					.DefaultIfEmpty(new OptionalRowDto { Key = 0, Value = 9 })
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => v.Value)
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:11", "2:22,22", "6:9" });
+		}
+
+		// SQLite.MS only: the query fails while it is built, before a provider is involved, and a failing case takes 15 seconds on Linux.
+		[ActiveIssue(6983, ErrorTypeName = "System.InsufficientExecutionStackException", ErrorMessage = "Too many stack hops (> 5). Recursion cannot safely continue.",
+			Details = "The query fails while it is built. Measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6983")]
+		public void LoadedItemsReadSourceWithDefaultValueUnderWhere([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var query =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.Select(g => new OptionalRowDto { Key = g.ParentId, Value = g.ChildId })
+					.DefaultIfEmpty(new OptionalRowDto { Key = 0, Value = 9 })
+				where p.Id > 0
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => v.Value)
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:11", "2:22,22", "6:9" });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6983")]
+		public void LoadedItemsBesideSourceWithDefaultValueControls([DataSources] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(OptionalRowParents());
+			using var children      = db.CreateLocalTable(OptionalRowChildren());
+			using var grandChildren = db.CreateLocalTable(OptionalRowGrandChildren());
+
+			var withoutValue =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.Select(g => new OptionalRowDto { Key = g.ParentId, Value = g.ChildId })
+					.DefaultIfEmpty()
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => v!.Value)
+						.ToList(),
+				};
+
+			withoutValue
+				.ToList()
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:11", "2:22,22", "6:null" }, ignoreOrder: false, "DefaultIfEmpty() without a value");
+
+			var entityValue =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.DefaultIfEmpty(new OptionalRowGrandChild { ChildId = 9 })
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => v.ChildId)
+						.ToList(),
+				};
+
+			entityValue
+				.ToList()
+				.Select(r => FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "1:11", "2:22,22", "6:9" }, ignoreOrder: false, "default value of an entity");
+
+			var besideItems =
+				from p in parents
+				from v in grandChildren
+					.Where(g => g.ParentId == p.Id)
+					.Select(g => new OptionalRowDto { Key = g.ParentId, Value = g.ChildId })
+					.DefaultIfEmpty(new OptionalRowDto { Key = 0, Value = 9 })
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					v.Value,
+					Items = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				};
+
+			besideItems
+				.ToList()
+				.Select(r => r.Value + "/" + FormatOptionalRow(r.Id, r.Items))
+				.ShouldBe(new[] { "11/1:11", "22/2:21,22", "9/6:61" }, ignoreOrder: false, "value beside the collection");
+		}
 	}
 }

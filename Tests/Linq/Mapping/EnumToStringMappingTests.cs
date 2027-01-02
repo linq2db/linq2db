@@ -136,5 +136,146 @@ namespace Tests.Mapping
 
 			Assert.That(list, Has.Count.EqualTo(1));
 		}
+
+		public enum NumericKind
+		{
+			Open   = 1,
+			Secret = 2,
+		}
+
+		public enum NumericMapValueKind
+		{
+			[MapValue(1)] Open,
+			[MapValue(2)] Secret,
+		}
+
+		[Table]
+		public class NumericEnumRow
+		{
+			[PrimaryKey] public int         Id   { get; set; }
+			[Column]     public NumericKind Kind { get; set; }
+		}
+
+		[Table]
+		public class NumericMapValueRow
+		{
+			[PrimaryKey] public int                 Id   { get; set; }
+			[Column]     public NumericMapValueKind Kind { get; set; }
+		}
+
+		static NumericEnumRow[] CreateNumericEnumRows()
+		{
+			return
+			[
+				new() { Id = 1, Kind = NumericKind.Open },
+				new() { Id = 2, Kind = NumericKind.Secret },
+			];
+		}
+
+		const string MeasuredOn = "Measured on SQLite (MS, Classic), DuckDB, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQL Server 2017, 2022 and 2025 (MS client), SqlCe, MySqlConnector 5.7 and 8.0, MariaDB 11, Oracle 11-23 Managed, DB2, Informix (DB2 client), Sybase Managed, SAP HANA native client, ClickHouse (all clients), YDB and Access (ACE OLE DB and ODBC, LibRed accdb)";
+
+		[ActiveIssue(6950, ErrorMessage = "Expected: property Count equal to 1{0}But was:  0",
+			Details = "The filter by the member name returns no rows. " + MeasuredOn)]
+		[ActiveIssue(6950, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "conversion error from string \"Open\"",
+			Details = "The filter by the member name fails with a conversion error. Measured on Firebird 2.5, 3 and 5; Firebird 4 was not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumToStringReturnsName([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query = table.Where(r => r.Kind.ToString() == "Open");
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Expected: property Count equal to 1{0}But was:  2",
+			Details = "The negated filter by the member name also returns the excluded row. " + MeasuredOn)]
+		[ActiveIssue(6950, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "conversion error from string \"Secret\"",
+			Details = "The negated filter by the member name fails with a conversion error. Measured on Firebird 2.5, 3 and 5; Firebird 4 was not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumToStringNotEqualsName([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query = table.Where(r => r.Kind.ToString() != "Secret");
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Expected: property Count equal to 1{0}But was:  0",
+			Details = "The filter by a part of the member name returns no rows. " + MeasuredOn + ", and Firebird 2.5, 3 and 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumToStringContainsPartOfName([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query = table.Where(r => r.Kind.ToString().Contains("Sec"));
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Expected: property Count equal to 1{0}But was:  0",
+			Details = "The filter by an interpolated string with the member name returns no rows. " + MeasuredOn + ", and Firebird 2.5, 3 and 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumInInterpolatedStringUsesName([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query = table.Where(r => $"x{r.Kind}" == "xOpen");
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Open <> {0}Secret <> {1}Expected: 0{2}But was:  2",
+			Details = "The distinct values are 1 and 2, in any order, instead of the member names. " + MeasuredOn + ", and Firebird 2.5, 3 and 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumToStringDistinctReturnsNames([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query = table
+				.Select(r => r.Kind.ToString())
+				.Distinct();
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Open <> {0}Secret <> {1}Expected: 0{2}But was:  2",
+			Details = "The group keys are 1 and 2, in any order, instead of the member names. " + MeasuredOn + ", and Firebird 2.5, 3 and 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericEnumToStringGroupByKeysAreNames([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CreateNumericEnumRows());
+
+			var query =
+				from r in table
+				group r by r.Kind.ToString() into g
+				select g.Key;
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6950, ErrorMessage = "Expected: property Count equal to 1{0}But was:  2",
+			Details = "The negated filter by the member name with a suffix also returns the excluded row. The issue expects #6947 to affect Firebird after a fix. " + MeasuredOn + ", and Firebird 2.5, 3 and 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6950")]
+		public void NumericMapValueEnumToStringConcatReturnsName([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new NumericMapValueRow { Id = 1, Kind = NumericMapValueKind.Open },
+				new NumericMapValueRow { Id = 2, Kind = NumericMapValueKind.Secret },
+			});
+
+			var query = table.Where(r => r.Kind.ToString() + "!" != "Open!");
+
+			AssertQuery(query);
+		}
 	}
 }

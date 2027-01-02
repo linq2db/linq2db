@@ -1,8 +1,11 @@
-﻿using System.Linq;
+﻿using System.Collections.Generic;
+using System.Linq;
 
 using LinqToDB;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -395,6 +398,110 @@ namespace Tests.Linq
 				(from p in db.Parent
 				 from c in p.Children.Select(o => new { o.ChildID, p.ParentID }).DefaultIfEmpty()
 				 select new { p.Value1, n = c.ChildID + 1, o = c }).Count(), Is.EqualTo(expected.Count()));
+		}
+
+		// every Child has a Parent, so a FULL and a RIGHT join of the two give the same rows
+		List<(int ParentID, int? ChildID, int? OtherID)> ExpectedSelectManyOverOuterJoin()
+		{
+			var matched =
+				from c in Child
+				join o in Parent on c.ParentID equals o.ParentID
+				select (ChildID: (int?)c.ChildID, OtherID: (int?)o.ParentID);
+
+			var childless =
+				from o in Parent
+				where !Child.Any(c => c.ParentID == o.ParentID)
+				select (ChildID: (int?)null, OtherID: (int?)o.ParentID);
+
+			var joined = matched
+				.Concat(childless)
+				.ToList();
+
+			var expected =
+				from p in Parent
+				from r in joined
+				select (p.ParentID, r.ChildID, r.OtherID);
+
+			return expected.ToList();
+		}
+
+		// Native Access, SQL CE, MySQL and Sybase have no FULL OUTER JOIN
+		[ActiveIssue(6895, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer],
+			ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage  = "is missing{0}(1, , 5){1}is missing{2}[(0, , 5)]",
+			Details       = "120 rows instead of 126: the parent without children comes once, with ParentID 0, instead of once per outer row. Measured on every local provider of these families; their other versions and clients are not measured. DB2 and YDB return the right rows")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6895")]
+		public void SelectManyOverFullJoinQuery([DataSources(
+			TestProvName.AllNativeAccess,
+			ProviderName.SqlCe,
+			TestProvName.AllMySql,
+			TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Child
+				.FullJoin(
+					db.Parent,
+					(c, o) => o.ParentID == c.ParentID,
+					(c, o) => new
+					{
+						ChildID = (int?)c.ChildID,
+						OtherID = (int?)o.ParentID,
+					});
+
+			var query =
+				from p in db.Parent
+				from r in joined
+				select new
+				{
+					p.ParentID,
+					r.ChildID,
+					r.OtherID,
+				};
+
+			var actual = query
+				.ToList()
+				.Select(r => (r.ParentID, r.ChildID, r.OtherID))
+				.ToList();
+
+			actual.ShouldBe(ExpectedSelectManyOverOuterJoin(), ignoreOrder: true);
+		}
+
+		[ActiveIssue(6895, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase],
+			ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage  = "is missing{0}(1, , 5){1}is missing{2}[(0, , 5)]",
+			Details       = "120 rows instead of 126: the parent without children comes once, with ParentID 0, instead of once per outer row. Measured on every local provider of these families; their other versions and clients are not measured. DB2 and YDB return the right rows")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6895")]
+		public void SelectManyOverRightJoinQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Child
+				.RightJoin(
+					db.Parent,
+					(c, o) => o.ParentID == c.ParentID,
+					(c, o) => new
+					{
+						ChildID = (int?)c.ChildID,
+						OtherID = (int?)o.ParentID,
+					});
+
+			var query =
+				from p in db.Parent
+				from r in joined
+				select new
+				{
+					p.ParentID,
+					r.ChildID,
+					r.OtherID,
+				};
+
+			var actual = query
+				.ToList()
+				.Select(r => (r.ParentID, r.ChildID, r.OtherID))
+				.ToList();
+
+			actual.ShouldBe(ExpectedSelectManyOverOuterJoin(), ignoreOrder: true);
 		}
 
 		[Test]

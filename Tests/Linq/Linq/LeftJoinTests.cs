@@ -660,6 +660,332 @@ namespace Tests.Linq
 			public decimal? Amount2 { get; set; }
 		}
 
+		[Table("UnreadKeyParent")]
+		sealed class UnreadKeyParent
+		{
+			[Column, PrimaryKey] public int ParentID { get; set; }
+
+			public static readonly UnreadKeyParent[] Data =
+			[
+				new() { ParentID = 1 },
+				new() { ParentID = 2 },
+				new() { ParentID = 3 },
+			];
+		}
+
+		[Table("UnreadKeyChild")]
+		sealed class UnreadKeyChild
+		{
+			[Column, PrimaryKey] public int ChildID  { get; set; }
+			[Column]             public int ParentID { get; set; }
+
+			public static readonly UnreadKeyChild[] Data = new[] { 11, 21, 22, 31, 32, 33, 77 }
+				.Select(id => new UnreadKeyChild { ChildID = id, ParentID = id / 10 })
+				.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6965")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}is missing{1}[{ ParentID = 1, Max = 77 }]",
+			Details = "The second row of parent 1 is lost. Measured on SQLite.MS and SQLite.Classic. A refusal turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorMessage = "than one row returned by a subquery used as an expression",
+			Details = "The grouped source is a subquery in the select list and returns two rows for parent 1. Measured on DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured. A refusal on 9.2, which has no lateral joins, turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Subquery returned more than 1 value",
+			Details = "The same SQL as on PostgreSQL. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient) and Sybase (managed client); the other versions and clients are not measured. A refusal on Sybase turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllMySql, ErrorMessage = "Subquery returns more than 1 row",
+			Details = "The same SQL as on PostgreSQL. Measured on MySQL 5.7, MySQL 8 and MariaDB 11 (MySqlConnector); MySql.Data is not measured. A refusal on MySQL 5.7 and MariaDB turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01427: single-row subquery returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on Oracle 11, 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured. A refusal on Oracle 11 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSapHana, ErrorMessage = "single-row query returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on SAP HANA (native client); the ODBC client is not measured")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllFirebird, ErrorMessage = "multiple rows in singleton select",
+			Details = "The same SQL as on PostgreSQL. Measured on Firebird 2.5, 3 and 5; Firebird 4 is not measured. A refusal on Firebird 2.5 and 3 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllAccess, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The same SQL as on PostgreSQL. Measured on Access ACE (OLE DB and ODBC) and Access.LibRed.Accdb; Jet and Access.LibRed.Mdb are not measured. A refusal on ACE and Jet turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDB2, TestProvName.AllInformix], ErrorMessage = "ERROR [21000]",
+			Details = "The same SQL as on PostgreSQL. Measured on DB2 LUW and Informix.DB2, where the client showed only the SQLSTATE and not the server text; DB2 for z/OS and the native Informix client are not measured. A refusal turns this red too")]
+		public void LeftJoinToGroupedSourceWithUnreadKeyKeepsAllMatches([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(UnreadKeyParent.Data);
+			using var children = db.CreateLocalTable(UnreadKeyChild.Data);
+
+			var query =
+				from p in parents
+				from g in children
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { Max = g.Max(c => c.ChildID), Count = g.Count() })
+					.Where(g => g.Count == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Max = g == null ? (int?)null : g.Max };
+
+			var expected = new[]
+			{
+				new { ParentID = 1, Max = (int?)11 },
+				new { ParentID = 1, Max = (int?)77 },
+				new { ParentID = 2, Max = (int?)22 },
+				new { ParentID = 3, Max = (int?)33 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6965")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}is missing{1}[{ ParentID = 1, Max = 77 }]",
+			Details = "The second row of parent 1 is lost. Measured on SQLite.MS and SQLite.Classic. A refusal turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorMessage = "than one row returned by a subquery used as an expression",
+			Details = "The grouped source is a subquery in the select list and returns two rows for parent 1. Measured on DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured. A refusal on 9.2, which has no lateral joins, turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Subquery returned more than 1 value",
+			Details = "The same SQL as on PostgreSQL. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient) and Sybase (managed client); the other versions and clients are not measured. A refusal on Sybase turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllMySql, ErrorMessage = "Subquery returns more than 1 row",
+			Details = "The same SQL as on PostgreSQL. Measured on MySQL 5.7, MySQL 8 and MariaDB 11 (MySqlConnector); MySql.Data is not measured. A refusal on MySQL 5.7 and MariaDB turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01427: single-row subquery returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on Oracle 11, 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured. A refusal on Oracle 11 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSapHana, ErrorMessage = "single-row query returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on SAP HANA (native client); the ODBC client is not measured")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllFirebird, ErrorMessage = "multiple rows in singleton select",
+			Details = "The same SQL as on PostgreSQL. Measured on Firebird 2.5, 3 and 5; Firebird 4 is not measured. A refusal on Firebird 2.5 and 3 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllAccess, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The same SQL as on PostgreSQL. Measured on Access ACE (OLE DB and ODBC) and Access.LibRed.Accdb; Jet and Access.LibRed.Mdb are not measured. A refusal on ACE and Jet turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDB2, TestProvName.AllInformix], ErrorMessage = "ERROR [21000]",
+			Details = "The same SQL as on PostgreSQL. Measured on DB2 LUW and Informix.DB2, where the client showed only the SQLSTATE and not the server text; DB2 for z/OS and the native Informix client are not measured. A refusal turns this red too")]
+		public void LeftJoinMethodToGroupedSourceWithUnreadKeyKeepsAllMatches([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(UnreadKeyParent.Data);
+			using var children = db.CreateLocalTable(UnreadKeyChild.Data);
+
+			var query =
+				from p in parents
+				from g in children
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { Max = g.Max(c => c.ChildID), Count = g.Count() })
+					.LeftJoin(g => g.Count == p.ParentID)
+				select new { p.ParentID, Max = g == null ? (int?)null : g.Max };
+
+			var expected = new[]
+			{
+				new { ParentID = 1, Max = (int?)11 },
+				new { ParentID = 1, Max = (int?)77 },
+				new { ParentID = 2, Max = (int?)22 },
+				new { ParentID = 3, Max = (int?)33 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6965")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}is missing{1}[{ ParentID = 1, Max = 77 }]",
+			Details = "The second row of parent 1 is lost. Measured on SQLite.MS and SQLite.Classic. A refusal turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorMessage = "than one row returned by a subquery used as an expression",
+			Details = "The grouped source is a subquery in the select list and returns two rows for parent 1. Measured on DuckDB and PostgreSQL 9.2, 9.3, 9.5, 18 and 19; PostgreSQL 10 to 17 are not measured. A refusal on 9.2, which has no lateral joins, turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Subquery returned more than 1 value",
+			Details = "The same SQL as on PostgreSQL. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient) and Sybase (managed client); the other versions and clients are not measured. A refusal on Sybase turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllMySql, ErrorMessage = "Subquery returns more than 1 row",
+			Details = "The same SQL as on PostgreSQL. Measured on MySQL 5.7, MySQL 8 and MariaDB 11 (MySqlConnector); MySql.Data is not measured. A refusal on MySQL 5.7 and MariaDB turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-01427: single-row subquery returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on Oracle 11, 12, 18, 19, 21 and 23 (managed client); the other Oracle clients are not measured. A refusal on Oracle 11 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllSapHana, ErrorMessage = "single-row query returns more than one row",
+			Details = "The same SQL as on PostgreSQL. Measured on SAP HANA (native client); the ODBC client is not measured")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllFirebird, ErrorMessage = "multiple rows in singleton select",
+			Details = "The same SQL as on PostgreSQL. Measured on Firebird 2.5, 3 and 5; Firebird 4 is not measured. A refusal on Firebird 2.5 and 3 turns this red too")]
+		[ActiveIssue(6965, Configuration = TestProvName.AllAccess, ErrorMessage = "At most one record can be returned by this subquery",
+			Details = "The same SQL as on PostgreSQL. Measured on Access ACE (OLE DB and ODBC) and Access.LibRed.Accdb; Jet and Access.LibRed.Mdb are not measured. A refusal on ACE and Jet turns this red too")]
+		[ActiveIssue(6965, Configurations = [TestProvName.AllDB2, TestProvName.AllInformix], ErrorMessage = "ERROR [21000]",
+			Details = "The same SQL as on PostgreSQL. Measured on DB2 LUW and Informix.DB2, where the client showed only the SQLSTATE and not the server text; DB2 for z/OS and the native Informix client are not measured. A refusal turns this red too")]
+		// Key has to stay the last member: as the first one it is read by the null check, and the test loses its subject
+		public void LeftJoinToGroupedSourceWithProjectedButUnreadKeyKeepsAllMatches([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(UnreadKeyParent.Data);
+			using var children = db.CreateLocalTable(UnreadKeyChild.Data);
+
+			var query =
+				from p in parents
+				from g in children
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { Max = g.Max(c => c.ChildID), Count = g.Count(), g.Key })
+					.Where(g => g.Count == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Max = g == null ? (int?)null : g.Max };
+
+			var expected = new[]
+			{
+				new { ParentID = 1, Max = (int?)11 },
+				new { ParentID = 1, Max = (int?)77 },
+				new { ParentID = 2, Max = (int?)22 },
+				new { ParentID = 3, Max = (int?)33 },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Table("NestedConstantParent")]
+		sealed class NestedConstantParent
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+
+			public static readonly NestedConstantParent[] Data =
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 6 },
+			];
+		}
+
+		[Table("NestedConstantGrandChild")]
+		sealed class NestedConstantGrandChild
+		{
+			[Column, PrimaryKey] public int  Id       { get; set; }
+			[Column]             public int? ParentId { get; set; }
+			[Column]             public int  ChildId  { get; set; }
+
+			public static readonly NestedConstantGrandChild[] Data =
+			[
+				new() { Id = 111, ParentId = 1, ChildId = 11 },
+				new() { Id = 221, ParentId = 2, ChildId = 22 },
+			];
+		}
+
+		// Native Access and Oracle 11 are left out: they return a joined constant for a missing row also from a derived table (#6534).
+		[ActiveIssue(6980, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 6, Value = 3, ChildId =  }]",
+			Details = "The constant of the nested object is 3 instead of NULL for the parent without a grandchild. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6980")]
+		public void LeftJoinedNestedConstantIsNullOnMissingRow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(NestedConstantParent.Data);
+			using var grandChildren = db.CreateLocalTable(NestedConstantGrandChild.Data);
+
+			var source =
+				from g in grandChildren
+				select new { g.ParentId, Inner = new { Value = 3, g.ChildId } };
+
+			var query =
+				from p in parents
+				from v in source.LeftJoin(v => v.ParentId == p.Id)
+				select new
+				{
+					p.Id,
+					Value   = (int?)v.Inner.Value,
+					ChildId = (int?)v.Inner.ChildId,
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, Value = (int?)3,    ChildId = (int?)11   },
+				new { Id = 2, Value = (int?)3,    ChildId = (int?)22   },
+				new { Id = 6, Value = (int?)null, ChildId = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Native Access and Oracle 11 are left out: they return a joined constant for a missing row also from a derived table (#6534).
+		[ActiveIssue(6980, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[6]{1}but was",
+			Details = "The parent without a grandchild is not returned. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6980")]
+		public void LeftJoinedNestedConstantMatchesNullFilterOnMissingRow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(NestedConstantParent.Data);
+			using var grandChildren = db.CreateLocalTable(NestedConstantGrandChild.Data);
+
+			var source =
+				from g in grandChildren
+				select new { g.ParentId, Inner = new { Value = 3, g.ChildId } };
+
+			var query =
+				from p in parents
+				from v in source.LeftJoin(v => v.ParentId == p.Id)
+#pragma warning disable CS0472 // comparison of non-null int? with null
+				where (int?)v.Inner.Value == null
+#pragma warning restore CS0472
+				select p.Id;
+
+			query
+				.ToList()
+				.ShouldBe([6]);
+		}
+
+		// Native Access and Oracle 11 are left out: they return a joined constant for a missing row also from a derived table (#6534).
+		[ActiveIssue(6980, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 6, Value = 3, ChildId =  }]",
+			Details = "The constant of the nested object is 3 instead of NULL for the parent without a grandchild. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6980")]
+		public void GroupJoinedNestedConstantIsNullOnMissingRow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(NestedConstantParent.Data);
+			using var grandChildren = db.CreateLocalTable(NestedConstantGrandChild.Data);
+
+			var source =
+				from g in grandChildren
+				select new { g.ParentId, Inner = new { Value = 3, g.ChildId } };
+
+			var query =
+				from p in parents
+				join j in source on p.Id equals j.ParentId into gr
+				from v in gr.DefaultIfEmpty()
+				select new
+				{
+					p.Id,
+					Value   = (int?)v!.Inner.Value,
+					ChildId = (int?)v!.Inner.ChildId,
+				};
+
+			var expected = new[]
+			{
+				new { Id = 1, Value = (int?)3,    ChildId = (int?)11   },
+				new { Id = 2, Value = (int?)3,    ChildId = (int?)22   },
+				new { Id = 6, Value = (int?)null, ChildId = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Native Access and Oracle 11 are left out: they can return a value computed in a joined derived table for a missing row (#6534).
+		[ActiveIssue(6980, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "is missing{0}[{ Id = 6, Value = 5 }]",
+			Details = "The value of the nested object is 5 instead of NULL for the parent without a grandchild. Measured on every local provider of this test")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6980")]
+		public void LeftJoinedNestedCoalesceIsNullOnMissingRow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllOracle11)] string context)
+		{
+			using var db            = GetDataContext(context);
+			using var parents       = db.CreateLocalTable(NestedConstantParent.Data);
+			using var grandChildren = db.CreateLocalTable(NestedConstantGrandChild.Data);
+
+			var source =
+				from g in grandChildren
+				select new { g.ParentId, Inner = new { Value = g.ParentId ?? 5 } };
+
+			var query =
+				from p in parents
+				from v in source.LeftJoin(v => v.ParentId == p.Id)
+				select new { p.Id, Value = (int?)v.Inner.Value };
+
+			var expected = new[]
+			{
+				new { Id = 1, Value = (int?)1    },
+				new { Id = 2, Value = (int?)2    },
+				new { Id = 6, Value = (int?)null },
+			};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5576")]
 		[ActiveIssue(5611, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}5m{1}but was",

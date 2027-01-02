@@ -1811,6 +1811,39 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		[Table]
+		sealed class RawWindowNullRecord
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N1 { get; set; }
+		}
+
+		[ActiveIssue(6806, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[0, 1]{1}but was",
+			Details = "The window sums N1 without its replacement for NULL, so the second row is 0 instead of 1. Measured on SQLite, DuckDB, Access.LibRed.Accdb, PostgreSQL 9.2 to 19, SQL Server 2017 to 2025, MySQL 8, MariaDB 11, Oracle 11 to 23, Firebird 3 and 5, ClickHouse, YDB, DB2, Informix and SAP HANA, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6806")]
+		public void RawSqlWindowSumBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new RawWindowNullRecord { Id = 1, N1 = null },
+				new RawWindowNullRecord { Id = 2, N1 = 5    },
+			});
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Expr<int>($"SUM({r.N1 ?? 100}) OVER ()") > 100 ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe(new[] { 0, 1 });
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1799")]
 		public void LagDateDiffGroupedJoins([DataSources(
 			TestProvName.AllSqlServer2008Minus,
@@ -2425,6 +2458,166 @@ namespace Tests.Linq
 					.OrderBy(n => n)
 					.ShouldBe(Enumerable.Range(1, partition.Count()).Select(n => (long)n));
 			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of window function ROW_NUMBER()",
+			Details = "The Count subquery has the window function in its WHERE, and the database refuses it. Measured on SQLite.Classic and SQLite.MS; the MiniProfiler configurations are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDuckDB, ErrorMessage = "correlated columns in window functions not supported",
+			Details = "The Count subquery has the window function in its WHERE, and the database refuses it. Measured on DuckDB.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "window functions {0}not allowed in WHERE",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Windowed functions can only appear in the SELECT or ORDER BY clauses",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMySql80, ErrorMessage = "You cannot use the window function 'row_number' in this context",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on MySQL 8.0 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMariaDB, ErrorMessage = "Window function is allowed only in SELECT list and ORDER BY clause",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on MariaDB 11.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-30483",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on Oracle.11/12/18/19/21.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-00936",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it, with another error than older versions. Measured on Oracle.23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "Cannot use an aggregate or window function in a WHERE clause",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42903]",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on DB2; the client showed only the SQLSTATE, not the server text.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on Informix.DB2, where the client did not show the server text; the native client is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSapHana, ErrorMessage = "Window functions are allowed only on SELECT or ORDER BY clauses",
+			Details = "The Count subquery has the window function in its WHERE, and the server refuses it. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Cannot evaluate WindowFunction",
+			Details = "The Count subquery has the window function in its WHERE, and the database refuses it. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6975")]
+		public void CountSubqueryReadsWindowColumn([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from x in
+					from p in db.Parent
+					select new { p.ParentID, RN = Sql.Ext.RowNumber().Over().OrderByDesc(p.ParentID).ToValue() }
+				select new
+				{
+					x.ParentID,
+					N = db.Parent.Count(c => c.ParentID < x.RN),
+				};
+
+			var expected =
+				from p in Parent
+				let rn = Parent.Count(o => o.ParentID >= p.ParentID)
+				select new
+				{
+					p.ParentID,
+					N = Parent.Count(c => c.ParentID < rn),
+				};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of window function ROW_NUMBER()",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the database refuses it. Measured on SQLite.Classic and SQLite.MS; the MiniProfiler configurations are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDuckDB, ErrorMessage = "correlated columns in window functions not supported",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the database refuses it. Measured on DuckDB.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "window functions {0}not allowed in WHERE",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Windowed functions can only appear in the SELECT or ORDER BY clauses",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMySql80, ErrorMessage = "You cannot use the window function 'row_number' in this context",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on MySQL 8.0 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMariaDB, ErrorMessage = "Window function is allowed only in SELECT list and ORDER BY clause",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on MariaDB 11.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-30483",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "Cannot use an aggregate or window function in a WHERE clause",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42903]",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on DB2; the client showed only the SQLSTATE, not the server text.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on Informix.DB2, where the client did not show the server text; the native client is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSapHana, ErrorMessage = "Window functions are allowed only on SELECT or ORDER BY clauses",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Cannot evaluate WindowFunction",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the database refuses it. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllClickHouse, ErrorMessage = "is found in WHERE in query",
+			Details = "The EXISTS subquery has the window function in its WHERE, and the server refuses it. Measured on the three ClickHouse clients.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6975")]
+		public void AnySubqueryReadsWindowColumn([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from x in
+					from p in db.Parent
+					select new { p.ParentID, RN = Sql.Ext.RowNumber().Over().OrderByDesc(p.ParentID).ToValue() }
+				select new
+				{
+					x.ParentID,
+					HasLower = db.Parent.Any(c => c.ParentID < x.RN),
+				};
+
+			var expected =
+				from p in Parent
+				let rn = Parent.Count(o => o.ParentID >= p.ParentID)
+				select new
+				{
+					p.ParentID,
+					HasLower = Parent.Any(c => c.ParentID < rn),
+				};
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSQLite, ErrorMessage = "misuse of window function ROW_NUMBER()",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the database refuses it. Measured on SQLite.Classic and SQLite.MS; the MiniProfiler configurations are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDuckDB, ErrorMessage = "correlated columns in window functions not supported",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the database refuses it. Measured on DuckDB.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "window functions {0}not allowed in WHERE",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Windowed functions can only appear in the SELECT or ORDER BY clauses",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMySql80, ErrorMessage = "You cannot use the window function 'row_number' in this context",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on MySQL 8.0 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllMariaDB, ErrorMessage = "Window function is allowed only in SELECT list and ORDER BY clause",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on MariaDB 11.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllOracle21Minus, ErrorMessage = "ORA-30483",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on Oracle.11/12/18/19/21.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllOracle23, ErrorMessage = "ORA-00936",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it, with another error than older versions. Measured on Oracle.23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllFirebird3Plus, ErrorMessage = "Cannot use an aggregate or window function in a WHERE clause",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on Firebird 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42903]",
+			Details = "The Count subquery that gives the sort key has the window function in its WHERE, and the server refuses it. Measured on DB2; the client showed only the SQLSTATE, not the server text.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The Count subquery that gives the sort key has the window function in its WHERE, and the server refuses it. Measured on Informix.DB2, where the client did not show the server text; the native client is untested.")]
+		[ActiveIssue(6975, Configuration = TestProvName.AllSapHana, ErrorMessage = "Window functions are allowed only on SELECT or ORDER BY clauses",
+			Details = "The Count subquery in ORDER BY has the window function in its WHERE, and the server refuses it. Measured on SapHana.Native; the ODBC client is untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6975")]
+		public void CountSubqueryInOrderByReadsWindowColumn([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from x in
+					from p in db.Parent
+					select new { p.ParentID, RN = Sql.Ext.RowNumber().Over().OrderByDesc(p.ParentID).ToValue() }
+				orderby db.Parent.Count(c => c.ParentID < x.RN)
+				select x.ParentID;
+
+			// the highest ParentID has row number 1 and so the lowest count
+			var expected = Parent
+				.Select(p => p.ParentID)
+				.OrderByDescending(id => id)
+				.ToList();
+
+			query
+				.ToList()
+				.ShouldBe(expected);
 		}
 	}
 }

@@ -479,6 +479,129 @@ namespace Tests.Linq
 				select new { p1 = lj1.Count(), p2 = lj1.First() });
 		}
 
+		public class GroupJoinNullKey
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? K  { get; set; }
+
+			public static readonly GroupJoinNullKey[] Outer =
+			[
+				new() { Id = 1, K = 5    },
+				new() { Id = 2, K = null },
+				new() { Id = 3, K = 7    },
+			];
+
+			public static readonly GroupJoinNullKey[] Inner =
+			[
+				new() { Id = 10, K = 5    },
+				new() { Id = 20, K = null },
+			];
+		}
+
+		[ActiveIssue(6928, ErrorMessage = "{ Id = 2, B =  } <> { Id = 2, B = 20 }",
+			Details = "The row with a NULL key gets the joined row with a NULL key. Measured on every local provider except YDB, which has its own gate.")]
+		[ActiveIssue(6928, Configuration = TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
+			Details = "The ON clause also matches two NULL keys, which YDB rejects. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6928")]
+		public void GroupJoinDoesNotMatchNullKeys([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var a  = db.CreateLocalTable("NullKeyOuter", GroupJoinNullKey.Outer);
+			using var b  = db.CreateLocalTable("NullKeyInner", GroupJoinNullKey.Inner);
+
+			var query =
+				from x in a
+				join y in b on x.K equals y.K into ys
+				from y in ys.DefaultIfEmpty()
+				select new { x.Id, B = (int?)y.Id };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6928, ErrorMessage = "property Count equal to 1{0}But was:  2",
+			Details = "The row with a NULL key gets the joined row with a NULL key. Measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6928")]
+		public void GroupJoinSelectManyDoesNotMatchNullKeys([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var a  = db.CreateLocalTable("NullKeyOuter", GroupJoinNullKey.Outer);
+			using var b  = db.CreateLocalTable("NullKeyInner", GroupJoinNullKey.Inner);
+
+			var query =
+				from x in a
+				join y in b on x.K equals y.K into ys
+				from y in ys
+				select new { x.Id, B = y.Id };
+
+			AssertQuery(query);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6928, ErrorMessage = "{ Id = 2, Count = 0 } <> { Id = 2, Count = 1 }",
+			Details = "The row with a NULL key counts the joined row with a NULL key. Measured on every local provider except ClickHouse and YDB, which refuse the correlated subquery.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6928")]
+		public void GroupJoinCountDoesNotMatchNullKeys([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var a  = db.CreateLocalTable("NullKeyOuter", GroupJoinNullKey.Outer);
+			using var b  = db.CreateLocalTable("NullKeyInner", GroupJoinNullKey.Inner);
+
+			var query =
+				from x in a
+				join y in b on x.K equals y.K into ys
+				select new { x.Id, Count = ys.Count() };
+
+			AssertQuery(query);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6928, ErrorMessage = "property Count equal to 1{0}But was:  2",
+			Details = "The row with a NULL key matches the joined row with a NULL key. Measured on every local provider except YDB, which refuses the correlated subquery.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6928")]
+		public void GroupJoinAnyDoesNotMatchNullKeys([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var a  = db.CreateLocalTable("NullKeyOuter", GroupJoinNullKey.Outer);
+			using var b  = db.CreateLocalTable("NullKeyInner", GroupJoinNullKey.Inner);
+
+			var query =
+				from x in a
+				join y in b on x.K equals y.K into ys
+				where ys.Any()
+				select x.Id;
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6928, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[(1, 10, 100), (3, , )]{1}but was",
+			Details = "The key of a missing row matches the joined row with a NULL key. Measured on every local provider except YDB, which has its own gate.")]
+		[ActiveIssue(6928, Configuration = TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
+			Details = "The ON clauses also match two NULL keys, which YDB rejects. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6928")]
+		public void ChainedGroupJoinsDoNotMatchKeyOfMissingRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var a  = db.CreateLocalTable("NullKeyOuter", new[] { new GroupJoinNullKey { Id = 1, K = 5 }, new GroupJoinNullKey { Id = 3, K = 7 } });
+			using var b  = db.CreateLocalTable("NullKeyInner", GroupJoinNullKey.Inner);
+			using var c  = db.CreateLocalTable("NullKeyThird", new[] { new GroupJoinNullKey { Id = 100, K = 10 }, new GroupJoinNullKey { Id = 200, K = null } });
+
+			var query =
+				from x in a
+				join y in b on x.K equals y.K into ys
+				from y in ys.DefaultIfEmpty()
+				join z in c on (int?)y.Id equals z.K into zs
+				from z in zs.DefaultIfEmpty()
+				select new { x.Id, B = (int?)y.Id, C = (int?)z.Id };
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ThenBy(r => r.C)
+				.Select(r => (r.Id, r.B, r.C))
+				.ToList()
+				.ShouldBe([(1, (int?)10, (int?)100), (3, null, null)]);
+		}
+
 		[Test]
 		public void GroupJoin6([DataSources] string context)
 		{
@@ -1274,6 +1397,218 @@ namespace Tests.Linq
 					.DefaultIfEmpty((p.ParentID, null)));
 
 			actual.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Oracle 11 also refuses the query with the joins in the right order: ORA-01799, a column may not be outer-joined to a subquery
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: s.ParentID",
+			Details = "A join is written before the table that its condition reads. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"s.ParentID\" could not be bound",
+			Details = "A join is written before the table that its condition reads. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"s\"",
+			Details = "A join is written before the table that its condition reads. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 's.ParentID' in",
+			Details = "A join is written before the table that its condition reads. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}s.ParentID",
+			Details = "A join is written before the table that its condition reads. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "A join is written before the table that its condition reads. Measured on DB2.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "A join is written before the table that its condition reads. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: s.ParentID",
+			Details = "A join is written before the table that its condition reads. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSybase, ErrorMessage = "column 'ParentID' is not within the scope of the joined table expression",
+			Details = "A join is written before the table that its condition reads. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 's.ParentID' was not found",
+			Details = "A join is written before the table that its condition reads. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00904: \"S\".\"ParentID\": invalid identifier",
+			Details = "A join is written before the table that its condition reads. Measured on Oracle.12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"s\" not found!",
+			Details = "A join is written before the table that its condition reads. Measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6896")]
+		public void NestedLeftJoinReadingEarlierJoin([DataSources(TestProvName.AllOracle11)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withMax =
+				from c in db.Child
+				select new
+				{
+					c.ParentID,
+					Max = db.Parent
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ParentID),
+				};
+
+			var chain =
+				from x in db.Child
+				from s in withMax.LeftJoin(s => s.ParentID == x.ParentID)
+				from w in db.Parent.LeftJoin(w => w.ParentID == s.Max)
+				select new
+				{
+					x.ChildID,
+					OtherID = (int?)w.ParentID,
+					s.Max,
+				};
+
+			var query = db.Parent
+				.LeftJoin(
+					chain,
+					(p, r) => r.OtherID == p.ParentID,
+					(p, r) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)r.ChildID,
+						r.OtherID,
+						r.Max,
+					});
+
+			var withMaxRows = Child
+				.Select(c => new
+				{
+					c.ParentID,
+					Max = Parent
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ParentID),
+				})
+				.ToList();
+
+			var chainRows =
+				from x in Child
+				from s in withMaxRows
+					.Where(s => s.ParentID == x.ParentID)
+					.DefaultIfEmpty()
+				from w in Parent
+					.Where(w => w.ParentID == s?.Max)
+					.DefaultIfEmpty()
+				select new
+				{
+					x.ChildID,
+					OtherID = w?.ParentID,
+					Max     = s?.Max,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				chainRows.ToList(),
+				SqlJoinType.Left,
+				(p, r) => r.OtherID == p.ParentID,
+				(p, r) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = r?.ChildID,
+					OtherID  = r?.OtherID,
+					Max      = r?.Max,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// Oracle 11 also refuses the query with the joins in the right order: ORA-01799, a column may not be outer-joined to a subquery
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSQLite, ErrorMessage = "ON clause references tables to its right",
+			Details = "A join is written before the table that its condition reads. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"s.ParentID\" could not be bound",
+			Details = "A join is written before the table that its condition reads. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"s\"",
+			Details = "A join is written before the table that its condition reads. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 's.ParentID' in",
+			Details = "A join is written before the table that its condition reads. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}s.ParentID",
+			Details = "A join is written before the table that its condition reads. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "A join is written before the table that its condition reads. Measured on DB2.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "A join is written before the table that its condition reads. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: s.ParentID",
+			Details = "A join is written before the table that its condition reads. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllSybase, ErrorMessage = "column 'ParentID' is not within the scope of the joined table expression",
+			Details = "A join is written before the table that its condition reads. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 't1.ParentID_1' was not found",
+			Details = "A join is written before the table that its condition reads. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00904: \"S\".\"ParentID\": invalid identifier",
+			Details = "A join is written before the table that its condition reads. Measured on Oracle.12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6896, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"s\" not found!",
+			Details = "A join is written before the table that its condition reads. Measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6896")]
+		public void NestedRightJoinReadingEarlierJoin([DataSources(TestProvName.AllOracle11)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withMax =
+				from c in db.Child
+				select new
+				{
+					c.ParentID,
+					Max = db.Parent
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ParentID),
+				};
+
+			var chain =
+				from x in db.Child
+				from s in withMax.LeftJoin(s => s.ParentID == x.ParentID)
+				from w in db.Parent.LeftJoin(w => w.ParentID == s.Max)
+				select new
+				{
+					x.ChildID,
+					OtherID = (int?)w.ParentID,
+					s.Max,
+				};
+
+			var query = db.Parent
+				.RightJoin(
+					chain,
+					(p, r) => r.OtherID == p.ParentID,
+					(p, r) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)r.ChildID,
+						r.OtherID,
+						r.Max,
+					});
+
+			var withMaxRows = Child
+				.Select(c => new
+				{
+					c.ParentID,
+					Max = Parent
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ParentID),
+				})
+				.ToList();
+
+			var chainRows =
+				from x in Child
+				from s in withMaxRows
+					.Where(s => s.ParentID == x.ParentID)
+					.DefaultIfEmpty()
+				from w in Parent
+					.Where(w => w.ParentID == s?.Max)
+					.DefaultIfEmpty()
+				select new
+				{
+					x.ChildID,
+					OtherID = w?.ParentID,
+					Max     = s?.Max,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				chainRows.ToList(),
+				SqlJoinType.Right,
+				(p, r) => r.OtherID == p.ParentID,
+				(p, r) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = r?.ChildID,
+					OtherID  = r?.OtherID,
+					Max      = r?.Max,
+				});
+
+			AreEqual(expected, query);
 		}
 
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
@@ -2995,6 +3330,134 @@ namespace Tests.Linq
 			}
 		}
 
+		// Native Access, SQL CE, MySQL / MariaDB and Sybase have no FULL JOIN
+		// YDB accepts only equalities in ON, as declared on LeftJoinJoinedSidePredicateOverNestedRightJoin
+		[ActiveIssue(6894, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer], ErrorMessage = "property Count equal to 21{0}But was:  15",
+			Details = "The children with ChildID <= 40 are missing. Measured on every local provider of this list; the other versions and clients of these families are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6894")]
+		public void QuerySyntaxFullJoinKeepsJoinedRows([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.FullJoin(c => c.ParentID == p.ParentID && c.ChildID > 40)
+				select new
+				{
+					ParentID = (int?)p.ParentID,
+					ChildID  = (int?)c.ChildID,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				Child,
+				SqlJoinType.Full,
+				(p, c) => c.ParentID == p.ParentID && c.ChildID > 40,
+				(p, c) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = c?.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// YDB accepts only equalities in ON, as declared on LeftJoinJoinedSidePredicateOverNestedRightJoin
+		// Native Access filters the joined rows by a one-sided ON condition (https://github.com/linq2db/linq2db/issues/6215)
+		[ActiveIssue(6894, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "property Count equal to 17{0}But was:  11",
+			Details = "The children with ChildID <= 40 are missing. Measured on every local provider of this list; the other versions and clients of these families are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6894")]
+		public void QuerySyntaxRightJoinKeepsJoinedRows([DataSources(TestProvName.AllYdb, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.RightJoin(c => c.ParentID == p.ParentID && c.ChildID > 40)
+				select new
+				{
+					ParentID = (int?)p.ParentID,
+					ChildID  = (int?)c.ChildID,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				Child,
+				SqlJoinType.Right,
+				(p, c) => c.ParentID == p.ParentID && c.ChildID > 40,
+				(p, c) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = c?.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// Native Access refuses an ON condition that reads one side only: JOIN expression not supported
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Error: JOIN")]
+		[ActiveIssue(6894, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "property Count equal to 17{0}But was:  0",
+			Details = "All children are missing. Measured on every local provider of this list; the other versions and clients of these families are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6894")]
+		public void QuerySyntaxRightJoinOnJoinedSideConditionKeepsJoinedRows([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.RightJoin(c => c.ChildID > 1000)
+				select new
+				{
+					ParentID = (int?)p.ParentID,
+					ChildID  = (int?)c.ChildID,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				Child,
+				SqlJoinType.Right,
+				(p, c) => c.ChildID > 1000,
+				(p, c) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = c?.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// YDB rejects a constant condition in ON, as declared on FSharpTests.JoinPredicateCapturesInterfaceTypedLocal
+		// Native Access returns no rows for a RIGHT JOIN whose ON condition is always false
+		[ActiveIssue(6894, Configurations = [TestProvName.AllAccessLibRed, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "property Count equal to 17{0}But was:  0",
+			Details = "All children are missing. Measured on every local provider of this list; the other versions and clients of these families are untested.")]
+		[ActiveIssue(6894, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The server refuses the query, and returns all children when the condition stays in ON. Measured on Informix.DB2, where the client showed only the SQLSTATE; the native client is untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6894")]
+		public void QuerySyntaxRightJoinOnFalseConditionKeepsJoinedRows([DataSources(TestProvName.AllYdb, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int? childID = null;
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.RightJoin(c => c.ParentID == p.ParentID && c.ChildID == childID)
+				select new
+				{
+					ParentID = (int?)p.ParentID,
+					ChildID  = (int?)c.ChildID,
+				};
+
+			var expected = Parent.SqlJoinInternal(
+				Child,
+				SqlJoinType.Right,
+				(p, c) => c.ParentID == p.ParentID && c.ChildID == childID,
+				(p, c) => new
+				{
+					ParentID = p?.ParentID,
+					ChildID  = c?.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
 		[Table]
 		public class StLink
 		{
@@ -3776,6 +4239,131 @@ namespace Tests.Linq
 			}
 		}
 
+		public class ExprKeyParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		public class ExprKeyChild
+		{
+			[PrimaryKey] public int Id  { get; set; }
+			[Column]     public int PId { get; set; }
+		}
+
+		public class ExprKeyGrand
+		{
+			[PrimaryKey] public int Id  { get; set; }
+			[Column]     public int CId { get; set; }
+		}
+
+		// Control of JoinOnExpressionOverLeftJoinedColumnKeepsRows, on the same databases: the condition is in WHERE
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6927")]
+		public void WhereOnExpressionOverLeftJoinedColumnKeepsRows([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var ps = db.CreateLocalTable([new ExprKeyParent { Id = 1 }, new ExprKeyParent { Id = 2 }]);
+			using var cs = db.CreateLocalTable([new ExprKeyChild { Id = 11, PId = 1 }]);
+			using var gs = db.CreateLocalTable([new ExprKeyGrand { Id = 111, CId = 11 }]);
+
+			var query =
+				from p in ps
+				from c in cs
+					.Where(c => c.PId == p.Id)
+					.DefaultIfEmpty()
+				from g in gs
+				where g.CId == ((int?)c.Id ?? 11)
+				select new { p.Id, C = (int?)c.Id, G = g.Id };
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, r.C, r.G))
+				.ToList()
+				.ShouldBe([(1, (int?)11, 111), (2, null, 111)]);
+		}
+
+		// The issue reports a YDB server defect that linq2db is asked to work around; SQLite is the control, the issue's reference result
+		[ActiveIssue(6927, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[(1, 11, 111), (2, , 111)]{1}but was",
+			Details = "The row without a child is missing when the condition is the join key; the same condition in WHERE returns it. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6927")]
+		public void JoinOnExpressionOverLeftJoinedColumnKeepsRows([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var ps = db.CreateLocalTable([new ExprKeyParent { Id = 1 }, new ExprKeyParent { Id = 2 }]);
+			using var cs = db.CreateLocalTable([new ExprKeyChild { Id = 11, PId = 1 }]);
+			using var gs = db.CreateLocalTable([new ExprKeyGrand { Id = 111, CId = 11 }]);
+
+			var query =
+				from p in ps
+				from c in cs
+					.Where(c => c.PId == p.Id)
+					.DefaultIfEmpty()
+				join g in gs on (int?)c.Id ?? 11 equals g.CId
+				select new { p.Id, C = (int?)c.Id, G = g.Id };
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, r.C, r.G))
+				.ToList()
+				.ShouldBe([(1, (int?)11, 111), (2, null, 111)]);
+		}
+
+		// The issue reports a YDB server defect that linq2db is asked to work around; SQLite is the control, the issue's reference result
+		[ActiveIssue(6927, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[(1, 11, 111), (2, , 111)]{1}but was",
+			Details = "The row without a child is missing. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6927")]
+		public void JoinOnConditionalOverLeftJoinedRowKeepsRows([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var ps = db.CreateLocalTable([new ExprKeyParent { Id = 1 }, new ExprKeyParent { Id = 2 }]);
+			using var cs = db.CreateLocalTable([new ExprKeyChild { Id = 11, PId = 1 }]);
+			using var gs = db.CreateLocalTable([new ExprKeyGrand { Id = 111, CId = 11 }]);
+
+			var query =
+				from p in ps
+				from c in cs
+					.Where(c => c.PId == p.Id)
+					.DefaultIfEmpty()
+				join g in gs on c == null ? 11 : c.Id equals g.CId
+				select new { p.Id, C = (int?)c.Id, G = g.Id };
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, r.C, r.G))
+				.ToList()
+				.ShouldBe([(1, (int?)11, 111), (2, null, 111)]);
+		}
+
+		// The issue reports a YDB server defect that linq2db is asked to work around; SQLite is the control, the issue's reference result
+		[ActiveIssue(6927, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[(1, 11, 111), (2, , 111)]{1}but was",
+			Details = "The row without a child gets NULL instead of the joined value. Measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6927")]
+		public void LeftJoinOnExpressionOverLeftJoinedColumnKeepsValues([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var ps = db.CreateLocalTable([new ExprKeyParent { Id = 1 }, new ExprKeyParent { Id = 2 }]);
+			using var cs = db.CreateLocalTable([new ExprKeyChild { Id = 11, PId = 1 }]);
+			using var gs = db.CreateLocalTable([new ExprKeyGrand { Id = 111, CId = 11 }]);
+
+			var query =
+				from p in ps
+				from c in cs
+					.Where(c => c.PId == p.Id)
+					.DefaultIfEmpty()
+				join g in gs on (int?)c.Id ?? 11 equals g.CId into gg
+				from g in gg.DefaultIfEmpty()
+				select new { p.Id, C = (int?)c.Id, G = (int?)g.Id };
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, r.C, r.G))
+				.ToList()
+				.ShouldBe([(1, (int?)11, (int?)111), (2, null, 111)]);
+		}
+
 		public class YearMap
 		{
 			public DateTime StartDate { get; set; }
@@ -3987,6 +4575,138 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(query);
+		}
+
+		// The issue reports the extra rows on Oracle 12 and 18, and 19 returns them too; 21 and 23 answer correctly. SQLite is the control
+		[ActiveIssue(6887, Configurations = [TestProvName.AllOracle12, TestProvName.AllOracle18, TestProvName.AllOracle19], ErrorMessage = "property Count equal to 5{0}But was:  16",
+			Details = "Every child of the matching parents is returned instead of the last one. Measured on Oracle.12/18/19.Managed; the Native and Devart clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6887")]
+		public void RightJoinOnSubqueryBesideExistsWithSubqueryJoin([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Parent
+				.RightJoin(
+					db.Child,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ChildID),
+					(p, c) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					});
+
+			var query = joined
+				.Where(r =>
+					(
+						from p2 in db.Parent
+						from c2 in db.Child
+							.InnerJoin(c2 => c2.ChildID == db.Child
+								.Where(y => y.ParentID == p2.ParentID)
+								.Max(y => (int?)y.ChildID))
+						where p2.ParentID == r.ParentID && c2.ChildID > 21
+						select p2
+					)
+					.Any());
+
+			var expected = Child
+				.Where(c => c.ChildID > 21 && c.ChildID == Child
+					.Where(y => y.ParentID == c.ParentID)
+					.Max(y => y.ChildID))
+				.Select(c => new
+				{
+					ParentID = (int?)c.ParentID,
+					ChildID  = (int?)c.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// The issue reports the extra rows on Oracle 12 and 18, and 19 returns them too; 21 and 23 answer correctly. SQLite is the control
+		[ActiveIssue(6887, Configurations = [TestProvName.AllOracle12, TestProvName.AllOracle18, TestProvName.AllOracle19], ErrorMessage = "property Count equal to 5{0}But was:  16",
+			Details = "Every child of the matching parents is returned instead of the last one. Measured on Oracle.12/18/19.Managed; the Native and Devart clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6887")]
+		public void LeftJoinOnSubqueryBesideExistsWithSubqueryJoin([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Child
+				.LeftJoin(
+					db.Parent,
+					(c, p) => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(y => y.ParentID == c.ParentID)
+						.Max(y => (int?)y.ChildID),
+					(c, p) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					});
+
+			var query = joined
+				.Where(r =>
+					(
+						from p2 in db.Parent
+						from c2 in db.Child
+							.InnerJoin(c2 => c2.ChildID == db.Child
+								.Where(y => y.ParentID == p2.ParentID)
+								.Max(y => (int?)y.ChildID))
+						where p2.ParentID == r.ParentID && c2.ChildID > 21
+						select p2
+					)
+					.Any());
+
+			var expected = Child
+				.Where(c => c.ChildID > 21 && c.ChildID == Child
+					.Where(y => y.ParentID == c.ParentID)
+					.Max(y => y.ChildID))
+				.Select(c => new
+				{
+					ParentID = (int?)c.ParentID,
+					ChildID  = (int?)c.ChildID,
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// The issue reports ORA-00600 on Oracle 12 and 18, and 19 fails the same way; 21 and 23 answer correctly. PostgreSQL 18 is the control, as SQLite has no APPLY
+		[ActiveIssue(6888, Configurations = [TestProvName.AllOracle12, TestProvName.AllOracle18, TestProvName.AllOracle19], ErrorMessage = "ORA-00600: internal error code, arguments: [kkqcsMarkDepFros: !table]",
+			Details = "The server fails with an internal error. Measured on Oracle.12/18/19.Managed; the Native and Devart clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6888")]
+		public void FalseLeftJoinBesideCrossApplyOverUnion([IncludeDataSources(true, TestProvName.AllOracle12Plus, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent.Select(p => new { p.ParentID, Key = (int?)null })
+				from x in db.Parent.LeftJoin(x => x.ParentID == p.Key)
+				from u in db.Child
+					.Select(c => new { c.ParentID })
+					.Concat(db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ParentID }))
+				select new
+				{
+					p.ParentID,
+					Other = (int?)x.ParentID,
+					Union = u.ParentID,
+				};
+
+			var expected =
+				from p in Parent
+				from u in Child
+					.Select(c => c.ParentID)
+					.Concat(Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ParentID))
+				select new
+				{
+					p.ParentID,
+					Other = (int?)null,
+					Union = u,
+				};
+
+			AreEqual(expected, query);
 		}
 
 		public class RightJoinFolder
@@ -4541,6 +5261,321 @@ namespace Tests.Linq
 						(p, c) => new { p, c }));
 		}
 
+		// SQL CE accepts no subquery in ON
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"t1.ChildID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"t1\"",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00934: group function is not allowed here",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 't1.ChildID' in",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DB2.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 't1' does not match with a table name or alias name used in the query",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"t1\" not found!",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DuckDB.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Your query does not include the specified expression 'ChildID' as part of an aggregate function",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void JoinMethodConditionSubqueryReadsColumnOfJoinedSource([DataSources(ProviderName.SqlCe)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var lastChildren = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) });
+
+			var query = db.Parent.InnerJoin(
+				lastChildren,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= db.Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { a.ParentID, b.Last });
+
+			var lastChildrenRows = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) })
+				.ToList();
+
+			var expected = Parent.SqlJoinInternal(
+				lastChildrenRows,
+				SqlJoinType.Inner,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { a!.ParentID, b!.Last });
+
+			AreEqual(expected, query);
+		}
+
+		// SQL CE accepts no subquery in ON
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"t1.ChildID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"t1\"",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 't1.ChildID' in",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DB2.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 't1' does not match with a table name or alias name used in the query",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Your query does not include the specified expression 'ChildID' as part of an aggregate function",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00934: group function is not allowed here",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"t1\" not found!",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void LeftJoinMethodConditionSubqueryReadsColumnOfGroupedSource([DataSources(ProviderName.SqlCe)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var lastChildren = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) });
+
+			var query = db.Parent.LeftJoin(
+				lastChildren,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= db.Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { a.ParentID, Last = (int?)b.Last });
+
+			var lastChildrenRows = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) })
+				.ToList();
+
+			var expected = Parent.SqlJoinInternal(
+				lastChildrenRows,
+				SqlJoinType.Left,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { a!.ParentID, Last = b?.Last });
+
+			AreEqual(expected, query);
+		}
+
+		// SQL CE accepts no subquery in ON
+		// Oracle 11 accepts no subquery in this ON: ORA-01799
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"t1.ChildID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"t1\"",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 't1.ChildID' in",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DB2.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 't1' does not match with a table name or alias name used in the query",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Your query does not include the specified expression 'ChildID' as part of an aggregate function",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00934: group function is not allowed here",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Oracle.12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"t1\" not found!",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void RightJoinMethodConditionSubqueryReadsColumnOfGroupedSource([DataSources(ProviderName.SqlCe, TestProvName.AllOracle11)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var lastChildren = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) });
+
+			var query = db.Parent.RightJoin(
+				lastChildren,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= db.Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { ParentID = (int?)a.ParentID, b.Last });
+
+			var lastChildrenRows = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) })
+				.ToList();
+
+			var expected = Parent.SqlJoinInternal(
+				lastChildrenRows,
+				SqlJoinType.Right,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { ParentID = a?.ParentID, b!.Last });
+
+			AreEqual(expected, query);
+		}
+
+		// Native Access, SQL CE, MySQL / MariaDB and Sybase have no FULL JOIN
+		// Oracle 11 accepts no subquery in this ON: ORA-01799
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"t1.ChildID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"t1\"",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: t1.ChildID",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Your query does not include the specified expression 'ChildID' as part of an aggregate function",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00934: group function is not allowed here",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on Oracle.12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Referenced table \"t1\" not found!",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DuckDB.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the grouped source. Measured on DB2.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void FullJoinMethodConditionSubqueryReadsColumnOfGroupedSource([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase, TestProvName.AllOracle11)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var lastChildren = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) });
+
+			var query = db.Parent.FullJoin(
+				lastChildren,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= db.Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { ParentID = (int?)a.ParentID, Last = (int?)b.Last });
+
+			var lastChildrenRows = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Last = g.Max(c => c.ChildID) })
+				.ToList();
+
+			var expected = Parent.SqlJoinInternal(
+				lastChildrenRows,
+				SqlJoinType.Full,
+				(a, b) => b.ParentID == a.ParentID && a.ParentID >= Child.Count(x => x.ChildID == b.Last),
+				(a, b) => new { ParentID = a?.ParentID, Last = b?.Last });
+
+			AreEqual(expected, query);
+		}
+
+		// SQL CE accepts no subquery in ON
+		// DuckDB refuses this ON: Cannot perform non-inner join on subquery
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"b.ParentID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"b\"",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"B\".\"ParentID\": invalid identifier",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Oracle.11/12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllMySql, ErrorMessage = "Unknown column 'b.ParentID' in",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on MySQL 5.7 and 8.0 and MariaDB 11 (MySqlConnector); MySql.Data is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on DB2.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'b' does not match with a table name or alias name used in the query",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Sybase.Managed; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'b.ParentID' was not found",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void RightJoinMethodConditionSubqueryReadsColumnOfFilteredSources([DataSources(ProviderName.SqlCe, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(a => a.ParentID > 1)
+				.RightJoin(
+					db.Child.Where(x => x.ChildID > 20),
+					(a, b) => b.ParentID == a.ParentID && b.ChildID >= db.Child.Count(x => x.ParentID == b.ParentID),
+					(a, b) => new { A = (int?)a.ParentID, B = (int?)b.ChildID });
+
+			var expected = Parent
+				.Where(a => a.ParentID > 1)
+				.SqlJoinInternal(
+					Child.Where(x => x.ChildID > 20),
+					SqlJoinType.Right,
+					(a, b) => b.ParentID == a.ParentID && b.ChildID >= Child.Count(x => x.ParentID == b.ParentID),
+					(a, b) => new { A = a?.ParentID, B = b?.ChildID });
+
+			AreEqual(expected, query);
+		}
+
+		// Native Access, SQL CE, MySQL / MariaDB and Sybase have no FULL JOIN
+		// Oracle 11 accepts no subquery in this ON: ORA-01799
+		// DuckDB refuses this ON: Cannot perform non-inner join on subquery
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column: b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SQLite.Classic and SQLite.MS; the other clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSqlServer, ErrorMessage = "The multi-part identifier \"b.ParentID\" could not be bound",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SqlServer.2017/2022/2025 (MS client); the other versions and clients are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllPostgreSQL, ErrorMessage = "missing FROM-clause entry for table \"b\"",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on PostgreSQL 9.2, 9.3, 9.5, 18 and 19; the other versions are untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllFirebird, ErrorMessage = "Column unknown{0}b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Firebird 2.5, 3 and 5; Firebird 4 is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllInformix, ErrorMessage = "ERROR [IX000]",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Informix.DB2; the native client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: b.ParentID",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on SapHana.Native; the ODBC client is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'b.ParentID' was not found",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Access.LibRed.Accdb; Mdb is untested.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [42703]",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on DB2.")]
+		[ActiveIssue(6929, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "ORA-00904: \"B\".\"ParentID\": invalid identifier",
+			Details = "The subquery in the join condition reads a wrong column of the filtered source. Measured on Oracle.12/18/19/21/23.Managed; the Native and Devart clients are untested.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6929")]
+		public void FullJoinMethodConditionSubqueryReadsColumnOfFilteredSources([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase, TestProvName.AllOracle11, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(a => a.ParentID > 1)
+				.FullJoin(
+					db.Child.Where(x => x.ChildID > 20),
+					(a, b) => b.ParentID == a.ParentID && b.ChildID >= db.Child.Count(x => x.ParentID == b.ParentID),
+					(a, b) => new { A = (int?)a.ParentID, B = (int?)b.ChildID });
+
+			var expected = Parent
+				.Where(a => a.ParentID > 1)
+				.SqlJoinInternal(
+					Child.Where(x => x.ChildID > 20),
+					SqlJoinType.Full,
+					(a, b) => b.ParentID == a.ParentID && b.ChildID >= Child.Count(x => x.ParentID == b.ParentID),
+					(a, b) => new { A = a?.ParentID, B = b?.ChildID });
+
+			AreEqual(expected, query);
+		}
+
 		[Table("Parent", IsColumnAttributeRequired = false)]
 		public class NullableKeyParent
 		{
@@ -4563,6 +5598,71 @@ namespace Tests.Linq
 					select c;
 
 			Assert.That(q, Is.Not.Empty);
+		}
+
+		public class NullCheckRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? A  { get; set; }
+			[Column]     public int? B  { get; set; }
+
+			public static readonly NullCheckRow[] Data =
+			[
+				new() { Id = 1, A = 1,    B = 1    },
+				new() { Id = 2, A = 1,    B = null },
+				new() { Id = 3, A = null, B = 1    },
+				new() { Id = 4, A = null, B = null },
+				new() { Id = 5, A = 1,    B = null },
+				new() { Id = 6, A = 2,    B = 2    },
+			];
+		}
+
+		[ActiveIssue(6898, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 5, 6]{1}but was",
+			Details = "The hidden row Id = 3 is returned. Measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6898")]
+		public void JoinConditionReadsNullCheckTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(NullCheckRow.Data);
+
+			var s = t.Select(r => new { r.Id, r.A, Hidden = r.A == null || r.B == null });
+
+			var query = t.InnerJoin(
+				s,
+				(l, r) => l.Id == r.Id && (!r.Hidden || (r.A != null && r.Hidden && l.Id > 4)),
+				(l, r) => l.Id);
+
+			query
+				.ToList()
+				.OrderBy(id => id)
+				.ToList()
+				.ShouldBe([1, 5, 6]);
+		}
+
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
+		[ActiveIssue(6898, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 5, 6]{1}but was",
+			Details = "The hidden row Id = 3 has a match. Measured on every local provider except YDB, which rejects the join condition.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6898")]
+		public void LeftJoinConditionReadsNullCheckTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(NullCheckRow.Data);
+
+			var s = t.Select(r => new { r.Id, r.A, Hidden = r.A == null || r.B == null });
+
+			var query = t.LeftJoin(
+				s,
+				(l, r) => l.Id == r.Id && (!r.Hidden || (r.A != null && r.Hidden && l.Id > 4)),
+				(l, r) => new { l.Id, Matched = (int?)r.Id });
+
+			var matched = query
+				.ToList()
+				.Where(r => r.Matched != null)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToList();
+
+			matched.ShouldBe([1, 5, 6]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2470")]

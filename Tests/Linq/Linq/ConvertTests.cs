@@ -2527,6 +2527,409 @@ namespace Tests.Linq
 			t.Count(r => Convert.ToDecimal(r.Value) < 0.005m).ShouldBe(1);
 		}
 
+		enum RatioKind
+		{
+			None  = 0,
+			Third = 3,
+		}
+
+		[Table]
+		sealed class RatioRow
+		{
+			[PrimaryKey] public int       Id      { get; set; }
+			[Column]     public int       GroupId { get; set; }
+			[Column]     public bool      Flag    { get; set; }
+			[Column]     public int       Value   { get; set; }
+			[Column]     public RatioKind Kind    { get; set; }
+		}
+
+		static RatioRow[] RatioData() =>
+		[
+			new() { Id = 1, GroupId = 1, Flag = true,  Value = 3, Kind = RatioKind.Third },
+			new() { Id = 2, GroupId = 1, Flag = false, Value = 3, Kind = RatioKind.Third },
+		];
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001d{1}of{2}0.5d{3}but was",
+			Details = "The result is 0 instead of 0.5. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQLite.MS and Classic, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient); the other versions and clients of these families were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void SumOfWholeLiteralConditionDividedByCount([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var query =
+				from r in t
+				group r by r.GroupId into g
+				select g.Sum(x => x.Flag ? 1.0 : 0.0) / g.Count();
+
+			query
+				.Single()
+				.ShouldBe(0.5, 0.001);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001d{1}of{2}0.5d{3}but was",
+			Details = "The result is 0 instead of 0.5. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient); the other versions and clients of these families were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void AverageOfWholeLiteralConditionKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var query =
+				from r in t
+				group r by r.GroupId into g
+				select g.Average(x => x.Flag ? 1.0 : 0.0);
+
+			query
+				.Single()
+				.ShouldBe(0.5, 0.001);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001d{1}of{2}0.25d{3}but was",
+			Details = "The first row is 0 instead of 0.25; the check of the second row was not reached. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQLite.MS and Classic, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient); the other versions and clients of these families were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void WholeLiteralConditionDividedByWholeLiteralKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var result = t
+				.OrderBy(x => x.Id)
+				.Select(x => (x.Flag ? 1.0 : 2.0) / 4.0)
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].ShouldBe(0.25, 0.001);
+			result[1].ShouldBe(0.5, 0.001);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllYdb], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001d{1}of{2}0.333333333333333{3}but was",
+			Details = "The result is 0 instead of 0.3333. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQLite.MS and Classic, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), YDB; the other versions and clients of these families were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void WholeLiteralDividedByEnumKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var result = t
+				.Where(x => x.Id == 1)
+				.Select(x => 1.0 / (int)x.Kind)
+				.Single();
+
+			result.ShouldBe(1.0 / 3, 0.001);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001m{1}of{2}0.5m{3}but was",
+			Details = "The result is 0 instead of 0.5. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient); the other versions and clients of these families were not run")]
+		[ActiveIssue(5611, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001m{1}of{2}0.5m{3}but was",
+			Details = "The result is 0 instead of 0.5. #6768 reports it on SQLite too and says that the decimal forms there also depend on #5611. Measured on SQLite.MS and Classic; the MiniProfiler configurations were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void SumOfWholeDecimalLiteralConditionDividedByCount([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var query =
+				from r in t
+				group r by r.GroupId into g
+				select g.Sum(x => x.Flag ? 1m : 0m) / g.Count();
+
+			query
+				.Single()
+				.ShouldBe(0.5m, 0.001m);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001m{1}of{2}0.3333333333333333333333333333m{3}but was",
+			Details = "The first row is 0 instead of 0.3333; the check of the second row was not reached. Measured on SQL CE, Sybase.Managed, DB2 LUW, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient); the other versions and clients of these families were not run")]
+		[ActiveIssue(5611, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001m{1}of{2}0.3333333333333333333333333333m{3}but was",
+			Details = "The first row is 0 instead of 0.3333; the check of the second row was not reached. #6768 reports it on SQLite too and says that the decimal forms there also depend on #5611. Measured on SQLite.MS and Classic; the MiniProfiler configurations were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void WholeDecimalLiteralConditionDividedByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var result = t
+				.OrderBy(x => x.Id)
+				.Select(x => (x.Flag ? 1m : 2m) / x.Value)
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].ShouldBe(1m / 3, 0.001m);
+			result[1].ShouldBe(2m / 3, 0.001m);
+		}
+
+		[ActiveIssue(6768, Configurations = [TestProvName.AllDB2, TestProvName.AllSQLite, ProviderName.SqlCe], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.001d{1}of{2}0.333333333333333{3}but was",
+			Details = "The result is 0 instead of 0.3333. Measured on DB2 LUW, SQLite.MS and Classic, SQL CE; the MiniProfiler configurations of SQLite were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6768")]
+		public void WholeLiteralReadThroughSubQueryColumnKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(RatioData());
+
+			var result = t
+				.Select(x => new { One = 1.0, x.Value })
+				.Distinct()
+				.Select(x => x.One / x.Value)
+				.ToArray();
+
+			result.Length.ShouldBe(1);
+			result[0].ShouldBe(1.0 / 3, 0.001);
+		}
+
+		[Table]
+		sealed class LongInDecimalRow
+		{
+			[PrimaryKey] public int  Id          { get; set; }
+			[Column]     public long LongValue   { get; set; }
+			[Column]     public int? NullableInt { get; set; }
+		}
+
+		static LongInDecimalRow[] LongInDecimalData() =>
+		[
+			new() { Id = 1, LongValue = 7_000_000_000, NullableInt = null },
+		];
+
+		// The report's overflow is SQL Server's; PostgreSQL is the control it names.
+		[ActiveIssue(6848, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting bigint to data type numeric",
+			Details = "The server reports an overflow for a long of 7000000000. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the other versions and System.Data.SqlClient were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6848")]
+		public void LongModuloDecimalDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(LongInDecimalData());
+
+			var result = t
+				.Select(x => Sql.AsSql(x.LongValue % 3m))
+				.Single();
+
+			result.ShouldBe(1m);
+		}
+
+		// The report's overflow is SQL Server's; PostgreSQL is the control it names.
+		[ActiveIssue(6848, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting bigint to data type numeric",
+			Details = "The server reports an overflow for a long of 7000000000. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the other versions and System.Data.SqlClient were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6848")]
+		public void LongCastToDecimalModuloDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(LongInDecimalData());
+
+			var result = t
+				.Select(x => Sql.AsSql((decimal)x.LongValue % 3m))
+				.Single();
+
+			result.ShouldBe(1m);
+		}
+
+		// The report's overflow is SQL Server's; PostgreSQL is the control it names.
+		[ActiveIssue(6848, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting bigint to data type numeric",
+			Details = "The server reports an overflow for a long of 7000000000. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the other versions and System.Data.SqlClient were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6848")]
+		public void CoalescedLongCastToDecimalModuloDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(LongInDecimalData());
+
+			var result = t
+				.Select(x => Sql.AsSql((decimal)(x.NullableInt ?? x.LongValue) % 3m))
+				.Single();
+
+			result.ShouldBe(1m);
+		}
+
+		// The report's overflow is SQL Server's; PostgreSQL is the control it names.
+		[ActiveIssue(6848, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting bigint to data type numeric",
+			Details = "The server reports an overflow for a long of 7000000000. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), direct and remote; the other versions and System.Data.SqlClient were not run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6848")]
+		public void LongPlusDecimalDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(LongInDecimalData());
+
+			var result = t
+				.Select(x => Sql.AsSql(x.LongValue + 0.5m))
+				.Single();
+
+			result.ShouldBe(7_000_000_000.5m);
+		}
+
+		[Table]
+		sealed class ParameterConversionRow
+		{
+			[PrimaryKey]          public int    Id        { get; set; }
+			[Column(Length = 20)] public string TextValue { get; set; } = null!;
+			[Column]              public int    A         { get; set; }
+		}
+
+		static ParameterConversionRow[] ParameterConversionData() =>
+		[
+			new() { Id = 1, TextValue = "12345", A = 5 },
+		];
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the filter query (SQL0245N in the issue's report); the query with the sized types was not reached. Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ConvertInt32ParameterToText([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			var ids = t
+				.Where(r => r.TextValue == Sql.Convert<string, int>(n))
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([1]);
+
+			var values = t
+				.Select(r => new
+				{
+					Char     = Sql.AsSql(Sql.Convert(Sql.Types.Char(8), n)),
+					VarChar  = Sql.AsSql(Sql.Convert(Sql.Types.VarChar(20), n)),
+					NVarChar = Sql.AsSql(Sql.Convert(Sql.Types.NVarChar(20), n)),
+				})
+				.Single();
+
+			values.Char
+				.TrimEnd()
+				.ShouldBe("12345");
+			values.VarChar
+				.TrimEnd()
+				.ShouldBe("12345");
+			values.NVarChar
+				.TrimEnd()
+				.ShouldBe("12345");
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the DateTime query (SQL0245N in the issue's report); the bool and char queries were not reached. Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ConvertDateTimeBoolAndCharParametersToText([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var date   = new DateTime(2026, 5, 4, 12, 30, 0);
+			var flag   = true;
+			var symbol = 'Q';
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert<string, DateTime>(date)))
+				.Single()
+				.ShouldContain("2026");
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert<string, bool>(flag)))
+				.Single()
+				.ShouldNotBeNullOrWhiteSpace();
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert<string, char>(symbol)))
+				.Single()
+				.TrimEnd()
+				.ShouldBe("Q");
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the int query (SQL0245N in the issue's report); the decimal query was not reached. Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ConvertParameterToDecimalWithFacets([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+			var d = 12345.5m;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(18, 4), n)))
+				.Single()
+				.ShouldBe(12345m);
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(18, 4), d)))
+				.Single()
+				.ShouldBe(12345.5m);
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the query (SQL0245N in the issue's report). Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ConvertInt32ParameterToDecimal([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			t
+				.Select(r => Sql.AsSql(Sql.Convert<decimal, int>(n)))
+				.Single()
+				.ShouldBe(12345m);
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the query (SQL0245N in the issue's report). Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ToStringOfParameter([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			var ids = t
+				.Where(r => r.TextValue == Sql.AsSql(n).ToString())
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([1]);
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the query (SQL0245N in the issue's report). Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void ConvertToStringFromParameter([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			var ids = t
+				.Where(r => r.TextValue == Sql.ConvertTo<string>.From(n))
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([1]);
+		}
+
+		// SQL0245N is DB2's answer to an untyped parameter in the report; SQLite is the control.
+		[ActiveIssue(6865, Configuration = TestProvName.AllDB2, ErrorMessage = "ERROR [428F5]",
+			Details = "The server refuses the query (SQL0245N in the issue's report). Measured on DB2 LUW, direct and remote, where only the SQLSTATE of the server text was readable")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6865")]
+		public void DecimalCastOfParameterDividedByColumn([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var n = 12345;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(ParameterConversionData());
+
+			t
+				.Select(r => (decimal)Sql.AsSql(n) / r.A)
+				.Single()
+				.ShouldBe(2469m);
+		}
+
 		[Table(Name = "TypeConvertTable")]
 		public class TypeConvertTable
 		{

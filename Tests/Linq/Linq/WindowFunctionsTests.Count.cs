@@ -2,6 +2,7 @@ using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -112,6 +113,100 @@ namespace Tests.Linq
 				};
 
 				_ = query.ToList();
+		}
+
+		sealed class PartitionRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		sealed class PartitionDetail
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public bool Flag  { get; set; }
+			[Column]     public int? Value { get; set; }
+			[Column]     public int  Num   { get; set; }
+		}
+
+		static readonly PartitionRow[] PartitionRows =
+		[
+			new() { Id = 1 },
+			new() { Id = 2 },
+			new() { Id = 3 },
+			new() { Id = 4 },
+		];
+
+		static readonly PartitionDetail[] PartitionDetails =
+		[
+			new() { Id = 1, Flag = true,  Value = 3,    Num = 3 },
+			new() { Id = 2, Flag = true,  Value = null, Num = 1 },
+			new() { Id = 3, Flag = false, Value = null, Num = 3 },
+		];
+
+		[ActiveIssue(6826, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllFirebird3Plus, TestProvName.AllDB2, TestProvName.AllYdb, TestProvName.AllAccessLibRed],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 3, 3]{1}but was",
+			Details = "The counts are 1, 2, 2, 1: false and NULL make two partitions. Measured on SQLite, MySqlConnector 8.0, MariaDB 11, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, DuckDB, ClickHouse, Firebird 3 and 5, DB2, YDB and Access.LibRed.Accdb; the other versions and clients of these groups were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6826")]
+		public void PartitionByCompoundConditionOverLeftJoin([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(PartitionRows);
+			using var details = db.CreateLocalTable(PartitionDetails);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Value, d.Num };
+
+			rows
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.Window.Count(w => w.PartitionBy(r.Flag && r.Num > 2)))
+				.ToList()
+				.ShouldBe(new[] { 1, 3, 3, 3 });
+		}
+
+		[ActiveIssue(6826, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql8Plus, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllFirebird3Plus, TestProvName.AllDB2, TestProvName.AllYdb, TestProvName.AllAccessLibRed],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 3, 3]{1}but was",
+			Details = "The counts are 1, 2, 1, 2: false and NULL make two partitions. Measured on SQLite, MySqlConnector 8.0, MariaDB 11, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, DuckDB, ClickHouse, Firebird 3 and 5, DB2, YDB and Access.LibRed.Accdb; the other versions and clients of these groups were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6826")]
+		public void PartitionByCompoundConditionWithNullableOperandOverLeftJoin([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(PartitionRows);
+			using var details = db.CreateLocalTable(PartitionDetails);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Value, d.Num };
+
+			rows
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.Window.Count(w => w.PartitionBy(r.Flag && r.Value > 2)))
+				.ToList()
+				.ShouldBe(new[] { 1, 3, 3, 3 });
+		}
+
+		[ActiveIssue(6826, Configurations = [TestProvName.AllSqlServer, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllInformix],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 2, 2, 2]{1}but was",
+			Details = "The counts are 2, 2, 1, 1: false and NULL make two partitions. Measured on SQL Server 2017, 2022 and 2025 (Microsoft.Data.SqlClient), Oracle 11, 12, 18, 19, 21 and 23 (managed client), SapHana.Native and Informix.DB2; the other versions and clients of these groups were not measured.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6826")]
+		public void PartitionByDisjunctionOverLeftJoin([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var table   = db.CreateLocalTable(PartitionRows);
+			using var details = db.CreateLocalTable(PartitionDetails);
+
+			var rows =
+				from t in table
+				from d in details.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, d.Flag, d.Value, d.Num };
+
+			rows
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.Window.Count(w => w.PartitionBy(r.Flag || r.Value > 2)))
+				.ToList()
+				.ShouldBe(new[] { 2, 2, 2, 2 });
 		}
 
 		// The argument modifier (DISTINCT) has to survive the boolean fold: the folded value replaces the

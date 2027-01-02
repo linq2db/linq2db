@@ -458,6 +458,118 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class FilteredJoinRow
+		{
+			[Column, PrimaryKey]                     public int     Id { get; set; }
+			[Column(Length = 20, CanBeNull = false)] public string  A  { get; set; } = null!;
+			[Column(Length = 20, CanBeNull = true)]  public string? B  { get; set; }
+
+			public static readonly FilteredJoinRow[] Data =
+			{
+				new() { Id = 1, A = "a", B = "b"  },
+				new() { Id = 2, A = "a", B = null },
+			};
+		}
+
+		// Sybase reads an empty string as a single space, so the place of a skipped item is never empty there
+		// Oracle is left out: it reads an empty string as NULL
+		[ActiveIssue(6963,
+			Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllYdb],
+			ErrorMessage = "{ Id = 1, Value = a } <> { Id = 1, Value = a- }",
+			Details = "The excluded item adds a separator. Measured on at least one version of every listed database; not measured: Access Jet, Firebird 4, PostgreSQL 10 to 17 and SQL Server before 2017")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6963")]
+		public void JoinFilteredInlineArraySkipsExcludedItems([DataSources(TestProvName.AllSybase, TestProvName.AllOracle)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinRow.Data);
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					Value = string.Join("-", new[] { r.A, "x" }.Where(s => s != "x")),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Sybase reads an empty string as a single space, so the place of a skipped item is never empty there
+		[ActiveIssue(6963,
+			Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllYdb],
+			ErrorMessage = "{ Id = 1, Value = x } <> { Id = 1, Value = -x }",
+			Details = "The excluded column adds a separator. Measured on at least one version of every listed database; not measured: Access Jet, Firebird 4, PostgreSQL 10 to 17 and SQL Server before 2017")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6963")]
+		public void JoinFilteredInlineArraySkipsExcludedColumn([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinRow.Data);
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					Value = string.Join("-", new[] { r.A, "x" }.Where(s => s != "a")),
+				};
+
+			AssertQuery(query);
+		}
+
+		// Sybase reads an empty string as a single space, so the NULL item of row 2 can't be joined as an empty one
+		[ActiveIssue(6963, ErrorMessage = "{ Id = 1, Value = a-x } <> { Id = 1, Value = a--x }",
+			Details = "The excluded item adds a separator; the row with the NULL item is right. Measured on every database of the test, not on every version")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6963")]
+		public void JoinFilteredInlineArrayKeepsNullItem([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinRow.Data);
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					Value = string.Join("-", new[] { r.A, r.B, "x" }.Where(s => s != "b")),
+				};
+
+			AssertQuery(query);
+		}
+
+		// The expected value is an empty string: Oracle stores it as NULL, Sybase reads it as a single space
+		[ActiveIssue(6963, ErrorMessage = "{ Id = 1, Value =  } <> { Id = 1, Value = a }",
+			Details = "The only item is returned although the filter excludes it. Measured on every database of the test, not on every version")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6963")]
+		public void JoinFilteredOneItemArraySkipsExcludedItem([DataSources(TestProvName.AllOracle, TestProvName.AllSybase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinRow.Data);
+
+			var query =
+				from r in table
+				select new
+				{
+					r.Id,
+					Value = string.Join("-", new[] { r.A }.Where(s => s != "a")),
+				};
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6963, ErrorMessage = "Expected: property Count equal to 2{0}But was:  0",
+			Details = "The filter selects no row instead of both. Measured on every database of the test, not on every version")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6963")]
+		public void JoinFilteredOneItemArrayInFilter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinRow.Data);
+
+			var query = table.Where(r => string.Join("-", new[] { r.A }.Where(s => s != "a")) == "");
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void JoinOnClient([DataSources(true)] string context)
 		{
@@ -637,6 +749,74 @@ namespace Tests.Linq
 				ids.ShouldBe(expected.Single(e => e.Key == r.Key).Ids);
 				r.C.ShouldBe(ids.Length);
 			}
+		}
+
+		[Table]
+		sealed class AggregateOrderRow
+		{
+			[Column, PrimaryKey]                     public int    Id   { get; set; }
+			[Column(Length = 20, CanBeNull = false)] public string Name { get; set; } = null!;
+
+			public static readonly AggregateOrderRow[] Data =
+			{
+				new() { Id = 1, Name = "n1" },
+				new() { Id = 2, Name = "n2" },
+				new() { Id = 3, Name = "n3" },
+				new() { Id = 4, Name = "n4" },
+			};
+		}
+
+		// The databases the issue names as affected, without DB2, MySQL, MariaDB, Oracle and SAP HANA: there the aggregate doesn't follow
+		// the order of its source in the control below either, so a fix of the issue would not show.
+		[ActiveIssue(6962,
+			Configurations = [TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllPostgreSQL, TestProvName.AllSQLite],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"n4,n3,n2,n1\"{1}but was",
+			Details = "The names come back in ascending order. Measured on ClickHouse (three clients), DuckDB, Firebird 2.5, 3 and 5, PostgreSQL 9.2, 9.3, 9.5, 18 and 19, SQLite MS and Classic; Firebird 4 and PostgreSQL 10 to 17 were not measured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6962")]
+		public void StringAggregateOrderBeforeOtherAggregate([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(AggregateOrderRow.Data);
+
+			var result = table
+				.OrderByDescending(x => x.Id)
+				.AsSubQuery()
+				.GroupBy(x => 1)
+				.Select(g => new
+				{
+					Text  = g
+						.StringAggregate(",", x => x.Name)
+						.ToValue(),
+					Count = g.Count(),
+				})
+				.Single();
+
+			result.Text.ShouldBe("n4,n3,n2,n1");
+			result.Count.ShouldBe(4);
+		}
+
+		// Control for the test above, over the same providers: the other aggregate stands first.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6962")]
+		public void StringAggregateOrderAfterOtherAggregate([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(AggregateOrderRow.Data);
+
+			var result = table
+				.OrderByDescending(x => x.Id)
+				.AsSubQuery()
+				.GroupBy(x => 1)
+				.Select(g => new
+				{
+					Count = g.Count(),
+					Text  = g
+						.StringAggregate(",", x => x.Name)
+						.ToValue(),
+				})
+				.Single();
+
+			result.Text.ShouldBe("n4,n3,n2,n1");
+			result.Count.ShouldBe(4);
 		}
 
 		[ActiveIssue(6401, Configuration = TestProvName.AllOracle, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722", Details = "Unparenthesized Seq - :ahead after || is evaluated as (Name || Seq) - :ahead; measured on Oracle 11 Managed")]

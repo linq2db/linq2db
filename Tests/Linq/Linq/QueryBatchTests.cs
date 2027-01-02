@@ -2907,6 +2907,139 @@ namespace Tests.Linq
 			outside.ShouldBe(expected);
 		}
 
+		// SQLite only: the reporter measured the issue on SQLite.MS and on no other provider.
+		[ActiveIssue(6252, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "A FirstOrDefault without a row beside a CteUnion collection throws; measured on SQLite.MS and SQLite.Classic, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstOrDefaultWithoutRowBesideCteUnionCollectionReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			ScalarFirstOrDefaultWithoutRowBesideCollection(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		// The control of the test above: the strategies that the issue reports as right.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstOrDefaultWithoutRowBesideCollectionReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			ScalarFirstOrDefaultWithoutRowBesideCollection(context, strategy);
+		}
+
+		void ScalarFirstOrDefaultWithoutRowBesideCollection(string context, EagerLoadingStrategy strategy)
+		{
+			using var db     = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items  = db.CreateLocalTable(BatchItem.Seed);
+			using var groups = db.CreateLocalTable(BatchGroup.Seed);
+
+			var rows = groups
+				.OrderBy(g => g.Id)
+				.Select(g => new
+				{
+					g.Id,
+					First = items
+						.Where(i => i.GroupId == g.Id && i.Id > 8)
+						.Select(i => i.Id)
+						.FirstOrDefault(),
+					Items = items
+						.Where(i => i.GroupId == g.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			rows
+				.Select(r => FormattableString.Invariant($"{r.Id}:{r.First}:{string.Join(",", r.Items.Select(i => i.Id).OrderBy(i => i))}"))
+				.ShouldBe(new[] { "1:0:4,8", "2:9:1,5,9", "3:10:2,6,10", "4:0:3,7" });
+		}
+
+		// SQLite only, as above.
+		[ActiveIssue(6252, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "A First without a row beside a CteUnion collection throws; measured on SQLite.MS and SQLite.Classic, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstWithoutRowBesideCteUnionCollectionReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			ScalarFirstWithoutRowBesideCollection(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		// The control of the test above, with the KeyedQuery strategy.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstWithoutRowBesideCollectionReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			ScalarFirstWithoutRowBesideCollection(context, EagerLoadingStrategy.KeyedQuery);
+		}
+
+		void ScalarFirstWithoutRowBesideCollection(string context, EagerLoadingStrategy strategy)
+		{
+			using var db     = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items  = db.CreateLocalTable(BatchItem.Seed);
+			using var groups = db.CreateLocalTable(BatchGroup.Seed);
+
+			var rows = groups
+				.OrderBy(g => g.Id)
+				.Select(g => new
+				{
+					g.Id,
+					First = items
+						.Where(i => i.GroupId == g.Id && i.Id > 8)
+						.Select(i => i.Id)
+						.First(),
+					Items = items
+						.Where(i => i.GroupId == g.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			rows
+				.Select(r => FormattableString.Invariant($"{r.Id}:{r.First}:{string.Join(",", r.Items.Select(i => i.Id).OrderBy(i => i))}"))
+				.ShouldBe(new[] { "1:0:4,8", "2:9:1,5,9", "3:10:2,6,10", "4:0:3,7" });
+		}
+
+		// SQLite only, as above.
+		[ActiveIssue(6252, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object must have a value.",
+			Details = "A First without a row beside a CteUnion collection in a db.Select throws; measured on SQLite.MS and SQLite.Classic, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstWithoutRowBesideCteUnionCollectionInSelectReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			ScalarFirstWithoutRowBesideCollectionInSelect(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		// The control of the test above, as for the table projection.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6252")]
+		public void ScalarFirstWithoutRowBesideCollectionInSelectReadsDefault(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			ScalarFirstWithoutRowBesideCollectionInSelect(context, strategy);
+		}
+
+		void ScalarFirstWithoutRowBesideCollectionInSelect(string context, EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(BatchItem.Seed);
+
+			var result = db.Select(() => new
+			{
+				First = items
+					.Where(i => i.Id > 100)
+					.Select(i => i.Id)
+					.First(),
+				Rows = items
+					.Where(i => i.GroupId == 1)
+					.ToList(),
+			});
+
+			result.First.ShouldBe(0);
+
+			result
+				.Rows
+				.Select(i => i.Id)
+				.OrderBy(i => i)
+				.ShouldBe(new[] { 4, 8 });
+		}
+
 		public enum NestedRead
 		{
 			ScalarFirst,

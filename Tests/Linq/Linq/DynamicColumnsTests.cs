@@ -302,6 +302,218 @@ namespace Tests.Linq
 			Assert.That(result.ToList().SequenceEqual(expected.ToList()), Is.True);
 		}
 
+		[Table("SqlPropertySelfJoin")]
+		sealed class SelfJoinSeedRow
+		{
+			[PrimaryKey, Column] public int Id     { get; set; }
+			[Column]             public int Kind   { get; set; }
+			[Column]             public int Weight { get; set; }
+
+			public static SelfJoinSeedRow[] Data =>
+			[
+				new() { Id = 1, Kind = 11, Weight = 101 },
+				new() { Id = 2, Kind = 22, Weight = 202 },
+			];
+		}
+
+		[Table("SqlPropertySelfJoin")]
+		sealed class SelfJoinRow
+		{
+			[PrimaryKey, Column] public int Id { get; set; }
+		}
+
+		[ActiveIssue(6907, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "The given key{0} was not present in the dictionary",
+			Details = "The query throws instead of returning the column values. Measured on at least one version of every provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6907")]
+		public void SqlPropertyOfUnmappedColumnOnSecondSideOfSelfJoin([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SelfJoinSeedRow.Data);
+
+			var query =
+				from l in db.GetTable<SelfJoinRow>()
+				join r in db.GetTable<SelfJoinRow>() on l.Id equals r.Id
+				select Sql.Property<int>(r, "Kind");
+
+			var kinds = query.ToArray();
+
+			kinds
+				.OrderBy(k => k)
+				.ShouldBe(new[] { 11, 22 });
+		}
+
+		[ActiveIssue(6907, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "The given key{0} was not present in the dictionary",
+			Details = "The query throws instead of filtering by the column. Measured on at least one version of every provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6907")]
+		public void SqlPropertyOfUnmappedColumnInWhereOverSelfJoin([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SelfJoinSeedRow.Data);
+
+			var query =
+				from l in db.GetTable<SelfJoinRow>()
+				join r in db.GetTable<SelfJoinRow>() on l.Id equals r.Id
+				where Sql.Property<int>(r, "Kind") == 22
+				select l.Id;
+
+			var ids = query.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
+		}
+
+		[ActiveIssue(6907, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "The given key{0} was not present in the dictionary",
+			Details = "The query throws instead of returning the column values. Measured on at least one version of every provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6907")]
+		public void SqlPropertyOfDifferentUnmappedColumnsOnBothSidesOfSelfJoin([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SelfJoinSeedRow.Data);
+
+			var query =
+				from l in db.GetTable<SelfJoinRow>()
+				join r in db.GetTable<SelfJoinRow>() on l.Id equals r.Id
+				select new
+				{
+					l.Id,
+					Weight = Sql.Property<int>(l, "Weight"),
+					Kind   = Sql.Property<int>(r, "Kind"),
+				};
+
+			var rows = query.ToArray();
+
+			rows
+				.OrderBy(r => r.Id)
+				.ShouldBe(new[]
+				{
+					new { Id = 1, Weight = 101, Kind = 11 },
+					new { Id = 2, Weight = 202, Kind = 22 },
+				});
+		}
+
+		[ActiveIssue(6907, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "The given key{0} was not present in the dictionary",
+			Details = "The query throws instead of returning the column values. Measured on at least one version of every provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6907")]
+		public void SqlPropertyOfUnmappedColumnOnSecondInnerJoinOfTable([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SelfJoinSeedRow.Data);
+
+			var query =
+				from p in db.Person
+				join x1 in db.GetTable<SelfJoinRow>() on p.ID equals x1.Id
+				join x2 in db.GetTable<SelfJoinRow>() on p.ID equals x2.Id
+				select Sql.Property<int>(x2, "Kind");
+
+			var kinds = query.ToArray();
+
+			kinds
+				.OrderBy(k => k)
+				.ShouldBe(new[] { 11, 22 });
+		}
+
+		[ActiveIssue(6907, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "The given key{0} was not present in the dictionary",
+			Details = "The query throws instead of returning the column values. Measured on at least one version of every provider, direct and remote.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6907")]
+		public void SqlPropertyOfUnmappedColumnOnSecondLeftJoinOfTable([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SelfJoinSeedRow.Data);
+
+			var query =
+				from p in db.Person
+				from x1 in db
+					.GetTable<SelfJoinRow>()
+					.LeftJoin(x => x.Id == p.ID)
+				from x2 in db
+					.GetTable<SelfJoinRow>()
+					.LeftJoin(x => x.Id == p.ID)
+				where p.ID <= 3
+				select new
+				{
+					p.ID,
+					FirstId = (int?)x1.Id,
+					Kind    = Sql.Property<int?>(x2, "Kind"),
+				};
+
+			var rows = query.ToArray();
+
+			rows
+				.OrderBy(r => r.ID)
+				.ShouldBe(new[]
+				{
+					new { ID = 1, FirstId = (int?)1,    Kind = (int?)11   },
+					new { ID = 2, FirstId = (int?)2,    Kind = (int?)22   },
+					new { ID = 3, FirstId = (int?)null, Kind = (int?)null },
+				});
+		}
+
+		[Table("SqlPropertyCurrency")]
+		sealed class CurrencyRow
+		{
+			[PrimaryKey, Column]                public int      Id              { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal? Currency1Amount { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal? Currency2Amount { get; set; }
+
+			public static CurrencyRow[] Data =>
+			[
+				new() { Id = 1, Currency1Amount = 10m },
+				new() { Id = 2, Currency2Amount = 20m },
+				new() { Id = 3 },
+			];
+		}
+
+		static string CurrencyColumnName(int id) => "Currency" + id.ToString(CultureInfo.InvariantCulture) + "Amount";
+
+		[ActiveIssue(5953, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "variable 'id' of type 'System.Int32' referenced from scope '', but it is not defined",
+			Details = "The query with the name built from the lambda parameter throws. Measured on at least one version of every provider, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5953")]
+		public void SqlPropertyNameFromLambdaParameter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CurrencyRow.Data);
+
+			// control: the same predicate with both names written out
+			var control = table
+				.Where(r => Sql.Property<decimal?>(r, "Currency1Amount") != null || Sql.Property<decimal?>(r, "Currency2Amount") != null)
+				.Select(r => r.Id)
+				.ToArray();
+
+			control
+				.OrderBy(i => i)
+				.ShouldBe(new[] { 1, 2 });
+
+			int[] ids = [1, 2];
+
+			var result = table
+				.Where(r => ids.Any(id => Sql.Property<decimal?>(r, CurrencyColumnName(id)) != null))
+				.Select(r => r.Id)
+				.ToArray();
+
+			result
+				.OrderBy(i => i)
+				.ShouldBe(new[] { 1, 2 });
+		}
+
+		[ActiveIssue(5953, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "variable 'n' of type 'System.String' referenced from scope '', but it is not defined",
+			Details = "The query with the name taken from the lambda parameter throws. Measured on at least one version of every provider, direct and remote. A refusal turns this red too.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5953")]
+		public void SqlPropertyNameFromLocalCollectionItem([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CurrencyRow.Data);
+
+			string[] names = ["Currency1Amount", "Currency2Amount"];
+
+			var result = table
+				.Where(r => names.Any(n => Sql.Property<decimal?>(r, n) != null))
+				.Select(r => r.Id)
+				.ToArray();
+
+			result
+				.OrderBy(i => i)
+				.ShouldBe(new[] { 1, 2 });
+		}
+
 		[Test]
 		public void SqlPropertyLoadWith([DataSources] string context)
 		{
