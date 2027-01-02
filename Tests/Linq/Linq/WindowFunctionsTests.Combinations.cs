@@ -14,6 +14,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	partial class WindowFunctionsTests
@@ -1743,6 +1745,147 @@ namespace Tests.Linq
 				.ToList()
 				.OrderBy(r => r.CategoryId)
 				.ShouldBe(expectedJoined.OrderBy(r => r.CategoryId));
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedSubqueryReadsEqualWindowCountsOfTwoSources([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// COUNT(*) OVER () names no column of its source, so both counts are the same expression with different values.
+			var children = db.Child
+				.Select(c => new { c.ParentID, c.ChildID, Total = Sql.Window.Count(w => w) });
+
+			var grandChildren = db.GrandChild
+				.Select(gc => new { gc.ChildID, Total = Sql.Window.Count(w => w) });
+
+			var query =
+				from c in children
+				join gc in grandChildren on c.ChildID equals gc.ChildID
+				where c.ChildID == 11
+				select db.Parent.Count(p => p.ParentID + c.Total <= gc.Total);
+
+			var expected = Parent.Count(p => p.ParentID + Child.Count() <= GrandChild.Count());
+
+			query
+				.ToList()
+				.ShouldBe([expected]);
+		}
+
+		// DuckDB runs this only after its rewrite (#6687), the other providers run it as built.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix, TestProvName.AllDB2, TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		public void WindowInSubqueryReadsParentGroupCount([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Number = (
+						from d in db.Child
+						where d.ParentID == g.Key
+						orderby d.ChildID
+						select Sql.Window.RowNumber(f => f
+							.OrderBy(d.ChildID + g.Count())
+							.ThenBy(d.ChildID))
+					)
+					.First(),
+					Total = (
+						from d in db.Child
+						where d.ParentID == g.Key
+						orderby d.ChildID
+						select Sql.Window.Sum(d.ChildID * g.Count(), f => f.OrderBy(d.ChildID))
+					)
+					.First(),
+				};
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new
+				{
+					g.Key,
+					Number = FirstChildRowNumber(g, c => c.ChildID + g.Count()),
+					Total  = g.Min(c => c.ChildID) * g.Count(),
+				})
+				.OrderBy(r => r.Key);
+
+			query
+				.ToList()
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix, TestProvName.AllDB2, TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
+		public void WindowDefinitionInSubqueryReadsParentGroupCount([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Number = (
+						from d in db.Child
+						where d.ParentID == g.Key
+						let wnd = Sql.Window.DefineWindow(w => w
+							.OrderBy(d.ChildID + g.Count())
+							.ThenBy(d.ChildID))
+						orderby d.ChildID
+						select Sql.Window.RowNumber(w => w.UseWindow(wnd))
+					)
+					.First(),
+					Shifted = (
+						from d in db.Child
+						where d.ParentID == g.Key
+						let wnd = Sql.Window.DefineWindow(w => w
+							.OrderBy(d.ChildID % g.Count())
+							.ThenBy(d.ChildID))
+						orderby d.ChildID
+						select Sql.Window.RowNumber(w => w.UseWindow(wnd))
+					)
+					.First(),
+				};
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new
+				{
+					g.Key,
+					Number  = FirstChildRowNumber(g, c => c.ChildID + g.Count()),
+					Shifted = FirstChildRowNumber(g, c => c.ChildID % g.Count()),
+				})
+				.OrderBy(r => r.Key);
+
+			query
+				.ToList()
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		// The row number of the group's first child in the order of the key, then ChildID.
+		static long FirstChildRowNumber(IEnumerable<Child> children, Func<Child, int> key)
+		{
+			var ordered = children
+				.OrderBy(key)
+				.ThenBy(c => c.ChildID)
+				.ToList();
+
+			return ordered.FindIndex(c => c.ChildID == ordered.Min(m => m.ChildID)) + 1;
 		}
 	}
 }

@@ -156,14 +156,14 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <returns>Returns index of column in Columns list.</returns>
 		int AddOrFindColumn(SqlColumn col)
 		{
-			var colUnderlying = col.UnderlyingExpression();
+			var colUnderlying = col.UnderlyingExpression(out var colQuery);
 			var colExpression = col.Expression;
 
 			for (var i = 0; i < Columns.Count; i++)
 			{
 				var column           = Columns[i];
 				var columnExpression = column.Expression;
-				var underlying       = column.UnderlyingExpression();
+				var underlying       = column.UnderlyingExpression(out var query);
 
 				if (underlying.Equals(colUnderlying))
 				{
@@ -173,6 +173,10 @@ namespace LinqToDB.Internal.SqlQuery
 						// avoid suppressing constant columns
 						continue;
 					}
+
+					// equal expressions of different queries can be different values: SUM(1) of two sources
+					if (!ReferenceEquals(query, colQuery))
+						continue;
 
 					return i;
 				}

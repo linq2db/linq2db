@@ -61,8 +61,13 @@ namespace LinqToDB.Internal.SqlQuery
 
 		internal string? RawAlias   { get; set; }
 
-		public ISqlExpression UnderlyingExpression()
+		public ISqlExpression UnderlyingExpression() => UnderlyingExpression(out _);
+
+		/// <param name="query">Query that has the returned expression in its select list.</param>
+		internal ISqlExpression UnderlyingExpression(out SelectQuery? query)
 		{
+			query = Parent;
+
 			var current = QueryHelper.UnwrapExpression(Expression, true);
 			while (current.ElementType == QueryElementType.Column)
 			{
@@ -70,6 +75,7 @@ namespace LinqToDB.Internal.SqlQuery
 				var columnQuery = column.Parent;
 				if (columnQuery == null || columnQuery.HasSetOperators || QueryHelper.EnumerateLevelSources(columnQuery).Skip(1).Any())
 					break;
+				query   = columnQuery;
 				current = QueryHelper.UnwrapExpression(column.Expression, true);
 			}
 
