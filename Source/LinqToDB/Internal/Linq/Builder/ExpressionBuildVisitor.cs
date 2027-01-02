@@ -2110,10 +2110,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			if (!notNullPath.Type.IsNullableOrReferenceType)
-			{
-				notNullPath = Expression.Convert(notNullPath, typeof(Nullable<>).MakeGenericType(notNullPath.Type));
-			}
+			notNullPath = notNullPath.EnsureNullable();
 
 			var notNullExpression = Expression.NotEqual(notNullPath, Expression.Constant(null, notNullPath.Type));
 
