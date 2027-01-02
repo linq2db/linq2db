@@ -143,8 +143,44 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				"&"                                           => new SqlFunction(element.Type, "Bin_And", element.Expr1, element.Expr2),
 				"|"                                           => new SqlFunction(element.Type, "Bin_Or", element.Expr1, element.Expr2),
 				"^"                                           => new SqlFunction(element.Type, "Bin_Xor", element.Expr1, element.Expr2),
+				"/" when IsFractionalLiteralBesideInteger(element.Expr1, element.Expr2) || IsFractionalLiteralBesideInteger(element.Expr2, element.Expr1)
+					=> new SqlBinaryExpression(element.Type, ToFloatingLiteral(element.Expr1), "/", ToFloatingLiteral(element.Expr2), element.Precedence),
 				_                                             => base.ConvertSqlBinaryExpression(element),
 			};
+		}
+
+		// Firebird types a fractional literal written without an exponent as an exact NUMERIC of the scale it is written
+		// with, and a division of exact numbers has the sum of their scales (0.5 / 3 is 0.1). Beside an integer, which the
+		// query builder does not widen beside a fractional operand, such a floating literal is cast to the floating type it
+		// stands for. Beside any other operand it is left as it is: a floating one makes the division floating, and a
+		// decimal one gives it the scale of a decimal.
+		static bool IsFractionalLiteralBesideInteger(ISqlExpression literal, ISqlExpression other)
+		{
+			return IsFractionalLiteral(literal) && other.SystemType?.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true };
+		}
+
+		static bool IsFractionalLiteral(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlValue { Value: double d } => IsFractional(d),
+				SqlValue { Value: float f }  => IsFractional(f),
+				_                            => false,
+			};
+
+			// NaN is written as an expression, and an infinity is whole
+			static bool IsFractional(double value)
+			{
+				return !double.IsNaN(value) && Math.Truncate(value) != value;
+			}
+		}
+
+		ISqlExpression ToFloatingLiteral(ISqlExpression expression)
+		{
+			if (!IsFractionalLiteral(expression))
+				return expression;
+
+			return Factory.Cast(expression, QueryHelper.GetDbDataType(expression, MappingSchema), true);
 		}
 
 		protected virtual bool? GetCaseSensitiveParameter(SqlPredicate.SearchString predicate)

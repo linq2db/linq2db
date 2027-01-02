@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 using LinqToDB.DataProvider.ClickHouse;
 using LinqToDB.Internal.DataProvider.Translation;
@@ -31,6 +32,15 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			var longType = Factory.GetDbDataType(typeof(long));
 
 			return Factory.Function(longType, "intDiv", value, Factory.Value(longType, divisor));
+		}
+
+		/// <summary>
+		/// A decimal quotient has the scale of its dividend here, so the remainder keeps the scale a decimal literal is
+		/// written with: with scale 0, a further division of it would lose its fraction.
+		/// </summary>
+		internal override int? GetDecimalRemainderScale(DbDataType decimalType)
+		{
+			return decimalType.Scale ?? ClickHouseMappingSchema.DEFAULT_DECIMAL_SCALE;
 		}
 
 		/// <inheritdoc />
@@ -245,6 +255,37 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			};
 		}
 
+		// A coalesce or a condition is typed by its first operand, while its value can come from a decimal one, and so is a
+		// subquery column over one. By the time a remainder is converted here, a coalesce is a Coalesce function. A decimal
+		// literal is written as a Decimal whatever type it takes from an integer beside it.
+		bool IsDecimalOperand(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlValue { Value: decimal }               => true,
+				SqlColumn column                          => IsDecimalOperand(column.Expression),
+				SqlCoalesceExpression coalesce            => IsAnyDecimalOperand(coalesce.Expressions),
+				SqlFunction { Name: "Coalesce" } function => IsAnyDecimalOperand(function.Parameters),
+				SqlConditionExpression condition          => IsDecimalOperand(condition.TrueValue) || IsDecimalOperand(condition.FalseValue),
+				_                                         => QueryHelper.GetDbDataType(expression, MappingSchema).DataType
+					is DataType.Decimal32
+					or DataType.Decimal64
+					or DataType.Decimal128
+					or DataType.Decimal256,
+			};
+
+			bool IsAnyDecimalOperand(ISqlExpression[] operands)
+			{
+				foreach (var operand in operands)
+				{
+					if (IsDecimalOperand(operand))
+						return true;
+				}
+
+				return false;
+			}
+		}
+
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)
 		{
 			switch (element)
@@ -256,27 +297,32 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 					var leftType  = QueryHelper.GetDbDataType(left, MappingSchema);
 					var rightType = QueryHelper.GetDbDataType(right, MappingSchema);
-					var rewrite   = false;
 
-					if (leftType.DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256)
-					{
-						left    = PseudoFunctions.MakeCast(left, new DbDataType(typeof(double), DataType.Double), new SqlDataType(leftType));
-						rewrite = true;
-					}
+					var leftIsDecimal  = IsDecimalOperand(left);
+					var rightIsDecimal = IsDecimalOperand(right);
 
-					if (rightType.DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256)
-					{
-						right   = PseudoFunctions.MakeCast(right, new DbDataType(typeof(double), DataType.Double), new SqlDataType(rightType));
-						rewrite = true;
-					}
+					if (!leftIsDecimal && !rightIsDecimal)
+						break;
+
+					// A remainder the query builder typed as an integer has whole operands: Int128 holds every whole
+					// value of a Decimal128 and keeps it exact, where Float64 loses the last digits of a value with scale
+					// 10 from about 9.2e8 up. Otherwise the decimal operands are computed in Float64. Either way every
+					// decimal operand is cast, as an Int128 beside a Decimal is wrong or overflows; an integer operand
+					// is taken as it is.
+					var computeType = type.SystemType.UnwrapNullableType().IsIntegerType
+						? new DbDataType(typeof(BigInteger), DataType.Int128)
+						: new DbDataType(typeof(double),     DataType.Double);
+
+					if (leftIsDecimal)
+						left  = PseudoFunctions.MakeCast(left,  computeType, new SqlDataType(leftType));
+
+					if (rightIsDecimal)
+						right = PseudoFunctions.MakeCast(right, computeType, new SqlDataType(rightType));
 
 					// Precedence carried over from the operand being rebuilt. Left unstated it defaults to Unknown,
 					// which the renderer reads as binding loosest - bracketing this node wherever it sits, while
 					// wrapping nothing beneath it.
-					if (rewrite)
-						return PseudoFunctions.MakeCast(new SqlBinaryExpression(typeof(double), left, "%", right, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(new DbDataType(typeof(double), DataType.Double)));
-
-					break;
+					return PseudoFunctions.MakeCast(new SqlBinaryExpression(computeType.SystemType, left, "%", right, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(computeType));
 				}
 				case SqlBinaryExpression(var type, var left, "/", var right):
 				{

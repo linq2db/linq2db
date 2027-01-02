@@ -1714,6 +1714,23 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
+		/// The scale a <see cref="decimal"/> remainder of whole values is cast with, or <see langword="null"/> when it is
+		/// left as it is written. <paramref name="decimalType"/> is the type the mapping gives a decimal.
+		/// </summary>
+		/// <remarks>
+		/// Most databases compute such a remainder in integers, since a whole decimal literal is written as an integer, and
+		/// a further division of it would be an integer division. The query builder types the remainder as the integer it
+		/// is and casts it to a decimal that holds every value of that integer, by default of scale 0, which is what the
+		/// database gives an integer it promotes to decimal itself. A database that gives a quotient the scale of its
+		/// dividend needs the scale of a decimal there; one that computes the remainder as a decimal anyway needs no cast.
+		/// Read by the query builder, which has to decide before this visitor runs.
+		/// </remarks>
+		internal virtual int? GetDecimalRemainderScale(DbDataType decimalType)
+		{
+			return 0;
+		}
+
+		/// <summary>
 		/// Whether an elapsed date difference can be lowered to a value here.
 		/// </summary>
 		/// <remarks>

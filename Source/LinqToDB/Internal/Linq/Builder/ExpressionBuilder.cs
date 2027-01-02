@@ -16,6 +16,7 @@ using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Linq.Builder.Visitors;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.Mapping;
@@ -394,6 +395,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone),
 				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone),
 				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
+		}
+
+		SqlExpressionConvertVisitor? _convertVisitor;
+
+		// Asked of the convert visitor, as the interval capabilities above are: it writes the remainder.
+		public int? GetDecimalRemainderScale(DbDataType decimalType)
+		{
+			_convertVisitor ??= DataContext.GetSqlOptimizer(DataContext.Options).CreateConvertVisitor(false);
+
+			return _convertVisitor.GetDecimalRemainderScale(decimalType);
 		}
 
 		#endregion
