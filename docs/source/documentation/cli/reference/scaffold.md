@@ -123,7 +123,7 @@ database provider location
 Supported databases:
 - SQL Server Compact Edition : value is a full path to System.Data.SqlServerCe.dll assembly from Private folder of SQL CE installation
 - SAP HANA                   : value is a full path to Sap.Data.Hana.Core.v2.1.dll, Sap.Data.Hana.Net.v6.0.dll, Sap.Data.Hana.Net.v8.0.dll or (.NET 10+) Sap.Data.Hana.Net.v10.0.dll assembly from HDB client installation folder
-- IBM DB2 and Informix       : value is a full path to IBM.Data.DB2.Core.dll assembly in DB2 provider folder</pre>
+- IBM DB2 and Informix       : value is a full path to IBM.Data.Db2.dll assembly in DB2 provider folder</pre>
 
 <a id="option-connection"></a>
 
@@ -201,7 +201,7 @@ database schema load
 
 schema objects to load
 
-- Type: list of the values below
+- Type: comma-separated list (an array in JSON) of the values below
 - JSON property: <code>schema.objects</code>
 - Default: <code>table</code>, <code>view</code>, <code>foreign-key</code>
 - Default in T4 mode: <code>table</code>, <code>view</code>, <code>foreign-key</code>, <code>stored-procedure</code>, <code>scalar-function</code>, <code>table-function</code>, <code>aggregate-function</code>
@@ -299,7 +299,7 @@ When not set, procedures and their parameters will be loaded, but not result-set
 
 load only specified database schemas
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>schema.include-schemas</code>
 - Cannot be used with [\-\-exclude-schemas](#option-exclude-schemas)
 
@@ -309,7 +309,7 @@ load only specified database schemas
 
 do not load specified database schemas
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>schema.exclude-schemas</code>
 - Cannot be used with [\-\-include-schemas](#option-include-schemas)
 
@@ -319,7 +319,7 @@ do not load specified database schemas
 
 load only specified databases (catalogs)
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>schema.include-catalogs</code>
 - Cannot be used with [\-\-exclude-catalogs](#option-exclude-catalogs)
 
@@ -329,7 +329,7 @@ load only specified databases (catalogs)
 
 do not load specified databases (catalogs)
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>schema.exclude-catalogs</code>
 - Cannot be used with [\-\-include-catalogs](#option-include-catalogs)
 
@@ -339,7 +339,7 @@ do not load specified databases (catalogs)
 
 specify which schemas should be recognized as default schemas
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>schema.default-schemas</code>
 
 <pre class="cli-help">Objects from schemas, marked as default, will be:
@@ -354,7 +354,7 @@ When this option is not set, CLI tool use database-specific logic to detect defa
 
 only load tables with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-tables</code>
 - Cannot be used with [\-\-exclude-tables](#option-exclude-tables)
 
@@ -394,7 +394,7 @@ JSON examples:
 
 skip load of tables with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-tables</code>
 - Cannot be used with [\-\-include-tables](#option-include-tables)
 
@@ -434,7 +434,7 @@ JSON examples:
 
 only load views with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-views</code>
 - Cannot be used with [\-\-exclude-views](#option-exclude-views)
 
@@ -474,7 +474,7 @@ JSON examples:
 
 skip load of views with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-views</code>
 - Cannot be used with [\-\-include-views](#option-include-views)
 
@@ -514,7 +514,7 @@ JSON examples:
 
 only load schema for stored procedures with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.procedures-with-schema</code>
 - Cannot be used with [\-\-procedures-without-schema](#option-procedures-without-schema)
 
@@ -554,7 +554,7 @@ JSON examples:
 
 skip load of schema for stored procedures with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.procedures-without-schema</code>
 - Cannot be used with [\-\-procedures-with-schema](#option-procedures-with-schema)
 
@@ -594,7 +594,7 @@ JSON examples:
 
 only load stored procedures with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-stored-procedures</code>
 - Cannot be used with [\-\-exclude-stored-procedures](#option-exclude-stored-procedures)
 
@@ -634,7 +634,7 @@ JSON examples:
 
 skip load of stored procedures with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-stored-procedures</code>
 - Cannot be used with [\-\-include-stored-procedures](#option-include-stored-procedures)
 
@@ -674,7 +674,7 @@ JSON examples:
 
 only load table functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-table-functions</code>
 - Cannot be used with [\-\-exclude-table-functions](#option-exclude-table-functions)
 
@@ -714,7 +714,7 @@ JSON examples:
 
 skip load of table functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-table-functions</code>
 - Cannot be used with [\-\-include-table-functions](#option-include-table-functions)
 
@@ -754,7 +754,7 @@ JSON examples:
 
 only load scalar functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-scalar-functions</code>
 - Cannot be used with [\-\-exclude-scalar-functions](#option-exclude-scalar-functions)
 
@@ -794,7 +794,7 @@ JSON examples:
 
 skip load of scalar functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-scalar-functions</code>
 - Cannot be used with [\-\-include-scalar-functions](#option-include-scalar-functions)
 
@@ -834,7 +834,7 @@ JSON examples:
 
 only load aggregate functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.include-aggregate-functions</code>
 - Cannot be used with [\-\-exclude-aggregate-functions](#option-exclude-aggregate-functions)
 
@@ -874,7 +874,7 @@ JSON examples:
 
 skip load of aggregate functions with specified name(s)
 
-- Type: list; each item is a name, or an object with a name or a regular expression in JSON
+- Type: comma-separated list (an array in JSON); each item is a name, or an object with a name or a regular expression in JSON
 - JSON property: <code>schema.exclude-aggregate-functions</code>
 - Cannot be used with [\-\-include-aggregate-functions](#option-include-aggregate-functions)
 
@@ -1102,9 +1102,8 @@ class name for generated data context
 
 - Type: string
 - JSON property: <code>dataModel.context-name</code>
-- Default: <code>MyDataContext</code>
 
-When not specified, database name used. When database name not available, "MyDataContext" used
+When not specified, the database name with the "DB" suffix is used. When the database name is not available, "MyDataContext" is used
 
 <a id="option-base-context"></a>
 
@@ -1257,7 +1256,7 @@ generate \#error pragma for stored procedures and table functions with schema lo
 
 enables generation of sync and async versions of stored procedure mapping
 
-- Type: list of the values below
+- Type: comma-separated list (an array in JSON) of the values below
 - JSON property: <code>dataModel.procedure-types</code>
 - Default: <code>sync</code>, <code>async</code>
 - Default in T4 mode: <code>sync</code>
@@ -1325,7 +1324,7 @@ entity classes will implement IEquatable\<T\> interface using primary key column
 
 enable generation of extension methods to access entity by primary key
 
-- Type: list of the values below
+- Type: comma-separated list (an array in JSON) of the values below
 - JSON property: <code>dataModel.find-methods</code>
 - Default: <code>sync-pk-table</code>, <code>async-pk-table</code>
 - Default in T4 mode: <code>sync-pk-table</code>
@@ -1375,7 +1374,7 @@ when set to true, generates partial class modifier on entity mapping classes
 
 provides schema context class/property names for non-default schemas (used only when schema-as-type option is enabled)
 
-- Type: list of name=value pairs, or an object in JSON
+- Type: comma-separated list of name=value pairs (an object in JSON)
 - JSON property: <code>dataModel.schema-class-names</code>
 
 Without this option schema name will be used as base name to generate schema context/property names. Specifying this option in command line has limitations and it is recommended to use JSON for it instead because names in CLI cannot contain comma (,) or equality (\=) characters, as they used as separators.
@@ -1394,7 +1393,7 @@ JSON examples:
 
 Enables generation of entity builder extension method calls for each fluent entity builder.
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>dataModel.fluent-entity-type-helpers</code>
 
 <pre class="cli-help">Enabling this requires one or more extension methods, with same name, taking "this EntityMappingBuilder&lt;T&gt; builder" as first parameter and nullable entity value (passed as null) as second parameter. Entity parameter type could be specific or generic type.
@@ -1651,6 +1650,7 @@ new line sequence, used by generated code
 - Type: string
 - JSON property: <code>code.new-line</code>
 - Default: <code>value of Environment.NewLine</code>
+- Default in T4 mode: <code>\\r\\n</code>
 
 it is recommended to use json for this option, as passing new line characters in command line could be tricky
 
@@ -1711,7 +1711,7 @@ adds ".generated.\<extension\>" suffix to generated files
 
 specify namespaces and/or types that conflict with generated code
 
-- Type: list; each item is a string
+- Type: comma-separated list (an array in JSON); each item is a string
 - JSON property: <code>code.conflicts</code>
 
 If generated code has name conflict with other namespaces or types you define or reference in your code, you can pass those names to this method. Code generator will use this information to generate non-conflicting names.
@@ -1745,8 +1745,6 @@ namespace name for generated code
 - Type: string
 - JSON property: <code>code.namespace</code>
 - Default: <code>DataModel</code>
-
-<a id="naming-options"></a>
 
 ## Naming options
 

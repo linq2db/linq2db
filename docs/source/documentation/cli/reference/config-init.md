@@ -119,7 +119,7 @@ Configuration profiles are shared by query and MCP. The query command supports j
 
 ### \-\-max-rows
 
-maximum number of result rows to read; 0 disables the limit
+maximum number of result rows to read, 1000 by default; 0 disables the limit
 
 - Type: string
 

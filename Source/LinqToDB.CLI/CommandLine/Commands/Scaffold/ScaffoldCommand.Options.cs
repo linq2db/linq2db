@@ -140,7 +140,7 @@ JSON file example:
 Supported databases:
 - SQL Server Compact Edition : value is a full path to System.Data.SqlServerCe.dll assembly from Private folder of SQL CE installation
 - SAP HANA                   : value is a full path to Sap.Data.Hana.Core.v2.1.dll, Sap.Data.Hana.Net.v6.0.dll, Sap.Data.Hana.Net.v8.0.dll or (.NET 10+) Sap.Data.Hana.Net.v10.0.dll assembly from HDB client installation folder
-- IBM DB2 and Informix       : value is a full path to IBM.Data.DB2.Core.dll assembly in DB2 provider folder",
+- IBM DB2 and Informix       : value is a full path to IBM.Data.Db2.dll assembly in DB2 provider folder",
 					null,
 					null,
 					null,
@@ -272,7 +272,7 @@ Customization using compiled assembly has several requirements:
 					/*lang=json,strict*/
 					new[] { @"{ ""code"": { ""new-line"": ""\r\n"" } }" },
 					new[] { "value of Environment.NewLine" },
-					new[] { "value of Environment.NewLine" });
+					new[] { "\\r\\n" });
 
 			/// <summary>
 			/// Xml-doc warning suppression option.
@@ -766,11 +766,11 @@ static class CustomFluentExtensions
 					false,
 					false,
 					"class name for generated data context",
-					"When not specified, database name used. When database name not available, \"MyDataContext\" used",
+					"When not specified, the database name with the \"DB\" suffix is used. When the database name is not available, \"MyDataContext\" is used",
 					null,
 					null,
-					new[] { "MyDataContext" },
-					new[] { "MyDataContext" });
+					null,
+					null);
 
 			/// <summary>
 			/// Base data context class option.

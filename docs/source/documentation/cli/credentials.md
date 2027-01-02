@@ -34,6 +34,8 @@ title: Credentials
 
 The name of a record starts with `linq2db/`; the rest is up to you. A profile with `credentials` can't also have `user`, `userEnv`, `password` or `passwordEnv`.
 
+The values are put into the connection string as they are. If a password can contain `;` or `=`, quote the placeholder in the way the database client supports, for example `Password='{1}'`. The password then can't contain that quote character.
+
 ## Where passwords are stored
 
 | System | Default store |
@@ -43,7 +45,9 @@ The name of a record starts with `linq2db/`; the rest is up to you. A profile wi
 
 Both belong to your user account. A server that runs under another account can't read your records. Neither one protects a password from programs that run as you.
 
-The local store is in `~/.config/linq2db`, or in `$XDG_CONFIG_HOME/linq2db` if that variable is set. `LINQ2DB_CREDENTIALS_DIR` moves it elsewhere. The key is in a separate file in the same folder: keep the two files together, and don't commit them.
+The local store is in `~/.config/linq2db`, or in `$XDG_CONFIG_HOME/linq2db` if that variable is set. On Windows it is in `%LOCALAPPDATA%\linq2db`. `LINQ2DB_CREDENTIALS_DIR` moves it elsewhere: set it to an absolute path, on Windows to one inside your user profile.
+
+The key is in a separate file in the same folder, and the store needs both files. On Linux and macOS, anyone with a copy of both can read the passwords, so don't commit or share them, and keep them out of shared backups and container images.
 
 To use another store, set `credentialsCli` in the profile, or `--credentials-cli` on the command line:
 
@@ -56,7 +60,7 @@ To use another store, set `credentialsCli` in the profile, or `--credentials-cli
 | `@vault` | HashiCorp Vault, through its command-line client |
 | `"program arguments"` | [Any other store](#other-stores), through a program of yours |
 
-`@keyring`, `@gpg` and `@vault` are scripts that have to be created once. This also saves the choice in the `default` profile:
+`@keyring` (Linux only), `@gpg` and `@vault` are shell scripts for Linux and macOS. They don't work on Windows, and have to be created once. This command creates the script and saves the choice in the `default` profile:
 
 ```sh
 dotnet linq2db credentials cli init --store gpg --config db.json

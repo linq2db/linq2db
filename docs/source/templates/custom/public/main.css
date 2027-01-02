@@ -911,6 +911,33 @@ header::before {
 	font-weight: 600;
 }
 
+/* the link back to the documentation menu, added by main.js above the menu of a section */
+.offcanvas-body:has(> .toc-up) {
+	display: flex;
+	flex-direction: column;
+}
+
+.toc-up {
+	display: block;
+	width: fit-content;
+	margin-bottom: .6rem;
+	font-size: 14px;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.toc-up:hover,
+.toc-up:focus {
+	text-decoration: underline;
+}
+
+/* docfx gives the menu the full height; with the link above it, only the rest */
+.toc-up + .toc {
+	flex: 1;
+	height: auto;
+	min-height: 0;
+}
+
 /* docfx's own buttons (navbar toggler, icon links, theme picker, TOC toggle, code copy) are a .btn with no
    variant: Bootstrap focuses them with outline 0 and a ring whose color is undefined, so nothing shows */
 .btn.border-0:focus-visible {

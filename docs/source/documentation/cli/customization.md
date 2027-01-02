@@ -50,7 +50,7 @@ If the tool can't find an assembly that yours references, let the build copy it 
 2. Edit the methods of the `Interceptors` class in it. It has every method you can override.
 3. Pass the file with `--customize`.
 
-This template doesn't generate code itself, so text blocks in it have no effect. It is only a way to keep the C# code and its references in one file. It isn't related to the [T4 templates](xref:scaffold-t4) that generate a model in Visual Studio.
+The text of this template is the C# code of your interceptors: the tool runs the template and compiles the result. The template doesn't generate the model itself, and it isn't related to the [T4 templates](xref:scaffold-t4) that generate a model in Visual Studio.
 
 ## How the tool works
 
@@ -156,6 +156,31 @@ The changed columns of the generated `Order` class:
 [Column("ShippedOn"                                            )] public DateOnly?   ShippedOn  { get; set; } // DATE
 [Column("Status"                                               )] public OrderStatus Status     { get; set; } // INTEGER
 ```
+
+### Change or add a table
+
+The schema objects are records: copy one with `with` to change it, or create a new one. This `GetTables` leaves a column out of every table, and adds a table that the database doesn't have yet:
+
+```cs
+public override IEnumerable<Table> GetTables(IEnumerable<Table> tables)
+{
+    foreach (var table in tables)
+        yield return table with { Columns = table.Columns.Where(c => c.Name != "InternalNote").ToList() };
+
+    yield return new Table(
+        Name       : new SqlObjectName("AuditLog", Schema: "main"),
+        Description: null,
+        Columns    :
+        [
+            new Column("Id"     , null, new DatabaseType("INTEGER", null, null, null), Nullable: false, Insertable: false, Updatable: false, Ordinal: 1),
+            new Column("Message", null, new DatabaseType("TEXT"   , null, null, null), Nullable: true , Insertable: true , Updatable: true , Ordinal: 2),
+        ],
+        Identity   : new Identity("Id", null),
+        PrimaryKey : new PrimaryKey("PK_AuditLog", ["Id"]));
+}
+```
+
+The tool knows the .NET type of a database type only if something that it loads from the database has exactly the same type, with the same length, precision and scale. For any other type, return the mapping from `GetTypeMapping`. Otherwise the property gets the type `object`.
 
 ## Things to know
 

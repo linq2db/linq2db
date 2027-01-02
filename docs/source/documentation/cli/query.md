@@ -16,7 +16,7 @@ For AI agents that support MCP, use the [MCP server](mcp.md) instead. It has the
 
 ## Set up a connection
 
-The connection can be given with every command:
+The connection can be given with every command. `--provider` takes a provider name of Linq To DB, such as `SqlServer`, `MySql`, `Oracle.Managed`, `ClickHouse.Driver` or `Access.LibRed`. Some of these names differ from the ones in `scaffold`:
 
 ```sh
 dotnet linq2db query --provider SQLite --connection-string "Data Source=shop.db" --sql "SELECT Name, Price FROM Products"
@@ -46,10 +46,12 @@ After that, name only the file:
 dotnet linq2db query --config db.json --sql "SELECT Name, Price FROM Products"
 ```
 
-Without `--config`, `config-init` writes to `.agents/linq2db-query.json`.
+Without `--config`, `config-init` writes to `.agents/linq2db-query.json`. The other commands don't look for this file: pass it with `--config`.
 
 > [!IMPORTANT]
 > Don't write passwords into the file. Take the connection string from an environment variable, as above, or the user and password from a [credential store](credentials.md). If a password has to be in the file, exclude the file from source control.
+
+In a connection string for these commands, write every brace twice, for example `Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};Dbq=shop.accdb`. Single braces are for the user and password: `{0}` and `{1}`.
 
 ### Profiles
 
@@ -137,7 +139,7 @@ dotnet linq2db schema --config db.json --filter-table Orders,OrderItems
 
 ## Databases with an external client
 
-DB2 and Informix need the path to the client in `--provider-location`, or in `providerLocation` of the profile. SAP HANA and SQL Server Compact need their software on the computer. See [Database clients](index.md#database-clients).
+DB2, Informix, SQL Server Compact and the .NET client of SAP HANA need the path to the client in `--provider-location`, or in `providerLocation` of the profile. SAP HANA through ODBC needs only the installed driver. See [Database clients](index.md#database-clients).
 
 ## Run as another Windows user
 
