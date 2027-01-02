@@ -583,13 +583,23 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			// Reorder if all have BasedOn
 			if (tableSource.SourceFields.TrueForAll(sf => sf.BasedOn != null))
 			{
-				var orderedFields = tableSource.SourceFields
-					.OrderBy(f => enumSource.Fields.IndexOf(f.BasedOn!))
+				var order = Enumerable.Range(0, tableSource.SourceFields.Count)
+					.OrderBy(i => enumSource.Fields.IndexOf(tableSource.SourceFields[i].BasedOn!))
 					.ToList();
-				
-				tableSource.SourceFields.Clear();
-				foreach (var field in orderedFields)
-					tableSource.SourceFields.Add(field);
+
+				Reorder(tableSource.SourceFields, order);
+
+				// a source field names the query column at the same position
+				if (tableSource.SourceQuery != null)
+					Reorder(tableSource.SourceQuery.Select.Columns, order);
+			}
+
+			static void Reorder<T>(List<T> items, List<int> order)
+			{
+				var ordered = order.ConvertAll(i => items[i]);
+
+				for (var i = 0; i < ordered.Count; i++)
+					items[i] = ordered[i];
 			}
 		}
 

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -109,6 +110,29 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return BuildSequenceResult.FromContext(mergeContext);
+		}
+
+		/// <summary>
+		/// Builds the merge target. Only the target table loses its query filter: tables read through its associations keep theirs.
+		/// </summary>
+		static IBuildContext BuildTarget(ExpressionBuilder builder, BuildInfo targetInfo)
+		{
+			builder.PushDisableFiltersForExpression(GetTableExpression(targetInfo.Expression));
+			var target = builder.BuildSequence(targetInfo);
+			builder.PopDisableFiltersForExpression();
+
+			return target;
+
+			// Finds the table under its options, hints and tags. The body of a CTE is built later, so its tables stay filtered.
+			static Expression GetTableExpression(Expression expression)
+			{
+				while (expression is MethodCallExpression { Arguments.Count: > 0 } call && typeof(IQueryable).IsAssignableFrom(call.Arguments[0].Type))
+				{
+					expression = call.Arguments[0];
+				}
+
+				return expression;
+			}
 		}
 
 		public static void BuildMatchCondition(ExpressionBuilder builder, Expression condition, TableLikeQueryContext source,

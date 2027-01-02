@@ -39,6 +39,10 @@ namespace LinqToDB
 		/// <typeparam name="TTarget">Target record type.</typeparam>
 		/// <param name="target">Target table.</param>
 		/// <returns>Returns merge command builder, that contains only target.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are applied inside a cte, but not to a target table, so a merge into a table can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableUsing<TTarget> Merge<TTarget>(
 			 this IQueryable<TTarget> target)
@@ -60,6 +64,10 @@ namespace LinqToDB
 		/// <typeparam name="TTarget">Target record type.</typeparam>
 		/// <param name="target">Target table.</param>
 		/// <returns>Returns merge command builder, that contains only target.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are not applied to the target table, so the merge can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableUsing<TTarget> Merge<TTarget>(
 			 this ITable<TTarget> target)
@@ -83,6 +91,10 @@ namespace LinqToDB
 		/// <param name="target">Target table.</param>
 		/// <param name="hint">Database-specific merge hint.</param>
 		/// <returns>Returns merge command builder, that contains only target.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are not applied to the target table, so the merge can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableUsing<TTarget> Merge<TTarget>(
 			                    this ITable<TTarget> target,
@@ -109,6 +121,10 @@ namespace LinqToDB
 		/// <param name="source">Source data query.</param>
 		/// <param name="target">Target query. If the query is not a table or a cte, it will be converted into a cte as the merge target.</param>
 		/// <returns>Returns merge command builder with source and target set.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are applied inside a cte, but not to a target table, so a merge into a table can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableOn<TTarget, TSource> MergeInto<TTarget, TSource>(
 			 this IQueryable<TSource> source,
@@ -134,6 +150,10 @@ namespace LinqToDB
 		/// <param name="source">Source data query.</param>
 		/// <param name="target">Target table.</param>
 		/// <returns>Returns merge command builder with source and target set.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are not applied to the target table, so the merge can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableOn<TTarget, TSource> MergeInto<TTarget, TSource>(
 			 this IQueryable<TSource> source,
@@ -161,6 +181,10 @@ namespace LinqToDB
 		/// <param name="target">Target table.</param>
 		/// <param name="hint">Database-specific merge hint.</param>
 		/// <returns>Returns merge command builder with source and target set.</returns>
+		/// <remarks>
+		/// Query filters of <typeparamref name="TTarget"/> are not applied to the target table, so the merge can change rows that they hide.
+		/// To leave such rows unchanged, repeat the filter in the conditions of the update and delete operations. A condition in <c>On</c> does not protect them from the <c>NotMatchedBySource</c> operations.
+		/// </remarks>
 		[Pure, LinqTunnel]
 		public static IMergeableOn<TTarget, TSource> MergeInto<TTarget, TSource>(
 			                    this IQueryable<TSource> source,
