@@ -165,7 +165,8 @@ namespace Tests.Exceptions
 		[Test]
 		public void TestPreserveExceptionOnHop()
 		{
-			using var sc  = new ThreadHopsScope(5);
+			// 30 for the same reason as in TestExpressionVisitorHops: the hops needed depend on the JIT tier.
+			using var sc  = new ThreadHopsScope(30);
 
 			var mi = MethodHelper.GetMethodInfo(Call);
 			var expr = Expression.Call(mi, Expression.Constant(null, typeof(object)));
