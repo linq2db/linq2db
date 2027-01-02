@@ -6,6 +6,7 @@ Linq To DB can write the classes for the tables of a database that you already h
 |---|---|---|
 | Runs | Everywhere, also in a build | In Visual Studio on Windows, when you save the template |
 | Languages | C#, F# | C# |
+| Databases | All with a built-in provider | The same except DuckDB and YDB; Access without the LibRed provider |
 | Changes to the result | Options, or a class with interceptors | Code in the template |
 
 Use the command-line tool, unless you work in Visual Studio and want to change the result with code in a template. [CLI or T4 templates](../../cli/index.md#cli-or-t4-templates) has the details.
