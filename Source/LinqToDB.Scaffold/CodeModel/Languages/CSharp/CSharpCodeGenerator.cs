@@ -54,6 +54,14 @@ namespace LinqToDB.CodeModel
 			"select"  , "set"     , "unmanaged", "value"    , "var"      , "when"    , "where"  , "with"      , "yield",
 		};
 
+		// newer contextual words that are valid member names but not type names (CS9029, CS9056, CS9062, CS9306, CS9380;
+		// "union" starts a union declaration in C# 15), so they are written as verbatim identifiers only where a type name
+		// is written
+		private static readonly HashSet<string> TypeNameKeyWords = new (StringComparer.Ordinal)
+		{
+			"closed", "extension", "file", "required", "scoped", "union",
+		};
+
 		// generate NRT annotations
 		private readonly bool                                                                   _useNRT;
 		/// <summary>
@@ -433,7 +441,7 @@ namespace LinqToDB.CodeModel
 			WriteCustomAttributes(cctor.CustomAttributes, false);
 			Write("static ");
 
-			Visit(cctor.Type.Name);
+			WriteTypeIdentifier(cctor.Type.Name);
 
 			Write("()");
 
@@ -448,7 +456,7 @@ namespace LinqToDB.CodeModel
 			WriteCustomAttributes(ctor.CustomAttributes, false);
 			WriteModifiers(ctor.Attributes);
 
-			Visit(ctor.Class.Name);
+			WriteTypeIdentifier(ctor.Class.Name);
 
 			Write("(");
 			WriteDelimitedList(ctor.Parameters, ", ", false);
@@ -631,13 +639,17 @@ namespace LinqToDB.CodeModel
 			if (@class.Attributes.HasFlag(Modifiers.Record) || @class.Attributes.HasFlag(Modifiers.Module))
 				throw new NotSupportedException($"Class '{@class.Name.Name}' is marked as {(@class.Attributes.HasFlag(Modifiers.Record) ? "record" : "module")}, which is not supported by C# code generator");
 
+			var suppressCS8981 = IsLowerCaseAsciiTypeName(@class.Name.Name);
+			if (suppressCS8981)
+				WriteUnindentedLine("#pragma warning disable CS8981");
+
 			if (@class.XmlDoc != null)
 				Visit(@class.XmlDoc);
 
 			WriteCustomAttributes(@class.CustomAttributes, false);
 			WriteModifiers(@class.Attributes);
 			Write("class ");
-			Visit(@class.Name);
+			WriteTypeIdentifier(@class.Name);
 
 			// add current type name into parent identifiers scope collection only after custom attributes generated
 			// as their naming scope doesn't include current type
@@ -663,6 +675,9 @@ namespace LinqToDB.CodeModel
 			}
 
 			WriteLine();
+
+			if (suppressCS8981)
+				WriteUnindentedLine("#pragma warning restore CS8981");
 
 			OpenBlock(false);
 
@@ -1045,6 +1060,19 @@ namespace LinqToDB.CodeModel
 			}
 		}
 
+		// CS8981 is reported for type names of lower-case ASCII letters only; keywords are written as verbatim identifiers, which are not reported
+		private static bool IsLowerCaseAsciiTypeName(string identifier)
+		{
+			if (identifier.Length == 0 || KeyWords.Contains(identifier) || TypeNameKeyWords.Contains(identifier))
+				return false;
+
+			foreach (var chr in identifier)
+				if (chr is < 'a' or > 'z')
+					return false;
+
+			return true;
+		}
+
 		/// <summary>
 		/// Writes C# identifier and generate verbatim identifier when it is needed.
 		/// </summary>
@@ -1055,6 +1083,19 @@ namespace LinqToDB.CodeModel
 				Write("@");
 
 			Write(identifier);
+		}
+
+		/// <summary>
+		/// Writes type name and generates verbatim identifier when it is needed, including words that are reserved only
+		/// as type names.
+		/// </summary>
+		/// <param name="identifier">Type name to generate.</param>
+		private void WriteTypeIdentifier(CodeIdentifier identifier)
+		{
+			if (TypeNameKeyWords.Contains(identifier.Name))
+				Write("@");
+
+			Visit(identifier);
 		}
 
 		/// <summary>
@@ -1371,14 +1412,14 @@ namespace LinqToDB.CodeModel
 						// for alias we emit type name as is, without verbatim identifier check
 						Write(alias);
 					else
-						Visit(nameOverride ?? regType.Name);
+						WriteTypeIdentifier(nameOverride ?? regType.Name);
 					break;
 				}
 				case TypeKind.Generic:
 				{
 					// for generic type we generate type name and type arguments
 					var regType = (GenericType)type;
-					Visit(nameOverride ?? regType.Name);
+					WriteTypeIdentifier(nameOverride ?? regType.Name);
 					Write('<');
 					WriteDelimitedList(type.TypeArguments!, t => RenderType(t, null, true), ", ", false);
 					Write('>');
