@@ -194,6 +194,44 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void MergeWithOutputRepeatedColumn([IncludeDataSources(true, SIMPLE_OUTPUT)] string context)
+		{
+			using var db = GetDataContext(context);
+			PrepareData(db);
+
+			var row = GetTarget(db)
+				.Merge()
+				.Using(GetSource1(db).Where(_ => _.Id == 5))
+				.OnTargetKey()
+				.InsertWhenNotMatched()
+				.MergeWithOutput((a, deleted, inserted) => new { Key = inserted.Id, SameKey = inserted.Id, inserted.Field1 })
+				.AsEnumerable()
+				.Single();
+
+			row.ShouldBe(new { Key = 5, SameKey = 5, Field1 = (int?)10 });
+		}
+
+		[Test]
+		public void MergeWithOutputCapturedValue([IncludeDataSources(true, SIMPLE_OUTPUT)] string context, [Values(1, 2)] int iteration)
+		{
+			using var db = GetDataContext(context);
+			PrepareData(db);
+
+			var tag = $"run {iteration}";
+
+			var row = GetTarget(db)
+				.Merge()
+				.Using(GetSource1(db).Where(_ => _.Id == 5))
+				.OnTargetKey()
+				.InsertWhenNotMatched()
+				.MergeWithOutput((a, deleted, inserted) => new { Tag = tag, inserted.Id })
+				.AsEnumerable()
+				.Single();
+
+			row.ShouldBe(new { Tag = tag, Id = 5 });
+		}
+
+		[Test]
 		public void MergeWithOutputSource([IncludeDataSources(true, OUTPUT_WITH_ACTION_WITH_SOURCE)] string context)
 		{
 			using var db = GetDataContext(context);

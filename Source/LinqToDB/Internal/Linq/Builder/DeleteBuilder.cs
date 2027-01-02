@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
@@ -176,29 +175,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						DeleteStatement.Output ??= new SqlOutputClause();
 
-						var outputSelectQuery = new SelectQuery();
-
 						var outputBody = SequenceHelper.PrepareBody(OutputExpression, DeletedContext);
 
-						var selectContext     = new SelectContext(Parent, outputBody, QuerySequence, false);
-						var outputRef         = new ContextRefExpression(path.Type, selectContext);
-						var sourceRef         = SequenceHelper.CreateRef(QuerySequence);
-						var outputExpressions = new List<UpdateBuilder.SetExpressionEnvelope>();
+						var selectContext = new SelectContext(Parent, outputBody, QuerySequence, false);
+						var outputRef     = new ContextRefExpression(path.Type, selectContext);
 
-						var sqlExpr = Builder.BuildSqlExpression(selectContext, outputRef);
-						sqlExpr = SequenceHelper.CorrectSelectQuery(sqlExpr, outputSelectQuery);
-
-						if (sqlExpr is SqlPlaceholderExpression)
-							outputExpressions.Add(new UpdateBuilder.SetExpressionEnvelope(sqlExpr, sqlExpr, false));
-						else
-							UpdateBuilder.ParseSetter(Builder, outputRef, sourceRef, sqlExpr, outputExpressions);
-
-						var setItems = new List<SqlSetExpression>();
-						UpdateBuilder.InitializeSetExpressions(Builder, selectContext, selectContext, outputExpressions, setItems, createColumns : false);
-
-						DeleteStatement.Output!.OutputColumns = setItems.Select(c => c.Column).ToList();
-
-						return sqlExpr;
+						return Builder.BuildOutputProjection(selectContext, outputRef, DeleteStatement.Output);
 					}
 
 					return Expression.Default(path.Type);

@@ -1284,6 +1284,84 @@ namespace Tests.Linq
 			[Column] public int Grandchild12Field { get; set; }
 		}
 
+		[Table("InheritanceFilter")]
+		[InheritanceMapping(Code = 1, Type = typeof(DefaultSiblingChild1))]
+		[InheritanceMapping(Code = 2, Type = typeof(DefaultSiblingChild2), IsDefault = true)]
+		abstract class DefaultSiblingBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)] public int Code { get; set; }
+		}
+
+		class DefaultSiblingChild1 : DefaultSiblingBase
+		{
+			[Column] public int? Child1Field { get; set; }
+		}
+
+		class DefaultSiblingChild2 : DefaultSiblingBase
+		{
+			[Column] public int? Child2Field { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(BaseClass.Id))] public BaseClass? Row { get; set; }
+		}
+
+		[Table("InheritanceFilter")]
+		[InheritanceMapping(Code = 1, Type = typeof(ConstructorSiblingChild1))]
+		[InheritanceMapping(Code = 2, Type = typeof(ConstructorSiblingChild2), IsDefault = true)]
+		abstract class ConstructorSiblingBase(int id, int code)
+		{
+			[PrimaryKey] public int Id { get; } = id;
+
+			[Column(IsDiscriminator = true)] public int Code { get; } = code;
+		}
+
+		class ConstructorSiblingChild1(int id, int code, int? value) : ConstructorSiblingBase(id, code)
+		{
+			[Column("Child1Field")] public int? Value { get; } = value;
+		}
+
+		class ConstructorSiblingChild2(int id, int code, int? value) : ConstructorSiblingBase(id, code)
+		{
+			[Column("Child2Field")] public int? Value { get; } = value;
+		}
+
+		[Table("InheritanceFilter")]
+		[InheritanceMapping(Code = 1, Type = typeof(HiddenMemberChild1))]
+		[InheritanceMapping(Code = 2, Type = typeof(HiddenMemberChild2), IsDefault = true)]
+		abstract class HiddenMemberBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)] public int Code { get; set; }
+
+			[Column("Child2Field")] public int? Value { get; set; }
+		}
+
+		class HiddenMemberChild1 : HiddenMemberBase;
+
+		class HiddenMemberChild2 : HiddenMemberBase
+		{
+			[Column("Child2Field")] public new long? Value { get; set; }
+		}
+
+		[Table("InheritanceFilter")]
+		[InheritanceMapping(Code = 1, Type = typeof(OwnColumnChild1))]
+		[InheritanceMapping(Code = 2, Type = typeof(OwnColumnChild2), IsDefault = true)]
+		abstract class OwnColumnBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)] public int Code { get; set; }
+
+			[Column("Child1Field")] public int? Value { get; set; }
+		}
+
+		class OwnColumnChild1 : OwnColumnBase;
+
+		[Column("Child2Field", nameof(Value))]
+		class OwnColumnChild2 : OwnColumnBase;
+
 		[Test]
 		public void TestInheritanceInsert([DataSources(false)] string context, [Values] BulkCopyType bcType)
 		{
@@ -1381,6 +1459,104 @@ namespace Tests.Linq
 				Assert.That(result.OfType<SubWithDefaultGrandchild11>().Count(), Is.EqualTo(1));
 				Assert.That(result.OfType<SubWithDefaultGrandchild12>().Count(), Is.EqualTo(1));
 			}
+		}
+
+		[Test]
+		public void ConcatWithDefaultDiscriminator([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var table  = db.GetTable<SubWithDefaultBaseClass>();
+			var result = table
+				.Where(t => t.Id <= 3)
+				.Concat(table.Where(t => t.Id == 4))
+				.ToArray()
+				.OrderBy(t => t.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(4);
+
+			result[0].ShouldBeOfType<SubWithDefaultChild1>().Child1Field.ShouldBe(11);
+			result[1].ShouldBeOfType<SubWithDefaultChild1>().Id.ShouldBe(2);
+			result[2].ShouldBeOfType<SubWithDefaultGrandchild11>().Grandchild11Field.ShouldBe(13);
+			result[3].ShouldBeOfType<SubWithDefaultGrandchild12>().Grandchild12Field.ShouldBe(14);
+		}
+
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
+		public void LoadWithOnDefaultType([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var result = db
+				.GetTable<DefaultSiblingBase>()
+				.LoadWith(t => ((DefaultSiblingChild2)t).Row)
+				.OrderBy(t => t.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(6);
+			result[0].ShouldBeOfType<DefaultSiblingChild1>();
+
+			result[1].ShouldBeOfType<DefaultSiblingChild2>().Row.ShouldNotBeNull().Id.ShouldBe(2);
+
+			foreach (var item in result.Skip(2))
+				item.ShouldBeOfType<DefaultSiblingChild2>();
+		}
+
+		[Test]
+		public void DefaultTypeConstructorSharesParameterName([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var result = db
+				.GetTable<ConstructorSiblingBase>()
+				.OrderBy(t => t.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(6);
+
+			result[0].ShouldBeOfType<ConstructorSiblingChild1>().Value.ShouldBe(11);
+			result[1].ShouldBeOfType<ConstructorSiblingChild2>().Value.ShouldBe(12);
+			result[4].ShouldBeOfType<ConstructorSiblingChild2>().Value.ShouldBe(25);
+		}
+
+		[Test]
+		public void DefaultTypeHidesMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var result = db
+				.GetTable<HiddenMemberBase>()
+				.OrderBy(t => t.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(6);
+
+			result[0].ShouldBeOfType<HiddenMemberChild1>();
+			result[1].ShouldBeOfType<HiddenMemberChild2>().Value.ShouldBe(12);
+			result[4].ShouldBeOfType<HiddenMemberChild2>().Value.ShouldBe(25);
+		}
+
+		// one database is enough: the text is raw SQL, and other databases need the names quoted
+		[Test]
+		public void RawSqlDefaultTypeMapsMemberToOwnColumn([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var result = db
+				.Query<OwnColumnBase>("SELECT * FROM InheritanceFilter ORDER BY Id")
+				.ToArray();
+
+			result.Length.ShouldBe(6);
+
+			result[0].ShouldBeOfType<OwnColumnChild1>().Value.ShouldBe(11);
+			result[1].ShouldBeOfType<OwnColumnChild2>().Value.ShouldBe(12);
+			result[4].ShouldBeOfType<OwnColumnChild2>().Value.ShouldBe(25);
 		}
 
 		// One cause, about twenty wordings: the discriminator column is never written, and every server rejects
@@ -1692,8 +1868,6 @@ namespace Tests.Linq
 			result.Child1Field.ShouldBe(99);
 		}
 
-		[ActiveIssue(5838, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Inheritance mapping is not defined for discriminator value '70'",
-			Details = "InsertWithOutput over the inheritance root reads the primary key as the discriminator; measured on DuckDB, PostgreSQL 18, SQLite and SQL Server 2022.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5838")]
 		public void InsertWithOutputOverInheritanceRoot([IncludeDataSources(true, FeatureUpdateOutput)] string context)
 		{
@@ -1707,6 +1881,119 @@ namespace Tests.Linq
 
 			output.ShouldBeOfType<Child2>();
 			output.Id.ShouldBe(70);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5838")]
+		public void OutputOverInheritanceTables([IncludeDataSources(true, FeatureUpdateOutput)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			// the key is a discriminator too: reading it in place of Code gives another type after the update
+			var inserted = db
+				.GetTable<Child2>()
+				.InsertWithOutput(() => new Child2 { Id = 2, Code = 2, Child2Field = 12 });
+
+			inserted.Id.ShouldBe(2);
+			inserted.Child2Field.ShouldBe(12);
+
+			var updated = db
+				.GetTable<BaseClass>()
+				.Where(t => t.Id == 2)
+				.Set(t => t.Code, 1)
+				.UpdateWithOutput((d, i) => i)
+				.ToArray();
+
+			updated.Length.ShouldBe(1);
+			updated[0].ShouldBeOfType<Child1>();
+			updated[0].Id.ShouldBe(2);
+
+			var deleted = db
+				.GetTable<BaseClass>()
+				.Where(t => t.Id == 2)
+				.DeleteWithOutput()
+				.ToArray();
+
+			deleted.Length.ShouldBe(1);
+			deleted[0].ShouldBeOfType<Child1>();
+			deleted[0].Id.ShouldBe(2);
+		}
+
+		[Test]
+		public void OutputWithDefaultDiscriminator([IncludeDataSources(true, FeatureUpdateOutput)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var updated = db
+				.GetTable<SubWithDefaultBaseClass>()
+				.Where(t => t.Id == 3)
+				.Set(t => t.Code, 12)
+				.UpdateWithOutput((d, i) => i)
+				.ToArray();
+
+			updated.Length.ShouldBe(1);
+
+			var changed = updated[0].ShouldBeOfType<SubWithDefaultGrandchild12>();
+
+			changed.Id.ShouldBe(3);
+			changed.Child1Field.ShouldBe(23);
+			changed.Grandchild12Field.ShouldBe(0);
+
+			var deleted = db
+				.GetTable<SubWithDefaultBaseClass>()
+				.Where(t => t.Id == 2)
+				.DeleteWithOutput()
+				.ToArray();
+
+			deleted.Length.ShouldBe(1);
+			deleted[0].ShouldBeOfType<SubWithDefaultChild1>();
+			deleted[0].Id.ShouldBe(2);
+
+			deleted = db
+				.GetTable<SubWithDefaultBaseClass>()
+				.Where(t => t.Id == 4)
+				.DeleteWithOutput()
+				.ToArray();
+
+			deleted.Length.ShouldBe(1);
+
+			var grandchild = deleted[0].ShouldBeOfType<SubWithDefaultGrandchild12>();
+
+			grandchild.Child1Field.ShouldBe(24);
+			grandchild.Grandchild12Field.ShouldBe(14);
+		}
+
+		[Test]
+		public void OutputOverAbstractIntermediateType([IncludeDataSources(true, FeatureUpdateOutput)] string context)
+		{
+			MultiLevelVehicle[] data =
+			[
+				new MultiLevelBicycle { Id = 1, Kind = "B" },
+				new MultiLevelLorry   { Id = 2, Kind = "L", CargoCapacity = 5 },
+			];
+
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(data);
+
+			var updated = db
+				.GetTable<MultiLevelAutomobile>()
+				.Set(t => t.CargoCapacity, 6)
+				.UpdateWithOutput((d, i) => i)
+				.ToArray();
+
+			updated.Length.ShouldBe(1);
+			updated[0].ShouldBeOfType<MultiLevelLorry>();
+			updated[0].CargoCapacity.ShouldBe(6);
+
+			var deleted = db
+				.GetTable<MultiLevelAutomobile>()
+				.DeleteWithOutput()
+				.ToArray();
+
+			deleted.Length.ShouldBe(1);
+			deleted[0].ShouldBeOfType<MultiLevelLorry>();
+			deleted[0].CargoCapacity.ShouldBe(6);
 		}
 
 		[Test]

@@ -355,32 +355,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						if (OutputExpression == null || OutputContext == null || LastBuildInfo == null)
 							throw new InvalidOperationException();
 
-						var outputSelectQuery = OutputContext.SelectQuery;
-
 						IBuildContext selectContext = OutputContext is AnchorContext 
 							? new SelectContext(Parent, OutputExpression, false, OutputContext)
 							: new AnchorContext(Parent, new SelectContext(Parent, OutputExpression, false, OutputContext), SqlAnchor.AnchorKindEnum.Inserted);
 
 						var outputRef = new ContextRefExpression(path.Type, selectContext);
-						var sourceRef = SequenceHelper.CreateRef(QuerySequence);
 
-						var outputExpressions = new List<UpdateBuilder.SetExpressionEnvelope>();
-
-						var sqlExpr = Builder.BuildSqlExpression(selectContext, outputRef);
-						sqlExpr = SequenceHelper.CorrectSelectQuery(sqlExpr, outputSelectQuery);
-
-						if (sqlExpr is SqlPlaceholderExpression)
-							outputExpressions.Add(new UpdateBuilder.SetExpressionEnvelope(sqlExpr, sqlExpr, false));
-						else
-							UpdateBuilder.ParseSetter(Builder, outputRef, sourceRef, sqlExpr, outputExpressions);
-
-						var setItems = new List<SqlSetExpression>();
-						UpdateBuilder.InitializeSetExpressions(Builder, selectContext, selectContext, outputExpressions, setItems, false);
-
-						InsertStatement.Output!.OutputColumns = setItems.Select(c => c.Expression!).ToList();
-
-						return sqlExpr;
-
+						return Builder.BuildOutputProjection(selectContext, outputRef, InsertStatement.Output!);
 					}
 
 					return Expression.Default(path.Type);
