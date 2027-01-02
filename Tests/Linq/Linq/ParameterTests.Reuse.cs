@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Text.RegularExpressions;
 
 using LinqToDB;
@@ -42,6 +43,15 @@ namespace Tests.Linq
 			{
 				return new List<int> { Value++ };
 			}
+		}
+
+		sealed class ReuseFilter
+		{
+			public int Value;
+
+			public Expression<Func<ParameterDeduplication, bool>> ById   => t => t.Id   == Value;
+			public Expression<Func<ParameterDeduplication, bool>> ByInt1 => t => t.Int1 == Value;
+			public Expression<Func<ParameterDeduplication, bool>> ByInt2 => t => t.Int2 == Value;
 		}
 
 		#region A repeated expression is shared only when both occurrences produce the same value
@@ -486,5 +496,102 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		// Query-cache behaviour, independent of the provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6696"), QueryCacheTest]
+		public void ParameterReuse_ThreeFilters_SameName_CachedQueryWithDifferentValues([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ParameterDeduplication { Id = 1, Int1 = 2, Int2 = 2, IntN1 = 2 },
+				new ParameterDeduplication { Id = 2, Int1 = 2, Int2 = 2, IntN1 = 3 },
+			});
+
+			// The first query merges the three equal values into one parameter, the second one reuses
+			// the cached query and must notice that the third value differs.
+			var first = Query(2, 2, 2)
+				.Select(t => t.Id)
+				.ToArray();
+
+			var second = Query(2, 2, 3)
+				.Select(t => t.Id)
+				.ToArray();
+
+			first.ShouldBe([1]);
+			second.ShouldBe([2]);
+
+			IQueryable<ParameterDeduplication> Query(int x, int y, int z)
+			{
+				return ByIntN1(ByInt2(ByInt1(table, x), y), z);
+			}
+		}
+
+		// Query-cache behaviour, independent of the provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6696"), QueryCacheTest]
+		public void ParameterReuse_OneFilterObject_CachedQueryWithDifferentObjects([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ParameterDeduplication { Id = 2, Int1 = 2, Int2 = 2 },
+				new ParameterDeduplication { Id = 3, Int1 = 2, Int2 = 2 },
+			});
+
+			var two   = new ReuseFilter { Value = 2 };
+			var three = new ReuseFilter { Value = 3 };
+
+			// Three predicates of one object read the same member of the same instance, so they are
+			// structurally equal and merge without the by-name lookup. The second query reads the third
+			// value from another object.
+			var first = Query(two, two, two)
+				.Select(t => t.Id)
+				.ToArray();
+
+			var second = Query(two, two, three)
+				.Select(t => t.Id)
+				.ToArray();
+
+			first.ShouldBe([2]);
+			second.ShouldBe([3]);
+
+			IQueryable<ParameterDeduplication> Query(ReuseFilter x, ReuseFilter y, ReuseFilter z)
+			{
+				return table
+					.Where(x.ByInt1)
+					.Where(y.ByInt2)
+					.Where(z.ById);
+			}
+		}
+
+		// Query-cache behaviour, independent of the provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6696"), QueryCacheTest]
+		public void ParameterReuse_FourFilters_SameName_CachedDeleteWithDifferentValues([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ParameterDeduplication { Id = 1, Int1 = 2, Int2 = 2, IntN1 = 2, IntN2 = 2 },
+				new ParameterDeduplication { Id = 2, Int1 = 2, Int2 = 2, IntN1 = 2, IntN2 = 3 },
+				new ParameterDeduplication { Id = 3, Int1 = 2, Int2 = 2, IntN1 = 2, IntN2 = 4 },
+			});
+
+			var first  = Delete(2, 2, 2, 2);
+			var second = Delete(2, 2, 2, 3);
+
+			var left = table
+				.Select(t => t.Id)
+				.ToArray();
+
+			first.ShouldBe(1);
+			second.ShouldBe(1);
+			left.ShouldBe([3]);
+
+			int Delete(int a, int b, int c, int d)
+			{
+				return ByIntN2(ByIntN1(ByInt2(ByInt1(table, a), b), c), d)
+					.Delete();
+			}
+		}
 	}
 }

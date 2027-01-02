@@ -33,10 +33,10 @@ namespace LinqToDB.Internal.Linq
 		public Dictionary<int, Dictionary<Expression, Expression>> AccessorsMapping         { get; } = new();
 		public HashSet<Expression>                                 NonComparableExpressions { get; } = [];
 
-		List<(object? value, Expression accessor)>?                     _byValueCompare;
-		List<(SqlValue value, Expression accessor)>?                    _bySqlValueCompare;
-		Dictionary<int, (Expression main, Expression other)>?           _duplicateParametersCheck;
-		Dictionary<int, (Expression param, ParameterCacheEntry entry)>? _parameterEntries;
+		List<(object? value, Expression accessor)>?                                           _byValueCompare;
+		List<(SqlValue value, Expression accessor)>?                                          _bySqlValueCompare;
+		Dictionary<(int parameterId, Expression other), (Expression main, Expression other)>? _duplicateParametersCheck;
+		Dictionary<int, (Expression param, ParameterCacheEntry entry)>?                       _parameterEntries;
 
 		List<SqlParameter>? _nonQueryParameters;
 
@@ -145,10 +145,14 @@ namespace LinqToDB.Internal.Linq
 		public void RegisterDuplicateCheck(int parameterId, Expression mainParam, Expression otherParam)
 		{
 			_duplicateParametersCheck ??= new();
-			if (_duplicateParametersCheck.ContainsKey(parameterId))
+
+			// Keep one check per merged value: with three or more values merged into one parameter,
+			// keying by parameter id alone would skip the comparison for all but the first of them.
+			var key = (parameterId, otherParam);
+			if (_duplicateParametersCheck.ContainsKey(key))
 				return;
 
-			_duplicateParametersCheck.Add(parameterId, (mainParam, otherParam));
+			_duplicateParametersCheck.Add(key, (mainParam, otherParam));
 		}
 
 		public void RegisterParameterEntry(Expression paramExpr, ParameterCacheEntry entry)
