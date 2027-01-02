@@ -44,6 +44,12 @@ namespace LinqToDB.Internal.SqlProvider
 		// DeferPredicateReduce as it was before Visit reset it for the element being visited; read by VisitReplacement.
 		bool _enclosingDeferPredicateReduce;
 
+		// Set for the direct children of a clause that acts on a row only when its condition is TRUE.
+		bool _isFilterChild;
+
+		// Predicates kept beside their opposite by IsUnknownLost. For every row an AND of both is UNKNOWN or FALSE, an OR UNKNOWN or TRUE.
+		Dictionary<ISqlPredicate, ISqlPredicate>? _keptOpposites;
+
 		protected DataOptions       DataOptions       { get; private set; } = default!;
 		protected EvaluationContext EvaluationContext { get; private set; } = default!;
 		protected MappingSchema     MappingSchema     { get; private set; } = default!;
@@ -105,6 +111,8 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = default;
 			DeferPredicateReduce           = default;
 			_enclosingDeferPredicateReduce = default;
+			_isFilterChild                 = default;
+			_keptOpposites                 = default;
 			_reducePredicates              = default;
 			EvaluationContext              = default!;
 			NullabilityContext             = default!;
@@ -127,8 +135,17 @@ namespace LinqToDB.Internal.SqlProvider
 			var saveIsInsidePredicate    = IsInsidePredicate;
 			var saveDeferPredicateReduce = DeferPredicateReduce;
 			var saveEnclosingDefer       = _enclosingDeferPredicateReduce;
+			var saveIsFilterChild        = _isFilterChild;
 
 			_enclosingDeferPredicateReduce = saveDeferPredicateReduce;
+			_isFilterChild                 = element
+				is SqlWhereClause
+				or SqlHavingClause
+				or SqlJoinedTable
+				or SqlMergeStatement
+				or SqlMergeOperationClause
+				or SqlInsertOrUpdateStatement
+				or SqlConditionalInsertClause;
 
 			if (element is not SqlNullabilityExpression and not ISqlPredicate)
 			{
@@ -141,8 +158,9 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = saveIsInsidePredicate;
 			DeferPredicateReduce           = saveDeferPredicateReduce;
 			_enclosingDeferPredicateReduce = saveEnclosingDefer;
+			_isFilterChild                 = saveIsFilterChild;
 
-			return newElement;
+			return _isFilterChild && newElement is SqlSearchCondition condition ? FoldOppositesInFilter(condition) : newElement;
 		}
 
 		/// <summary>
@@ -201,6 +219,21 @@ namespace LinqToDB.Internal.SqlProvider
 			var newElement = base.VisitSqlJoinedTable(element);
 
 			NullabilityContext = saveNullabilityContext;
+
+			return newElement;
+		}
+
+		protected internal override IQueryElement VisitSqlExtendedFunction(SqlExtendedFunction element)
+		{
+			var newElement = base.VisitSqlExtendedFunction(element);
+
+			if (newElement is SqlExtendedFunction { Filter: { } filter } function)
+			{
+				var folded = FoldOppositesInFilter(filter);
+
+				if (!ReferenceEquals(folded, filter))
+					return NotifyReplaced(function.WithFilter(folded), element);
+			}
 
 			return newElement;
 		}
@@ -324,6 +357,12 @@ namespace LinqToDB.Internal.SqlProvider
 			return (ISqlExpression?)Visit(expression);
 		}
 
+		// A CASE / IIF branch is taken only when its condition is TRUE.
+		ISqlPredicate VisitBranchCondition(ISqlPredicate condition)
+		{
+			return FoldOppositesInFilter((ISqlPredicate)Visit(condition));
+		}
+
 		// QueryElementVisitor's child visit, with the result children routed through VisitConditionalResult.
 		IQueryElement VisitConditionChildren(SqlConditionExpression element)
 		{
@@ -340,7 +379,7 @@ namespace LinqToDB.Internal.SqlProvider
 				case VisitMode.Modify:
 				{
 					element.Modify(
-						(ISqlPredicate)Visit(element.Condition),
+						VisitBranchCondition(element.Condition),
 						VisitConditionalResult(element.TrueValue)!,
 						VisitConditionalResult(element.FalseValue)!
 					);
@@ -349,7 +388,7 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 				case VisitMode.Transform:
 				{
-					var predicate  = (ISqlPredicate)Visit(element.Condition);
+					var predicate  = VisitBranchCondition(element.Condition);
 					var trueValue  = VisitConditionalResult(element.TrueValue)!;
 					var falseValue = VisitConditionalResult(element.FalseValue)!;
 
@@ -372,7 +411,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected override SqlCaseExpression.CaseItem VisitCaseItem(SqlCaseExpression.CaseItem element)
 		{
-			var newElement = element.Update((ISqlPredicate)Visit(element.Condition), VisitConditionalResult(element.ResultExpression)!);
+			var newElement = element.Update(VisitBranchCondition(element.Condition), VisitConditionalResult(element.ResultExpression)!);
 
 			if (TryEvaluate(newElement.Condition, out var result) && result is bool boolValue)
 			{
@@ -924,8 +963,9 @@ namespace LinqToDB.Internal.SqlProvider
 							if (visitedPredicates.Contains(predicate2))
 								continue;
 
-							if (SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate1, predicate2, element.IsOr, out var mergedPredicate) ||
-								SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate2, predicate1, element.IsOr, out mergedPredicate))
+							if (   (  SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate1, predicate2, element.IsOr, out var mergedPredicate)
+								   || SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate2, predicate1, element.IsOr, out mergedPredicate))
+								&& !IsUnknownLost(element, predicate1, predicate2, mergedPredicate))
 							{
 								var predicatesList = element.Predicates;
 
@@ -983,6 +1023,174 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			return element;
+		}
+
+		/// <summary>
+		/// Folds the pairs that <see cref="IsUnknownLost"/> keeps in a condition that acts only when it is TRUE: the condition of
+		/// a clause, of a <c>CASE</c> branch or of an aggregate's <c>FILTER</c>.
+		/// </summary>
+		ISqlPredicate FoldOppositesInFilter(ISqlPredicate condition)
+		{
+			return _keptOpposites == null
+				? condition
+				: FoldOppositesInFilter(condition, _keptOpposites, isNegated: false) ?? SqlPredicate.False;
+		}
+
+		SqlSearchCondition FoldOppositesInFilter(SqlSearchCondition condition)
+		{
+			var folded = FoldOppositesInFilter((ISqlPredicate)condition);
+
+			return folded as SqlSearchCondition ?? new SqlSearchCondition(false, canBeUnknown: null, folded);
+		}
+
+		/// <summary>
+		/// UNKNOWN acts as FALSE does, also through the AND and OR conditions above the pair, so <c>P AND NOT P</c> is FALSE. A
+		/// NOT swaps the sides: below an odd number of them UNKNOWN acts as TRUE does, so <c>P OR NOT P</c> is TRUE.
+		/// </summary>
+		/// <returns>
+		/// The condition itself, a changed copy, or <see langword="null"/> when all of it is FALSE, or TRUE below an odd number of NOTs.
+		/// A copy, because the same instance can be used elsewhere below another number of NOTs, where the constant would select the row.
+		/// </returns>
+		ISqlPredicate? FoldOppositesInFilter(ISqlPredicate predicate, Dictionary<ISqlPredicate, ISqlPredicate> opposites, bool isNegated)
+		{
+			if (predicate is SqlPredicate.Not notPredicate)
+			{
+				var operand = FoldOppositesInFilter(notPredicate.Predicate, opposites, !isNegated);
+
+				if (operand == null)
+					return null;
+
+				if (ReferenceEquals(operand, notPredicate.Predicate))
+					return predicate;
+
+				return operand is SqlPredicate.ExprExpr { Operator: not SqlPredicate.Operator.Overlaps } && operand.CanInvert(NullabilityContext)
+					? operand.Invert(NullabilityContext)
+					: new SqlPredicate.Not(operand);
+			}
+
+			if (predicate is not SqlSearchCondition condition)
+				return predicate;
+
+			// FALSE decides an AND and TRUE an OR, the other condition ignores it
+			var isDecided = condition.IsOr == isNegated;
+
+			if (isDecided && condition.Predicates.Exists(HasOpposite))
+				return null;
+
+			List<ISqlPredicate>? newPredicates = null;
+
+			for (var i = 0; i < condition.Predicates.Count; i++)
+			{
+				var folded = FoldOppositesInFilter(condition.Predicates[i], opposites, isNegated);
+
+				if (folded == null && isDecided)
+					return null;
+
+				if (newPredicates == null && !ReferenceEquals(folded, condition.Predicates[i]))
+					newPredicates = condition.Predicates.GetRange(0, i);
+
+				if (folded != null)
+					newPredicates?.Add(folded);
+			}
+
+			return newPredicates switch
+			{
+				null         => condition,
+				[]           => null,
+				[var single] => single,
+				_            => new SqlSearchCondition(condition.IsOr, canBeUnknown: condition.CanReturnUnknown, newPredicates),
+			};
+
+			bool HasOpposite(ISqlPredicate item)
+			{
+				return opposites.TryGetValue(item, out var opposite) && condition.Predicates.Exists(p => ReferenceEquals(p, opposite));
+			}
+		}
+
+		/// <summary>
+		/// <c>P OR NOT P</c> and <c>P AND NOT P</c> are UNKNOWN, not a constant, for a NULL operand. TRUE selects such a row, and
+		/// so does FALSE once a NOT is applied, also one added later when a selected condition moves into an outer filter.
+		/// LikeClr compares by C# rules, which have no UNKNOWN.
+		/// </summary>
+		bool IsUnknownLost(SqlSearchCondition condition, ISqlPredicate predicate1, ISqlPredicate predicate2, ISqlPredicate? merged)
+		{
+			if (DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr)
+				return false;
+
+			if (condition.IsOr ? merged is not SqlPredicate.TruePredicate : merged is not SqlPredicate.FalsePredicate)
+				return false;
+
+			var nullability = ApplyNullChecks(NullabilityContext.WithUnknownConditions(IsUnknownForNull), condition);
+
+			if (!IsUnknownForNull(nullability, predicate1) && !IsUnknownForNull(nullability, predicate2))
+				return false;
+
+			(_keptOpposites ??= new(ObjectReferenceEqualityComparer<ISqlPredicate>.Default))[predicate1] = predicate2;
+
+			return true;
+
+			// ISqlPredicate.CanBeUnknown trusts UnknownAsValue, but outside LikeClr a comparison with a nullable column ignores it
+			static bool IsUnknownForNull(NullabilityContext nullability, ISqlPredicate predicate)
+			{
+				return predicate switch
+				{
+					SqlPredicate.ExprExpr exprExpr =>
+						(!exprExpr.NotNullableExpr1 && IsNullOperand(nullability, exprExpr.Expr1))
+						|| (!exprExpr.NotNullableExpr2 && IsNullOperand(nullability, exprExpr.Expr2)),
+
+					SqlPredicate.Not notPredicate => IsUnknownForNull(nullability, notPredicate.Predicate),
+
+					SqlSearchCondition { CanReturnUnknown: null } search => HasUnknownForNull(nullability, search),
+
+					SqlPredicate.IsNull or SqlPredicate.IsDistinct => false,
+
+					SqlPredicate.Between between =>
+						IsNullOperand(nullability, between.Expr1)
+						|| IsNullOperand(nullability, between.Expr2)
+						|| IsNullOperand(nullability, between.Expr3),
+
+					SqlPredicate.InList inList =>
+						IsNullOperand(nullability, inList.Expr1) || inList.Values.Exists(v => IsNullOperand(nullability, v)),
+
+					SqlPredicate.InSubQuery inSubQuery =>
+						IsNullOperand(nullability, inSubQuery.Expr1) || inSubQuery.SubQuery.CanBeNullable(nullability),
+
+					SqlPredicate.IsTrue isTrue => IsNullOperand(nullability, isTrue.Expr1),
+
+					SqlPredicate.Expr { ElementType: QueryElementType.ExprPredicate } expr => IsNullOperand(nullability, expr.Expr1),
+
+					_ => predicate.CanBeUnknown(nullability, true),
+				};
+			}
+
+			// one NULL value is enough to make a row comparison UNKNOWN, while a row itself is NULL only when all its values are
+			static bool IsNullOperand(NullabilityContext nullability, ISqlExpression operand)
+			{
+				return operand is SqlRowExpression row
+					? Array.Exists(row.Values, v => IsNullOperand(nullability, v))
+					: operand.CanBeNullable(nullability);
+			}
+
+			static bool HasUnknownForNull(NullabilityContext nullability, SqlSearchCondition search)
+			{
+				nullability = ApplyNullChecks(nullability, search);
+
+				return search.Predicates.Exists(p => IsUnknownForNull(nullability, p));
+			}
+
+			// x IS NULL OR ..., x IS NOT NULL AND ...: the null check alone decides the result for a NULL x
+			static NullabilityContext ApplyNullChecks(NullabilityContext nullability, SqlSearchCondition search)
+			{
+				Dictionary<ISqlExpression, bool>? notNull = null;
+
+				foreach (var predicate in search.Predicates)
+				{
+					if (predicate is SqlPredicate.IsNull isNull && isNull.IsNot != search.IsOr)
+						(notNull ??= new(ISqlExpressionEqualityComparer.Instance))[isNull.Expr1] = false;
+				}
+
+				return notNull == null ? nullability : new NullabilityContext(nullability, notNull);
+			}
 		}
 
 		public IQueryElement OptimizeSimilarForSinglePredicate(SqlSearchCondition element)

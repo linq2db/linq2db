@@ -590,7 +590,7 @@ namespace LinqToDB.Internal.SqlQuery
 
 			public override ISqlPredicate Invert(NullabilityContext nullability)
 			{
-				return new Like(Expr1, !IsNot, Expr2, Escape);
+				return new Like(Expr1, !IsNot, Expr2, Escape, FunctionName);
 			}
 
 			public override bool CanBeUnknown(NullabilityContext nullability, bool withoutUnknownErased)

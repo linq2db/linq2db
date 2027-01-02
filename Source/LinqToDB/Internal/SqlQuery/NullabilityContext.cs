@@ -36,11 +36,12 @@ namespace LinqToDB.Internal.SqlQuery
 		{
 		}
 
-		NullabilityContext(SelectQuery[] queries, NullabilityCache? nullabilityCache, ISqlTableSource? joinSource, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo)
+		NullabilityContext(SelectQuery[] queries, NullabilityCache? nullabilityCache, ISqlTableSource? joinSource, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo, Func<NullabilityContext, SqlSearchCondition, bool>? isUnknown = null)
 		{
 			Queries             = queries;
 			_nullabilityCache   = nullabilityCache;
 			_transformationInfo = transformationInfo;
+			_isUnknown          = isUnknown;
 			JoinSource          = joinSource;
 		}
 
@@ -49,7 +50,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (ReferenceEquals(transformationInfo, _transformationInfo))
 				return this;
 
-			return new NullabilityContext(Queries, _nullabilityCache, JoinSource, transformationInfo);
+			return new NullabilityContext(Queries, _nullabilityCache, JoinSource, transformationInfo, _isUnknown);
 		}
 
 		public NullabilityContext WithJoinSource(ISqlTableSource? joinSource)
@@ -57,7 +58,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (ReferenceEquals(JoinSource, joinSource))
 				return this;
 
-			return new NullabilityContext(Queries, _nullabilityCache, joinSource, _transformationInfo);
+			return new NullabilityContext(Queries, _nullabilityCache, joinSource, _transformationInfo, _isUnknown);
 		}
 
 		public NullabilityContext WithQuery(SelectQuery inQuery)
@@ -65,14 +66,42 @@ namespace LinqToDB.Internal.SqlQuery
 			if (Queries.Contains(inQuery))
 				return this;
 
-			return new NullabilityContext([..Queries, inQuery], _nullabilityCache, JoinSource, _transformationInfo);
+			return new NullabilityContext([..Queries, inQuery], _nullabilityCache, JoinSource, _transformationInfo, _isUnknown);
 		}
 
 		public NullabilityContext(NullabilityContext parentContext, Dictionary<ISqlExpression, bool> nullabilityOverrides)
 		{
 			_parentContext        = parentContext;
 			_nullabilityOverrides = nullabilityOverrides;
+			_isUnknown            = parentContext._isUnknown;
 			Queries               = parentContext.Queries;
+		}
+
+		/// <summary>
+		/// Creates a context where a condition used as a value is nullable when <paramref name="isUnknown"/> says so.
+		/// Without it such a condition is never nullable, and neither is a column or an expression that returns it.
+		/// </summary>
+		internal NullabilityContext WithUnknownConditions(Func<NullabilityContext, SqlSearchCondition, bool> isUnknown)
+		{
+			return _parentContext != null
+				? new NullabilityContext(_parentContext.WithUnknownConditions(isUnknown), _nullabilityOverrides!)
+				: new NullabilityContext(Queries, _nullabilityCache, JoinSource, _transformationInfo, isUnknown);
+		}
+
+		internal bool IsUnknown(SqlSearchCondition condition)
+		{
+			if (_isUnknown == null || _knownConditions?.Contains(condition) == true)
+				return false;
+
+			if (_isUnknown(this, condition))
+				return true;
+
+			// Selected conditions that read each other more than once would be walked again on every read. An answer given inside
+			// a set operator can come from the cycle guard, so it isn't kept.
+			if (_visitedColumns?.Keys.Any(static c => c.Parent?.HasSetOperators == true) != true)
+				(_knownConditions ??= new(Utils.ObjectReferenceEqualityComparer<SqlSearchCondition>.Default)).Add(condition);
+
+			return false;
 		}
 
 		/// <summary>
@@ -90,6 +119,10 @@ namespace LinqToDB.Internal.SqlQuery
 
 		NullabilityCache?                                    _nullabilityCache;
 		readonly SqlQueryVisitor.IVisitorTransformationInfo? _transformationInfo;
+
+		// null: a condition used as a value is not nullable
+		readonly Func<NullabilityContext, SqlSearchCondition, bool>? _isUnknown;
+		HashSet<SqlSearchCondition>?                                 _knownConditions;
 
 		public bool? CanBeNullSource(ISqlTableSource source)
 		{
