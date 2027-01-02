@@ -74,6 +74,8 @@ namespace LinqToDB.Internal.DataProvider
 		public int LastRowStringIndex;
 		public int LastRowParameterIndex;
 
+		private bool _hasSentText;
+
 		private static readonly Func<DataOptions, DbDataType, object?, bool> _defaultConvertToParameter = (o, _, _) => o.BulkCopyOptions.UseParameters;
 
 		public bool SuppressCloseAfterUse { get; set; }
@@ -147,7 +149,29 @@ namespace LinqToDB.Internal.DataProvider
 			StringBuilder.Append(')');
 		}
 
-		public bool Execute()
+		public bool Execute() => ExecuteCore(keepText: false);
+
+		/// <summary>
+		/// Same as <see cref="Execute"/>, but leaves the sent text in <see cref="StringBuilder"/>, because cutting a long
+		/// builder allocates an array of its whole capacity. The caller must call <see cref="RemoveSentText"/> before it adds
+		/// the next row.
+		/// </summary>
+		internal bool ExecuteBatch() => ExecuteCore(keepText: true);
+
+		/// <summary>
+		/// Cuts <see cref="StringBuilder"/> back to the header if <see cref="ExecuteBatch"/> or <see cref="ExecuteBatchAsync"/>
+		/// left the text of a sent batch in it.
+		/// </summary>
+		internal void RemoveSentText()
+		{
+			if (_hasSentText)
+			{
+				_hasSentText         = false;
+				StringBuilder.Length = HeaderSize;
+			}
+		}
+
+		private bool ExecuteCore(bool keepText)
 		{
 			var commandSql = StringBuilder.AppendLine().ToString();
 			var parameters = Parameters.ToArray();
@@ -167,7 +191,10 @@ namespace LinqToDB.Internal.DataProvider
 			CurrentCount          = 0;
 			LastRowParameterIndex = 0;
 			LastRowStringIndex    = HeaderSize;
-			StringBuilder.Length  = HeaderSize;
+			_hasSentText          = true;
+
+			if (!keepText)
+				RemoveSentText();
 
 			return true;
 		}
@@ -197,7 +224,14 @@ namespace LinqToDB.Internal.DataProvider
 			return true;
 		}
 
-		public async Task<bool> ExecuteAsync(CancellationToken cancellationToken)
+		public Task<bool> ExecuteAsync(CancellationToken cancellationToken) => ExecuteCoreAsync(keepText: false, cancellationToken);
+
+		/// <summary>
+		/// Same as <see cref="ExecuteAsync"/>, but leaves the sent text in <see cref="StringBuilder"/>, see <see cref="ExecuteBatch"/>.
+		/// </summary>
+		internal Task<bool> ExecuteBatchAsync(CancellationToken cancellationToken) => ExecuteCoreAsync(keepText: true, cancellationToken);
+
+		private async Task<bool> ExecuteCoreAsync(bool keepText, CancellationToken cancellationToken)
 		{
 			await DataConnection.ExecuteAsync(StringBuilder.AppendLine().ToString(), cancellationToken, Parameters.ToArray())
 				.ConfigureAwait(false);
@@ -216,7 +250,10 @@ namespace LinqToDB.Internal.DataProvider
 			CurrentCount          = 0;
 			LastRowParameterIndex = 0;
 			LastRowStringIndex    = HeaderSize;
-			StringBuilder.Length  = HeaderSize;
+			_hasSentText          = true;
+
+			if (!keepText)
+				RemoveSentText();
 
 			return true;
 		}
