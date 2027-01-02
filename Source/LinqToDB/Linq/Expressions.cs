@@ -225,6 +225,9 @@ namespace LinqToDB.Linq
 
 		#region IGenericInfoProvider
 
+		// Query.ClearCaches does not clear the instantiation lists: each instantiation has configured the mapping through
+		// IGenericInfoProvider.SetInfo, and that configuration keeps the type arguments whatever the list holds. Clearing the
+		// list would only make the provider configure the same types again.
 		static readonly Dictionary<Type,List<Type[]>> _genericConvertProviders = new Dictionary<Type,List<Type[]>>();
 
 		static bool InitGenericConvertProvider(Type[] types, MappingSchema mappingSchema)

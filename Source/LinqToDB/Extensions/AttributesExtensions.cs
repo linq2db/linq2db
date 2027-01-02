@@ -6,6 +6,8 @@ using System.Reflection;
 
 using JetBrains.Annotations;
 
+using LinqToDB.Internal.Common;
+
 namespace LinqToDB.Extensions
 {
 	/*
@@ -19,8 +21,8 @@ namespace LinqToDB.Extensions
 	[PublicAPI]
 	public static class AttributesExtensions
 	{
-		static readonly ConcurrentDictionary<ICustomAttributeProvider, Attribute[]> _inheritAttributes   = new ();
-		static readonly ConcurrentDictionary<ICustomAttributeProvider, Attribute[]> _noInheritAttributes = new ();
+		static readonly ReflectionCache<ICustomAttributeProvider, Attribute[]> _inheritAttributes   = new ();
+		static readonly ReflectionCache<ICustomAttributeProvider, Attribute[]> _noInheritAttributes = new ();
 
 		static T[] GetAttributesInternal<T>(ICustomAttributeProvider source, bool inherit)
 			where T : Attribute
@@ -81,13 +83,13 @@ namespace LinqToDB.Extensions
 		static class InheritAttributeCache<T>
 			where T: Attribute
 		{
-			public static readonly ConcurrentDictionary<ICustomAttributeProvider, T[]> Cache = new();
+			public static readonly ReflectionCache<ICustomAttributeProvider, T[]> Cache = new();
 		}
 
 		static class NoInheritAttributeCache<T>
 			where T : Attribute
 		{
-			public static readonly ConcurrentDictionary<ICustomAttributeProvider, T[]> Cache = new();
+			public static readonly ReflectionCache<ICustomAttributeProvider, T[]> Cache = new();
 		}
 
 		/// <summary>

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
@@ -25,7 +26,7 @@ namespace LinqToDB.Metadata
 		         Type[]?                                  _registeredTypes;
 		readonly MappingAttributesCache                   _cache;
 		readonly string                                   _objectId;
-		readonly ConcurrentDictionary<Type, MemberInfo[]> _dynamicColumns = new();
+		readonly ReflectionCache<Type, MemberInfo[]>      _dynamicColumns = new();
 		readonly Lock                                     _syncRoot = new();
 
 		readonly IMetadataReader[]              _readers;

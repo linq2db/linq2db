@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 
 namespace LinqToDB.Internal.Async
@@ -26,9 +27,12 @@ namespace LinqToDB.Internal.Async
 		private static readonly Type[] _tokenParams            = [typeof(CancellationToken)];
 		private static readonly Type[] _beginTransactionParams = [typeof(IsolationLevel)   , typeof(CancellationToken)];
 
-		private static readonly ConcurrentDictionary<Type, Func<DbConnection, IAsyncDbConnection>> _connectionFactories = new ();
+		// The registered factories are kept apart from the built ones, so that clearing the caches drops only the built ones.
+		private static readonly ConcurrentDictionary<Type, Func<DbConnection, IAsyncDbConnection>> _registeredConnectionFactories = new ();
+		private static readonly ReflectionCache     <Type, Func<DbConnection, IAsyncDbConnection>> _connectionFactories           = new ();
 
-		private static readonly ConcurrentDictionary<Type, Func<DbTransaction, IAsyncDbTransaction>> _transactionFactories = new ();
+		private static readonly ConcurrentDictionary<Type, Func<DbTransaction, IAsyncDbTransaction>> _registeredTransactionFactories = new ();
+		private static readonly ReflectionCache     <Type, Func<DbTransaction, IAsyncDbTransaction>> _transactionFactories           = new ();
 
 #pragma warning disable CA2012 // ValueTask instances returned from method calls should be directly awaited...
 		private static readonly MethodInfo _transactionValueWrap = MemberHelper.MethodOf(() => WrapValue<DbTransaction>(default!)).GetGenericMethodDefinition();
@@ -42,7 +46,8 @@ namespace LinqToDB.Internal.Async
 		public static void RegisterConnectionFactory<TConnection>(Func<DbConnection, IAsyncDbConnection> factory)
 			where TConnection : DbConnection
 		{
-			_connectionFactories.AddOrUpdate(typeof(TConnection), factory, (t, old) => factory);
+			_registeredConnectionFactories[typeof(TConnection)] = factory;
+			_connectionFactories          [typeof(TConnection)] = factory;
 		}
 
 		/// <summary>
@@ -53,7 +58,8 @@ namespace LinqToDB.Internal.Async
 		public static void RegisterTransactionFactory<TTransaction>(Func<DbTransaction, IAsyncDbTransaction> factory)
 			where TTransaction : DbTransaction
 		{
-			_transactionFactories.AddOrUpdate(typeof(TTransaction), factory, (t, old) => factory);
+			_registeredTransactionFactories[typeof(TTransaction)] = factory;
+			_transactionFactories          [typeof(TTransaction)] = factory;
 		}
 
 		/// <summary>
@@ -69,7 +75,7 @@ namespace LinqToDB.Internal.Async
 			return connection switch
 			{
 				IAsyncDbConnection asyncConnection => asyncConnection,
-				_ => _connectionFactories.GetOrAdd(connection.GetType(), ConnectionFactory)(connection),
+				_ => _connectionFactories.GetOrAdd(connection.GetType(), static type => _registeredConnectionFactories.TryGetValue(type, out var factory) ? factory : ConnectionFactory(type))(connection),
 			};
 		}
 
@@ -96,7 +102,7 @@ namespace LinqToDB.Internal.Async
 			return transaction switch
 			{
 				IAsyncDbTransaction asyncTransaction => asyncTransaction,
-				_ => _transactionFactories.GetOrAdd(transaction.GetType(), TransactionFactory)(transaction),
+				_ => _transactionFactories.GetOrAdd(transaction.GetType(), static type => _registeredTransactionFactories.TryGetValue(type, out var factory) ? factory : TransactionFactory(type))(transaction),
 			};
 		}
 

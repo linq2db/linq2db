@@ -8,6 +8,7 @@ using System.Threading;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Conversion
@@ -97,6 +98,77 @@ namespace LinqToDB.Internal.Conversion
 
 		readonly Lock _sync = new();
 
+		// The computed conversions (built by Create, or compiled by a mapping schema), as opposed to the ones set from outside
+		// (Convert<TFrom,TTo>, mapping schema configuration), each with the entry it replaced. They share the dictionaries with
+		// the configured ones, so that a lookup costs the same.
+		readonly ConcurrentDictionary<(DbDataType From, DbDataType To, ConversionType ConversionType),(LambdaInfo Value, LambdaInfo? Replaced)> _computed = new ();
+
+		// Registered with Query.ClearCaches on the first computed conversion; the instance keeps it alive.
+		Action? _clearComputed;
+
+		/// <summary>
+		/// Sets a computed conversion: <see cref="ClearComputed"/> removes it again and puts back the entry it replaced.
+		/// </summary>
+		public void SetComputed(DbDataType from, DbDataType to, ConversionType conversionType, LambdaInfo expr)
+		{
+			lock (_sync)
+			{
+				var conversions = GetForSetExpressions(conversionType).GetOrAdd(from, static _ => new());
+
+				conversions.TryGetValue(to, out var replaced);
+
+				// A conversion computed over an earlier computed one replaces what that one replaced.
+				if (replaced != null && _computed.TryGetValue((from, to, conversionType), out var earlier) && ReferenceEquals(earlier.Value, replaced))
+					replaced = earlier.Replaced;
+
+				conversions[to] = expr;
+
+				_computed[(from, to, conversionType)] = (expr, replaced);
+
+				if (_clearComputed == null)
+				{
+					_clearComputed = ClearComputed;
+
+					Query.AddWeakCacheCleaner(_clearComputed);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Removes the computed conversions and puts back the entries they replaced. A conversion that was set from outside over a
+		/// computed one stays.
+		/// </summary>
+		public void ClearComputed()
+		{
+			lock (_sync)
+			{
+				foreach (var entry in _computed)
+				{
+					_computed.TryRemove(entry.Key, out _);
+
+					var (from, to, conversionType) = entry.Key;
+					var expressions = GetForSetExpressions(conversionType);
+
+					if (expressions.TryGetValue(from, out var conversions)
+						&& conversions.TryGetValue(to, out var current)
+						&& ReferenceEquals(current, entry.Value.Value))
+					{
+						if (entry.Value.Replaced != null)
+						{
+							conversions[to] = entry.Value.Replaced;
+						}
+						else
+						{
+							conversions.TryRemove(to, out _);
+
+							if (conversions.IsEmpty)
+								expressions.TryRemove(from, out _);
+						}
+					}
+				}
+			}
+		}
+
 		ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> GetForSetExpressions(ConversionType conversionType)
 		{
 			switch (conversionType)
@@ -124,9 +196,11 @@ namespace LinqToDB.Internal.Conversion
 			Set(GetForSetExpressions(conversionType), from, to, expr);
 		}
 
-		static void Set(ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> expressions, DbDataType from, DbDataType to, LambdaInfo expr)
+		void Set(ConcurrentDictionary<DbDataType,ConcurrentDictionary<DbDataType,LambdaInfo>> expressions, DbDataType from, DbDataType to, LambdaInfo expr)
 		{
-			(expressions.GetOrAdd(from, _ => new()))[to] = expr;
+			// Under the lock, so that ClearComputed never drops an inner dictionary that a conversion is being added to.
+			lock (_sync)
+				(expressions.GetOrAdd(from, _ => new()))[to] = expr;
 		}
 
 		public LambdaInfo? Get(DbDataType from, DbDataType to, ConversionType conversionType)
@@ -170,7 +244,7 @@ namespace LinqToDB.Internal.Conversion
 			var lm  = ex.CheckNullLambda.CompileExpression();
 			var ret = new LambdaInfo(ex.CheckNullLambda, ex.Lambda, lm, ex.IsSchemaSpecific);
 
-			Set(GetForSetExpressions(conversionType), from, to , ret);
+			SetComputed(from, to, conversionType, ret);
 
 			return ret;
 		}

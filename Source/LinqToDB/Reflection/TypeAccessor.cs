@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 
 using LinqToDB.Expressions;
@@ -116,7 +118,8 @@ namespace LinqToDB.Reflection
 
 		#region Static Members
 
-		static readonly ConcurrentDictionary<Type,TypeAccessor> _accessors = new();
+		// A lookup of TypeAccessor<T>.Instance by type. Clearing it only drops the lookup: the instance stays the same.
+		static readonly ReflectionCache<Type,TypeAccessor> _accessors = new();
 
 		public static TypeAccessor GetAccessor(Type type)
 		{
@@ -125,9 +128,20 @@ namespace LinqToDB.Reflection
 			if (_accessors.TryGetValue(type, out var accessor))
 				return accessor;
 
-			var accessorType = typeof(TypeAccessor<>).MakeGenericType(type);
+			var instance = typeof(TypeAccessor<>)
+				.MakeGenericType(type)
+				.GetProperty(nameof(TypeAccessor<>.Instance), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-			accessor = ActivatorExt.CreateInstance<TypeAccessor>(accessorType, true);
+			try
+			{
+				accessor = (TypeAccessor)instance.GetValue(null)!;
+			}
+			catch (TargetInvocationException ex) when (ex.InnerException != null)
+			{
+				// Throw what the constructor threw, as creating the accessor directly would.
+				ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+				throw;
+			}
 
 			_accessors[type] = accessor;
 
@@ -136,9 +150,7 @@ namespace LinqToDB.Reflection
 
 		public static TypeAccessor<T> GetAccessor<T>()
 		{
-			if (_accessors.TryGetValue(typeof(T), out var accessor))
-				return (TypeAccessor<T>)accessor;
-			return (TypeAccessor<T>)(_accessors[typeof(T)] = new TypeAccessor<T>());
+			return TypeAccessor<T>.Instance;
 		}
 
 		#endregion

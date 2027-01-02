@@ -10,6 +10,7 @@ using System.Reflection;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Expressions.ExpressionVisitors;
 using LinqToDB.Internal.Extensions;
@@ -774,7 +775,7 @@ namespace LinqToDB.Internal.Linq
 				: value;
 		}
 
-		static readonly ConcurrentDictionary<Type, bool> _customObjectsEqual = new();
+		static readonly ReflectionCache<Type, bool> _customObjectsEqual = new();
 
 		static bool HasCustomObjectsEqual(Type attributeType)
 		{

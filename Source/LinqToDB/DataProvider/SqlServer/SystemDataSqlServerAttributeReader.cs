@@ -56,7 +56,8 @@ namespace LinqToDB.DataProvider.SqlServer
 			"Microsoft.SqlServer.Server.SqlMethodAttribute, Microsoft.SqlServer.Server",
 			"Microsoft.SqlServer.Server.SqlUserDefinedTypeAttribute, Microsoft.SqlServer.Server");
 
-		readonly ConcurrentDictionary<(MemberInfo memberInfo,Type attributeType), MappingAttribute[]> _cache = new ();
+		readonly ReflectionCache<(MemberInfo memberInfo,Type attributeType), MappingAttribute[]> _cache = new ();
+
 		readonly Type   _sqlMethodAttribute;
 		readonly Type   _sqlUserDefinedTypeAttribute;
 		readonly string _objectId;

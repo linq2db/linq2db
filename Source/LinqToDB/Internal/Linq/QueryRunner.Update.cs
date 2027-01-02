@@ -20,9 +20,13 @@ namespace LinqToDB.Internal.Linq
 		{
 			public static class Cache
 			{
+				// Referenced from here only: Query holds it weakly, so that a cache closed over a type from a collectible assembly
+				// does not keep that assembly loaded.
+				static readonly Action _clearCache = ClearCache;
+
 				static Cache()
 				{
-					Linq.Query.CacheCleaners.Enqueue(ClearCache);
+					Linq.Query.AddWeakCacheCleaner(_clearCache);
 				}
 
 				public static void ClearCache()

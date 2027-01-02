@@ -90,7 +90,7 @@ namespace LinqToDB.Internal.Extensions
 			return type.GetMember(name, BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 		}
 
-		private static readonly ConcurrentDictionary<(Type, MemberInfo), MemberInfo?> _getMemberExCache = new();
+		private static readonly ReflectionCache<(Type, MemberInfo), MemberInfo?> _getMemberExCache = new();
 		/// <summary>
 		/// Returns <see cref="MemberInfo"/> of <paramref name="type"/> described by <paramref name="memberInfo"/>
 		/// It us useful when member's declared and reflected types are not the same.
@@ -636,7 +636,7 @@ namespace LinqToDB.Internal.Extensions
 			yield return member.DeclaringType!;
 		}
 
-		static readonly ConcurrentDictionary<(Type parent, Type child), bool> _isSameOrParentOf = new ();
+		static readonly ReflectionCache<(Type parent, Type child), bool> _isSameOrParentOf = new ();
 
 		/// <summary>
 		/// Determines whether the specified types are considered equal.
@@ -851,7 +851,7 @@ namespace LinqToDB.Internal.Extensions
 			return false;
 		}
 
-		static readonly ConcurrentDictionary<Type,Type?> _getItemTypeCache = new ();
+		static readonly ReflectionCache<Type,Type?> _getItemTypeCache = new ();
 
 		public static Type? GetItemType(this Type? type)
 		{
@@ -1213,7 +1213,7 @@ namespace LinqToDB.Internal.Extensions
 			return mi;
 		}
 
-		static readonly ConcurrentDictionary<MethodInfo, MethodInfo> _methodDefinitionCache = new ();
+		static readonly ReflectionCache<MethodInfo, MethodInfo> _methodDefinitionCache = new ();
 
 		internal static MethodInfo GetGenericMethodDefinitionCached(this MethodInfo method)
 		{
