@@ -8,6 +8,7 @@ using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Interceptors;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -523,6 +524,1490 @@ namespace Tests.Linq
 			Assert.That(q2.GetTableSource().Joins, Is.Empty);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnKeyAndNullableColumnKeepsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var joined =
+				from l in db.Person
+				join r in db.Person on new { l.ID, l.MiddleName } equals new { r.ID, r.MiddleName }
+				select new { l.ID, r.MiddleName };
+
+			AssertQuery(joined);
+
+			joined
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+
+			var filtered =
+				from l in db.Person
+				from r in db.Person.Where(r => r.ID == l.ID && r.MiddleName == l.MiddleName)
+				select new { l.ID, r.MiddleName };
+
+			AssertQuery(filtered);
+
+			filtered
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnNullableKeyMemberKeepsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Parent
+				join r in db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 })
+					on new { l.ParentID, l.Value1 } equals new { r.ParentID, r.Value1 }
+				select new { l.ParentID, r.Value1 };
+
+			var expected =
+				from p in Parent
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnNullableKeyWithSqlComparisonDropsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			// The comparison itself drops the NULL rows here, so the removed join has to leave a filter behind.
+			var query =
+				from l in db.Person
+				join r in db.Person.HasUniqueKey(p => p.MiddleName) on l.MiddleName equals r.MiddleName
+				select new { l.ID, r.MiddleName };
+
+			var expected =
+				from l in Person
+				join r in Person on l.MiddleName equals r.MiddleName
+				select new { l.ID, r.MiddleName };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnNullableKeyMemberWithNotNullCheckDropsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			// The null check is folded into the comparison before the join is removed.
+			var query =
+				from l in db.Parent
+				from r in db.Parent
+					.HasUniqueKey(p => new { p.ParentID, p.Value1 })
+					.InnerJoin(r => r.ParentID == l.ParentID && r.Value1 == l.Value1 && r.Value1 != null)
+				select new { l.ParentID, r.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.Value1 != null
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnNullableKeyMemberUnderLikeSqlDropsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(
+				context,
+				o => o
+					.UseOptimizeJoins(optimizeJoins)
+					.UseCompareNulls(CompareNulls.LikeSql));
+
+			var query =
+				from l in db.Parent
+				join r in db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 })
+					on new { l.ParentID, l.Value1 } equals new { r.ParentID, r.Value1 }
+				select new { l.ParentID, r.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.Value1 != null
+				select new { p.ParentID, p.Value1 };
+
+			// LikeSql deviates from LINQ to Objects on purpose, so AssertQuery would expect the NULL rows
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn,
+			AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void LeftSelfJoinReadByAnotherJoinKeepsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				from r in db.Person.LeftJoin(r => r.ID == l.ID && r.MiddleName == l.MiddleName)
+				from p in db.Patient.LeftJoin(p => p.PersonID == r.ID)
+				select new { l.ID, Diagnosis = (string?)p.Diagnosis };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void LeftSelfJoinUnderLikeSqlReadByAnotherJoinKeepsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(
+				context,
+				o => o
+					.UseOptimizeJoins(optimizeJoins)
+					.UseCompareNulls(CompareNulls.LikeSql));
+
+			// A person without a middle name has no match here but stays in the result. A filter cannot replace such a join,
+			// so the join is kept.
+			var query =
+				from l in db.Person
+				from r in db.Person.LeftJoin(r => r.ID == l.ID && r.MiddleName == l.MiddleName)
+				from p in db.Patient.LeftJoin(p => p.PersonID == r.ID)
+				select new { l.ID, Diagnosis = (string?)p.Diagnosis };
+
+			var expected =
+				from l in Person
+				select new
+				{
+					l.ID,
+					Diagnosis = Patient
+						.Where(p => l.MiddleName != null && p.PersonID == l.ID)
+						.Select(p => p.Diagnosis)
+						.FirstOrDefault(),
+				};
+
+			// LikeSql deviates from LINQ to Objects on purpose, so AssertQuery would expect the diagnosis of every person
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void SelfJoinBeforeRightJoinKeepsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				from r in db.Person.InnerJoin(r => r.ID == l.ID)
+				from p in db.Parent.RightJoin(p => p.ParentID == r.ID)
+				select new { ID = (int?)l.ID, p.ParentID };
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					ID = Person
+						.Where(l => l.ID == p.ParentID)
+						.Select(l => (int?)l.ID)
+						.FirstOrDefault(),
+					p.ParentID,
+				};
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void SelfJoinAfterRightJoinDropsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			// The RIGHT JOIN adds rows without a person. The self-join drops them, so the removed join has to leave a filter on the key.
+			var query =
+				from l in db.Person
+				from p in db.Parent.RightJoin(p => p.ParentID == l.ID)
+				from r in db.Person.InnerJoin(r => r.ID == l.ID && r.MiddleName == l.MiddleName)
+				select new { r.ID, p.ParentID };
+
+			var expected =
+				from l in Person
+				join p in Parent on l.ID equals p.ParentID
+				select new { l.ID, p.ParentID };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		// Native Access, SqlCe, MySQL and Sybase have no FULL JOIN.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SelfJoinOnNullableKeyAfterFullJoinDropsUnmatchedRows(
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context,
+			[Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			// The FULL JOIN adds rows whose whole left side is NULL. A null-safe comparison accepts them as the left operand,
+			// but no row of the second table has a NULL key, so the join drops them.
+			var query =
+				from l in db.GrandChild
+				from p in db.Parent.FullJoin(p => p.ParentID == l.ParentID)
+				from r in db.GrandChild
+					.HasUniqueKey(g => g.GrandChildID)
+					.InnerJoin(r => r.GrandChildID == l.GrandChildID)
+				select new { ParentID = (int?)p.ParentID, r.GrandChildID };
+
+			var expected =
+				from g in GrandChild
+				select new { g.ParentID, g.GrandChildID };
+
+			// AssertQuery cannot run FullJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SqlSelfJoinAfterNullSafeSelfJoinDropsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			// A row the RIGHT JOIN adds has an empty left side. The first self-join is null-safe and pairs it with the NULL key,
+			// the second one is a SQL comparison and drops it, so the first cannot stand for the second.
+			var query =
+				from l in table
+				from p in db.Parent.RightJoin(p => p.ParentID == l.ParentID)
+				from r1 in keyed.InnerJoin(r => r.Value1 == l.Value1)
+				join r2 in keyed on l.Value1 equals r2.Value1
+				select new { p.ParentID, r2.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.ParentID <= 3 && p.Value1 != null
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 2 : 3);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void EqualSelfJoinsAroundRightJoinDropUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID == 1 || p.ParentID == 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			// The second RIGHT JOIN adds rows after the first self-join, so only the second self-join can drop them.
+			var query =
+				from l in table
+				from p1 in db.Parent.RightJoin(p => p.ParentID == l.ParentID)
+				from r1 in keyed.InnerJoin(r => r.Value1 == l.Value1)
+				from p2 in db.Parent.RightJoin(p => p.ParentID == r1.ParentID)
+				from r2 in keyed.InnerJoin(r => r.Value1 == l.Value1)
+				select new { p2.ParentID, r2.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.ParentID == 1 || p.ParentID == 3
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void EqualJoinsAroundRightJoinDropUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Parent
+				from r1 in db.Person.InnerJoin(r => r.ID == l.ParentID)
+				from c in db.Child.RightJoin(c => c.ParentID == r1.ID)
+				from r2 in db.Person.InnerJoin(r => r.ID == l.ParentID)
+				select new { c.ChildID, r2.ID };
+
+			var expected =
+				from c in Child
+				join r in Person on c.ParentID equals r.ID
+				select new { c.ChildID, r.ID };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void EqualJoinsBeforeRightJoinAreMerged([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Parent
+				from r1 in db.Person.InnerJoin(r => r.ID == l.ParentID)
+				from r2 in db.Person.InnerJoin(r => r.ID == l.ParentID)
+				from c in db.Child.RightJoin(c => c.ParentID == r2.ID)
+				select new { c.ChildID, ID1 = (int?)r1.ID, ID2 = (int?)r2.ID };
+
+			var expected =
+				from c in Child
+				join r in Person on c.ParentID equals r.ID into persons
+				from r in persons.DefaultIfEmpty()
+				select new { c.ChildID, ID1 = r?.ID, ID2 = r?.ID };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 2 : 3);
+		}
+
+		// The rows the RIGHT JOIN adds have no first person, and the second LEFT JOIN finds none for them either.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "firstJoin", AlsoWhenValue = SqlJoinType.Inner)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "firstJoin", AlsoWhenValue = SqlJoinType.Inner)]
+		public void EqualLeftJoinAfterRightJoinIsMerged([DataSources] string context, [Values(SqlJoinType.Inner, SqlJoinType.Left)] SqlJoinType firstJoin)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.Join(firstJoin, a => a.ID == p.ParentID)
+				from c in db.Child.RightJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID)
+				select new { c.ChildID, a.FirstName, b.LastName };
+
+			var expected =
+				from c in Child
+				join a in Person on c.ParentID equals a.ID into persons
+				from a in persons.DefaultIfEmpty()
+				select new { c.ChildID, a?.FirstName, a?.LastName };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected!, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// Only the first comparison rejects NULL. One is enough: the added rows have both left columns empty.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void EqualLeftJoinOnTwoColumnsAfterRightJoinIsMerged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keyed = db.Parent.HasUniqueKey(p => p.ParentID);
+
+			var query =
+				from g in db.GrandChild
+				from a in keyed.LeftJoin(a => a.ParentID == g.ParentID && a.Value1 == g.ParentID)
+				from c in db.Child.RightJoin(c => c.ChildID == g.ChildID)
+				from b in keyed.LeftJoin(b => b.ParentID == g.ParentID && b.Value1 == g.ParentID)
+				select new { c.ChildID, ID1 = (int?)a.ParentID, ID2 = (int?)b.ParentID };
+
+			var expected =
+				from c in Child
+				join g in GrandChild on c.ChildID equals g.ChildID into grandChildren
+				from g in grandChildren.DefaultIfEmpty()
+				let id = g?.ParentID is 1 or 3 ? g.ParentID : null
+				select new { c.ChildID, ID1 = id, ID2 = id };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// Native Access runs the same SQL but does not pair the added rows with the NULL key.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void NullSafeLeftJoinAfterRightJoinStaysApart([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("LeftJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			// The second join pairs the rows that the RIGHT JOIN adds with the NULL key, the first one has nothing there.
+			var query =
+				from g in db.GrandChild
+				from a in keyed.LeftJoin(a => a.Value1 == g.ParentID)
+				from c in db.Child.RightJoin(c => c.ChildID == g.ChildID)
+				from b in keyed.LeftJoin(b => b.Value1 == g.ParentID)
+				select new { c.ChildID, ID1 = (int?)a.ParentID, ID2 = (int?)b.ParentID };
+
+			var expected =
+				from c in Child
+				join g in GrandChild on c.ChildID equals g.ChildID into grandChildren
+				from g in grandChildren.DefaultIfEmpty()
+				let id = g?.ParentID is 1 or 3 ? g.ParentID : null
+				select new { c.ChildID, ID1 = id, ID2 = g == null ? 2 : id };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		// Native Access runs the same SQL but does not pair the added rows with the NULL key.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void LeftSelfJoinAfterRightJoinKeepsMatchedNullKey([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			// The left side of a row the RIGHT JOIN adds is empty, but the null-safe LEFT JOIN pairs it with the NULL key,
+			// so the joined table cannot be read from the left one.
+			var query =
+				from l in table
+				from p in db.Parent.RightJoin(p => p.ParentID == l.ParentID)
+				from r in table
+					.HasUniqueKey(r => r.Value1)
+					.LeftJoin(r => r.Value1 == l.Value1)
+				from c in db.Parent.LeftJoin(c => c.ParentID == r.ParentID)
+				select new { p.ParentID, MatchedID = (int?)c.ParentID };
+
+			var nullKeyID = Parent.Single(p => p.ParentID <= 3 && p.Value1 == null).ParentID;
+
+			var expected =
+				from p in Parent
+				select new { p.ParentID, MatchedID = (int?)(p.ParentID <= 3 ? p.ParentID : nullKeyID) };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		// Informix pairs NULL keys in the SQL comparison too when a null-safe join on the same columns follows it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void SqlJoinIsNotReplacedByNullSafeJoin([DataSources(TestProvName.AllInformix)] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			// A null-safe join pairs the NULL key, so it cannot stand for a SQL comparison. The other way round it can.
+			var nullSafeFirst =
+				from p in db.Parent
+				from r1 in keyed.InnerJoin(r => r.Value1 == p.Value1)
+				join r2 in keyed on p.Value1 equals r2.Value1
+				select new { p.ParentID, ID1 = r1.ParentID, ID2 = r2.ParentID };
+
+			var sqlFirst =
+				from p in db.Parent
+				join r1 in keyed on p.Value1 equals r1.Value1
+				from r2 in keyed.InnerJoin(r => r.Value1 == p.Value1)
+				select new { p.ParentID, ID1 = r1.ParentID, ID2 = r2.ParentID };
+
+			var expected =
+				from p in Parent
+				from r in Parent
+				where r.ParentID <= 3 && r.Value1 != null && r.Value1 == p.Value1
+				select new { p.ParentID, ID1 = r.ParentID, ID2 = r.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, nullSafeFirst);
+			AreEqual(expected, sqlFirst);
+
+			nullSafeFirst
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+
+			// YDB compares the null-safe key in WHERE, so both joins stay
+			sqlFirst
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins && !context.IsAnyOf(TestProvName.AllYdb) ? 1 : 2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		public void MergedJoinKeepsComparisonRejectingNull([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table
+				.HasUniqueKey(p => p.ParentID)
+				.HasUniqueKey(p => p.Value1);
+
+			// The other key alone allows the merge, so the comparison that rejects NULL moves to the join that stays.
+			var query =
+				from p in db.Parent
+				from r1 in keyed.InnerJoin(r => r.ParentID == p.ParentID && r.Value1 == p.Value1)
+				from r2 in keyed.InnerJoin(r => r.ParentID == p.ParentID && r.Value1 == p.Value1 && r.Value1 != null)
+				select new { p.ParentID, ID1 = r1.ParentID, ID2 = r2.ParentID };
+
+			var expected =
+				from p in Parent
+				where p.ParentID <= 3 && p.Value1 != null
+				select new { p.ParentID, ID1 = p.ParentID, ID2 = p.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void SqlLeftJoinIsNotReplacedByNullSafeLeftJoin([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			var query =
+				from p in db.Parent
+				from r1 in keyed.LeftJoin(r => r.Value1 == p.Value1)
+				from r2 in keyed.LeftJoin(r => r.Value1 == p.Value1 && r.Value1 != null)
+				select new { p.ParentID, ID1 = (int?)r1.ParentID, ID2 = (int?)r2.ParentID };
+
+			var expected =
+				from p in Parent
+				let id = Parent
+					.Where(r => r.ParentID <= 3 && r.Value1 == p.Value1)
+					.Select(r => (int?)r.ParentID)
+					.FirstOrDefault()
+				select new { p.ParentID, ID1 = id, ID2 = p.Value1 == null ? null : id };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// Only the null-safe join finds the row with the NULL key, so the join that rejects NULL cannot stand for it.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void EqualLeftJoinsWithSqlComparisonFirstStayApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from b in keyed.LeftJoin(b => b.ParentID == r.A && b.Value1 == r.B && b.Value1 != null)
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, B = (int?)b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1, B = (int?)1 },
+					new { Id = 2, A = (int?)2, B = (int?)null },
+					new { Id = 3, A = (int?)null, B = (int?)null },
+				],
+				query);
+		}
+
+		// The LEFT JOIN rejects NULL and the INNER JOIN accepts it, so the merged join would lose the match on the NULL key.
+		[Test]
+		public void NullSafeInnerJoinAfterSqlLeftJoinKeepsNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.InnerJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, B = b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1, B = 1 },
+					new { Id = 2, A = (int?)null, B = 2 },
+				],
+				query);
+		}
+
+		// No row with NULL is left after the INNER JOIN, so it can stand for a LEFT JOIN that accepts NULL.
+		[Test]
+		public void NullSafeLeftJoinAfterSqlInnerJoinIsMerged([DataSources] string context)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }, new() { Id = 3, A = 3, B = 1 }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.InnerJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.LeftJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = a.ParentID, B = (int?)b.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual([new { Id = 1, A = 1, B = (int?)1 }], query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(1);
+		}
+
+		// Joins that treat NULL alike are still merged, also over a LEFT JOIN between them.
+		[Test]
+		public void EqualJoinsAroundLeftJoinAreMerged([DataSources] string context, [Values] bool leftJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+			using var t  = db.CreateLocalTable<KeyedNullableRow>();
+
+			var joinType = leftJoins ? SqlJoinType.Left : SqlJoinType.Inner;
+			var keyed    = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.Join(joinType, a => a.ParentID == r.A && a.Value1 == r.B)
+				from p in db.Person.LeftJoin(p => p.ID == r.Id)
+				from b in keyed.Join(joinType, b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID, p.FirstName, B = (int?)b.ParentID };
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		[Test]
+		public void InnerJoinAfterEqualLeftJoinDropsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { p.ParentID, a.FirstName, b.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 1 : 2);
+		}
+
+		[Test]
+		public void InsertOverInnerJoinAfterEqualLeftJoinInsertsMatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable<KeyedNullableRow>();
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { p.ParentID, A = (int?)a.ID, B = b.ID };
+
+			query.Insert(t, r => new KeyedNullableRow { Id = r.ParentID, A = r.A, B = r.B });
+
+			var expected =
+				from p in Parent
+				join b in Person on p.Value1 equals b.ID
+				select new { Id = p.ParentID, A = (int?)b.ID, B = (int?)b.ID };
+
+			AreEqual(expected, t.Select(r => new { r.Id, r.A, r.B }));
+		}
+
+		// The INNER JOIN finds a match for every row, so only the comparison with NULL decides whether the LEFT JOIN may become INNER.
+		[Test]
+		public void NullSafeInnerJoinAfterSqlLeftJoinKeepsEveryRow([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			KeyedNullableRow[] rows = [new() { Id = 1, A = 1, B = 1 }, new() { Id = 2, A = 2, B = null }];
+
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var t  = db.CreateLocalTable(rows);
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from r in t
+				from a in keyed.LeftJoin(a => a.ParentID == r.A && a.Value1 == r.B && a.Value1 != null)
+				from b in keyed.InnerJoin(b => b.ParentID == r.A && b.Value1 == r.B)
+				select new { r.Id, A = (int?)a.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(
+				[
+					new { Id = 1, A = (int?)1 },
+					new { Id = 2, A = (int?)null },
+				],
+				query);
+		}
+
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void InnerJoinAfterEqualLeftSelfJoinDropsUnmatchedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on l.ID equals r.ID
+				from c in db.Parent.RightJoin(c => c.ParentID == l.ID)
+				from a in db.Person.LeftJoin(a => a.ID == r.ID)
+				from b in db.Person.InnerJoin(b => b.ID == r.ID)
+				select new { c.ParentID, a.FirstName, b.LastName };
+
+			var expected =
+				from c in Parent
+				join p in Person on c.ParentID equals p.ID
+				select new { c.ParentID, p.FirstName, p.LastName };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		// The second join to Person reads Child, which is joined after the first one, so it cannot move there.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinThatReadsLaterTableStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID * 10 + 1 != c.ChildID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			// for YDB the condition is in WHERE, so the second join can be removed
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins && context.IsAnyOf(TestProvName.AllYdb) ? 2 : 3);
+		}
+
+		// The rest of the condition does not read Child, so it can move over that join.
+		[Test]
+		public void InnerJoinWithOtherConditionIsMergedOverOtherJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID != p.ParentID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// `b.ID = p.ParentID` and `b.ID = c.ParentID` are one comparison, so `a.ID = p.Value1` has no pair.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void EqualLeftJoinWithExtraComparisonStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var leftThenLeft =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenLeft);
+
+			leftThenLeft
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+
+			var leftThenInner =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenInner);
+
+			leftThenInner
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		// The first join is INNER, so it has already dropped the rows that fail its extra comparison.
+		[Test]
+		public void EqualLeftJoinIsMergedIntoInnerJoinWithExtraComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.InnerJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
+		// The LEFT JOIN compares one more column and finds no person for the second parent, while the INNER JOIN finds one.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinAfterStricterLeftJoinKeepsItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				where p.ParentID <= 3
+				select new { p.ParentID, c.ChildID, a.FirstName };
+
+			AssertQuery(query);
+		}
+
+		// The join that becomes INNER must not take in a join that reads a later table.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinThatReadsLaterTableStaysApartFromMergedLeftJoin([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from d in db.Person.InnerJoin(d => d.ID == p.Value1 && d.ID * 10 + 1 != c.ChildID)
+				select new { p.ParentID, a.FirstName, b.LastName, d.Gender, c.ChildID };
+
+			AssertQuery(query);
+
+			// for YDB the condition is in WHERE, so the last join can be removed too
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(!optimizeJoins ? 4 : context.IsAnyOf(TestProvName.AllYdb) ? 2 : 3);
+		}
+
+		// The filter that replaces the removed join would run after the RIGHT JOIN and drop the rows it adds.
+		// Native Access rejects the RIGHT JOIN over the kept self-join ("JOIN expression not supported")
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SelfJoinOnNullableKeyBeforeRightJoinKeepsItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person.HasUniqueKey(p => p.MiddleName) on l.MiddleName equals r.MiddleName
+				from p in db.Parent.RightJoin(p => p.ParentID == r.ID)
+				select new { ID = (int?)l.ID, p.ParentID };
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					ID = Person
+						.Where(l => l.ID == p.ParentID && l.MiddleName != null)
+						.Select(l => (int?)l.ID)
+						.FirstOrDefault(),
+					p.ParentID,
+				};
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SelfJoinWithOtherConditionBeforeRightJoinKeepsItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				from r in db.Person.InnerJoin(r => r.ID == l.ID && (l.FirstName == "John" || r.LastName == "Doe"))
+				from p in db.Parent.RightJoin(p => p.ParentID == r.ID)
+				select new { ID = (int?)l.ID, p.ParentID };
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					ID = Person
+						.Where(l => l.ID == p.ParentID && (l.FirstName == "John" || l.LastName == "Doe"))
+						.Select(l => (int?)l.ID)
+						.FirstOrDefault(),
+					p.ParentID,
+				};
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SelfJoinOnNullableColumnUnderLikeSqlBeforeRightJoinKeepsItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(
+				context,
+				o => o
+					.UseOptimizeJoins(optimizeJoins)
+					.UseCompareNulls(CompareNulls.LikeSql));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on new { l.ID, l.MiddleName } equals new { r.ID, r.MiddleName }
+				from p in db.Parent.RightJoin(p => p.ParentID == r.ID)
+				select new { ID = (int?)l.ID, p.ParentID };
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					ID = Person
+						.Where(l => l.ID == p.ParentID && l.MiddleName != null)
+						.Select(l => (int?)l.ID)
+						.FirstOrDefault(),
+					p.ParentID,
+				};
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		// The second person is merged into the first, and the comparison that reads it has to see that the first can be
+		// NULL after the RIGHT JOIN.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void EqualJoinsOnMergedSourceKeepStricterNullComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("MergedSourceNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.ParentID)
+				from c in db.Parent.RightJoin(c => c.ParentID == a.ID)
+				from r1 in keyed.InnerJoin(r => r.Value1 == b.ID)
+				from r2 in keyed.InnerJoin(r => r.Value1 == a.ID && r.Value1 != null)
+				select new { c.ParentID, ID1 = r1.ParentID, ID2 = r2.ParentID };
+
+			var expected =
+				from c in Parent
+				join a in Person on c.ParentID equals a.ID
+				join r in Parent.Where(r => r.ParentID <= 3) on a.ID equals r.Value1
+				select new { c.ParentID, ID1 = r.ParentID, ID2 = r.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		// The second person is merged into the first. The join on the main table's own key reads it, and has to see that the
+		// first can be NULL after the RIGHT JOIN: the rows that join adds match the parent with NULL.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SelfJoinThroughMergedSourceKeepsNullKey([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("MergedSourceSelfJoin", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			var query =
+				from l in keyed
+				from a in db.Person.InnerJoin(a => a.ID == l.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == l.Value1)
+				from p in db.Parent.RightJoin(p => p.ParentID == l.ParentID)
+				from r in keyed.InnerJoin(r => r.Value1 == b.ID)
+				select new { p.ParentID, a.FirstName, ID = r.ParentID };
+
+			var expected =
+				from p in Parent
+				let a = Person.FirstOrDefault(a => p.ParentID <= 3 && a.ID == p.Value1)
+				select new { p.ParentID, FirstName = a?.FirstName!, ID = a == null ? 2 : p.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		// The self-join is merged into the main table, so the condition of the first equal join names a removed table.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void EqualJoinsOnMergedSelfJoinKeepStricterNullComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("MergedSelfJoinNullKey", Parent.Where(p => p.ParentID <= 3));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			var query =
+				from a in db.Person
+				join b in db.Person on a.ID equals b.ID
+				from c in db.Parent.RightJoin(c => c.ParentID == a.ID)
+				from r1 in keyed.InnerJoin(r => r.Value1 == b.ID)
+				from r2 in keyed.InnerJoin(r => r.Value1 == b.ID && r.Value1 != null)
+				select new { c.ParentID, ID1 = r1.ParentID, ID2 = r2.ParentID };
+
+			var expected =
+				from c in Parent
+				join a in Person on c.ParentID equals a.ID
+				join r in Parent.Where(r => r.ParentID <= 3) on a.ID equals r.Value1
+				select new { c.ParentID, ID1 = r.ParentID, ID2 = r.ParentID };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		// `l.FirstName = r.FirstName` can only be moved to WHERE as a check of `l.FirstName`, which is NULL in the rows the
+		// RIGHT JOIN adds, although the column itself is not nullable.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void SelfJoinOnNotNullColumnsBeforeRightJoinKeepsItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on new { l.ID, l.FirstName } equals new { r.ID, r.FirstName }
+				from p in db.Parent.RightJoin(p => p.ParentID == r.ID)
+				select new { ID = (int?)l.ID, p.ParentID };
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					ID = Person
+						.Where(l => l.ID == p.ParentID)
+						.Select(l => (int?)l.ID)
+						.FirstOrDefault(),
+					p.ParentID,
+				};
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression 'EXISTS(")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression 'EXISTS(")]
+		public void DeleteOverSelfJoinBeforeRightJoinDeletesItsRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinBeforeRightJoin", Parent);
+
+			var query =
+				from l in db.Person
+				join r in db.Person.HasUniqueKey(p => p.MiddleName) on l.MiddleName equals r.MiddleName
+				from p in table.RightJoin(p => p.ParentID == r.ID)
+				where p.ParentID > 2
+				select p;
+
+			query.Delete();
+
+			AreEqual(
+				Parent
+					.Where(p => p.ParentID <= 2)
+					.Select(p => p.ParentID),
+				table
+					.Select(p => p.ParentID));
+		}
+
+		// The RIGHT JOIN adds the persons without a parent. The second join finds nothing for them.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "leftJoin", AlsoWhenValue = false)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin, AlsoWhenParameter = "leftJoin", AlsoWhenValue = false)]
+		public void JoinAfterEqualRightJoinFindsOnlyMatchedRows([DataSources] string context, [Values] bool leftJoin, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var joinType = leftJoin ? SqlJoinType.Left : SqlJoinType.Inner;
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.RightJoin(a => a.ID == p.Value1)
+				from b in db.Person.Join(joinType, b => b.ID == p.Value1)
+				select new { ParentID = (int?)p.ParentID, A = a.ID, B = (int?)b.ID };
+
+			var expected =
+				from a in Person
+				from p in Parent
+					.Where(p => p.Value1 == a.ID)
+					.DefaultIfEmpty()
+				where leftJoin || p != null
+				select new { ParentID = p?.ParentID, A = a.ID, B = p?.Value1 };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		// No key is NULL here, so the filter "IS NOT NULL" is wrong only for the rows that the last RIGHT JOIN adds.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void SelfJoinBetweenRightJoinsKeepsAddedRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinNoNullKey", Parent.Where(p => p.ParentID is 1 or 3 or 6));
+
+			var keyed = table.HasUniqueKey(p => p.Value1);
+
+			var query =
+				from l in table
+				from r1 in keyed.RightJoin(r => r.Value1 == l.Value1)
+				from r2 in keyed.InnerJoin(r => r.Value1 == l.Value1 && r.Value1 != null)
+				from c in db.Parent.RightJoin(c => c.ParentID == r2.ParentID)
+				select new { c.ParentID, ID1 = (int?)r1.ParentID, ID2 = (int?)r2.ParentID };
+
+			var expected =
+				from c in Parent
+				let id = c.ParentID is 1 or 3 or 6 ? c.ParentID : (int?)null
+				select new { c.ParentID, ID1 = id, ID2 = id };
+
+			// AssertQuery cannot run RightJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		// The FULL JOIN adds rows without the left side, between the equal joins or as the first of them.
+		// native Access, SqlCe, MySQL / MariaDB and Sybase have no FULL JOIN
+		[Test]
+		public void EqualJoinsWithFullJoinDropUnmatchedRows([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var between =
+				from c in db.Child
+				from a in db.Person.InnerJoin(a => a.ID == c.ParentID)
+				from p in db.Parent.FullJoin(p => p.ParentID == c.ChildID - 10)
+				from b in db.Person.InnerJoin(b => b.ID == c.ParentID)
+				select new { c.ChildID, ParentID = (int?)p.ParentID, a.FirstName, b.LastName };
+
+			var expectedBetween =
+				from c in Child
+				join b in Person on c.ParentID equals b.ID
+				from p in Parent
+					.Where(p => p.ParentID == c.ChildID - 10)
+					.DefaultIfEmpty()
+				select new { c.ChildID, ParentID = p?.ParentID, b.FirstName, b.LastName };
+
+			// AssertQuery cannot run FullJoin in memory
+			AreEqual(expectedBetween, between);
+
+			var first =
+				from p in db.Parent
+				from a in db.Person.FullJoin(a => a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { p.ParentID, a.FirstName, b.LastName };
+
+			var expectedFirst =
+				from p in Parent
+				join b in Person on p.Value1 equals b.ID
+				select new { p.ParentID, b.FirstName, b.LastName };
+
+			// AssertQuery cannot run FullJoin in memory
+			AreEqual(expectedFirst, first);
+		}
+
+		// native Access, SqlCe, MySQL / MariaDB and Sybase have no FULL JOIN
+		[Test]
+		public void SelfJoinOnNullableKeyBeforeFullJoinKeepsItsRows([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var keyed = db.Parent.HasUniqueKey(p => new { p.ParentID, p.Value1 });
+
+			var query =
+				from l in db.Parent
+				from r in keyed.InnerJoin(r => r.ParentID == l.ParentID && r.Value1 == l.Value1 && r.Value1 != null)
+				from c in db.Child.FullJoin(c => c.ChildID == r.ParentID * 10 + 1)
+				select new { ID = (int?)l.ParentID, ChildID = (int?)c.ChildID };
+
+			var self = Parent
+				.Where(p => p.Value1 != null)
+				.ToArray();
+
+			var expected = self
+				.SelectMany(p => Child.Where(c => c.ChildID == p.ParentID * 10 + 1).DefaultIfEmpty(), (p, c) => new { ID = (int?)p.ParentID, ChildID = c?.ChildID })
+				.Concat(Child.Where(c => !self.Any(p => c.ChildID == p.ParentID * 10 + 1)).Select(c => new { ID = (int?)null, ChildID = (int?)c.ChildID }));
+
+			// AssertQuery cannot run FullJoin and HasUniqueKey in memory
+			AreEqual(expected, query);
+		}
+
+		// The LEFT JOIN cannot take in the INNER JOIN: the rows that the RIGHT JOIN adds between them would stay.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessSelfJoinWithRightJoin)]
+		public void InnerJoinAfterRightJoinStaysApartFromEqualLeftJoin([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.LeftJoin(a => a.ID == p.Value1)
+				from c in db.Child.RightJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1)
+				select new { c.ChildID, a.FirstName, b.LastName };
+
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				join b in Person on p.Value1 equals b.ID
+				select new { c.ChildID, b.FirstName, b.LastName };
+
+			// AssertQuery cannot run RightJoin in memory
+			AreEqual(expected, query);
+		}
+
+		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
+		// turn into a comparison of a column with itself.
+		[Test]
+		public void SelfJoinOnKeyAndOtherColumnKeepsComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on new { l.ID, Name = l.FirstName } equals new { r.ID, Name = r.LastName }
+				select new { l.ID, r.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test]
+		public void SelfJoinOnKeyAndOtherNullableColumnKeepsComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Parent
+				join r in db.Parent.HasUniqueKey(p => p.ParentID)
+					on new { l.ParentID, Value = (int?)l.ParentID } equals new { r.ParentID, Value = r.Value1 }
+				select new { l.ParentID, r.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.Value1 == p.ParentID
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void DeleteOverSelfJoinOnNullableColumnDeletesNullRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinDelete", Parent);
+
+			var keyed = table.HasUniqueKey(p => p.ParentID);
+
+			var query =
+				from l in table
+				join r in keyed on new { l.ParentID, l.Value1 } equals new { r.ParentID, r.Value1 }
+				select l;
+
+			query.Delete();
+
+			table
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void DeleteOverSelfJoinOnOtherColumnKeepsOtherRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinOtherColumn", Parent);
+
+			var keyed = table.HasUniqueKey(p => p.ParentID);
+
+			var query =
+				from l in table
+				join r in keyed on new { l.ParentID, Value = (int?)l.ParentID } equals new { r.ParentID, Value = r.Value1 }
+				select l;
+
+			query.Delete();
+
+			// AssertQuery would read both sides from the table after the DELETE
+			AreEqual(
+				Parent
+					.Where(p => p.Value1 != p.ParentID)
+					.Select(p => p.ParentID),
+				table
+					.Select(p => p.ParentID));
+		}
+
 		[Table(Name = "Person")]
 		public class PersonEntity
 		{
@@ -852,6 +2337,11 @@ namespace Tests.Linq
 
 		// YDB accepts only equalities in JOIN ON: the range forms below throw there after the `=` forms pass
 		const string YdbNonEqualityJoinOn = "conjunction of equality predicates";
+
+		// ACE starts this message with `JOIN`, Jet with `Join`
+		const string AccessSelfJoinWithRightJoin = "expression not supported";
+
+		const string AccessJoinOnTwoTables = "expression not supported";
 
 		// A conditional projection of an outer-joined source reads NULL for an outer row without a match. Lifting the
 		// projection out of the joined subquery evaluates it over the NULL-extended row instead, where `Value1 IS NULL`

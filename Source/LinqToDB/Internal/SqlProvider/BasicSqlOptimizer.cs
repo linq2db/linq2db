@@ -65,7 +65,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 			if (dataOptions.LinqOptions.OptimizeJoins)
 			{
-				statement = new JoinsOptimizer().Optimize(statement, evaluationContext);
+				statement = new JoinsOptimizer().Optimize(statement, evaluationContext, dataOptions.LinqOptions);
 
 				// Do it again after JOIN Optimization
 				FinalizeCte(statement);
