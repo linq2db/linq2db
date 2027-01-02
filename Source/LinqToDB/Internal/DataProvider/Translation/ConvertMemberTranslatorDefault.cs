@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -368,25 +369,30 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			{
 				if (fromType.SystemType.IsEnum)
 				{
-					var enumValues = translationContext.MappingSchema.GetMapValues(fromType.SystemType)!;
+					var enumValues       = translationContext.MappingSchema.GetMapValues(fromType.SystemType)!;
+					var isMappedOntoEnum = ConvertBuilder.GetMappedEnum(translationContext.MappingSchema, fromType.SystemType) != null;
 
 					List<SqlCaseExpression.CaseItem>? cases = null;
 
 					foreach (var field in enumValues)
 					{
-						if (field.MapValues.Length > 0)
+						var storedValues = isMappedOntoEnum
+							? ConvertBuilder.GetStoredValues(translationContext.MappingSchema, (Enum)field.OrigValue)
+							: Array.ConvertAll(field.MapValues, static v => v.Value);
+
+						if (storedValues.Length > 0)
 						{
-							var cond = field.MapValues.Length == 1
+							var cond = storedValues.Length == 1
 								? translationContext.ExpressionFactory.Equal(
 									objPlaceholder.Sql,
-									translationContext.ExpressionFactory.Value(fromType, field.MapValues[0].Value))
+									translationContext.ExpressionFactory.Value(fromType, storedValues[0]))
 								: translationContext.ExpressionFactory
 									.SearchCondition(isOr: true)
 									.AddRange(
-									field.MapValues.Select(
+									storedValues.Select(
 										v => translationContext.ExpressionFactory.Equal(
 											objPlaceholder.Sql,
-											translationContext.ExpressionFactory.Value(fromType, v.Value))));
+											translationContext.ExpressionFactory.Value(fromType, v))));
 
 							(cases ??= []).Add(
 								new SqlCaseExpression.CaseItem(

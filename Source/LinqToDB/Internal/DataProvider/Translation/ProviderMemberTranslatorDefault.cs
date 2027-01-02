@@ -5,6 +5,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -128,8 +129,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			ISqlExpression? defaultValueExpression;
 
+			// A column of an enum that maps onto another enum holds the values of that enum, and so has to the default.
+			// With a value converter the column holds what the converter returns.
+			var mappedDescriptor = ConvertBuilder.GetMappedEnum(translationContext.MappingSchema, nullableType) != null
+				&& QueryHelper.GetColumnDescriptor(sqlExpression) is { ValueConverter: null } descriptor
+				? descriptor
+				: null;
+
 			if (methodCall.Arguments.Count == 1)
 			{
+				using var descriptorScope = translationContext.UsingColumnDescriptor(mappedDescriptor ?? translationContext.CurrentColumnDescriptor);
+
 				var defaulTranslation = translationContext.Translate(methodCall.Arguments[0]);
 				if (defaulTranslation is not SqlPlaceholderExpression defaultValuePlaceholder)
 					return true;
@@ -138,7 +148,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			}
 			else
 			{
-				defaultValueExpression = factory.Value(argumentType, translationContext.MappingSchema.GetDefaultValue(argumentType.SystemType.UnwrapNullableType()));
+				var defaultValue = translationContext.MappingSchema.GetDefaultValue(argumentType.SystemType.UnwrapNullableType());
+
+				if (mappedDescriptor != null)
+					defaultValue = ConvertBuilder.ChangeToLastMappedEnum(translationContext.MappingSchema, defaultValue, argumentType.SystemType.UnwrapNullableType());
+
+				defaultValueExpression = factory.Value(argumentType, defaultValue);
 			}
 
 			var caseExpression = factory.Condition(factory.IsNull(sqlExpression, true), sqlExpression, defaultValueExpression);

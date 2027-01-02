@@ -6,6 +6,7 @@ using System.Text;
 
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -45,6 +46,17 @@ namespace LinqToDB.Internal.Extensions
 				&& !mappingSchema.ValueToSqlConverter.CanConvert(underlyingType)
 				&& underlyingType.IsEnum && !mappingSchema.HasAttribute<Sql.EnumAttribute>(underlyingType))
 			{
+				var enumType = systemType;
+
+				while (ConvertBuilder.GetMappedEnum(mappingSchema, enumType) is { } mappedEnum)
+				{
+					originalValue = ConvertBuilder.ChangeToMappedEnum(mappingSchema, originalValue, enumType, mappedEnum);
+					enumType      = mappedEnum;
+				}
+
+				if (enumType != systemType)
+					return new SqlValue(enumType, originalValue);
+
 				var type = Converter.GetDefaultMappingFromEnumType(mappingSchema, systemType)!;
 
 				return new SqlValue(type, Converter.ChangeType(originalValue, type, mappingSchema));

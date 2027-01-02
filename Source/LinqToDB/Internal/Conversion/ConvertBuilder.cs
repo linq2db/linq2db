@@ -708,6 +708,160 @@ namespace LinqToDB.Internal.Conversion
 			return defaultType;
 		}
 
+		/// <summary>
+		/// Returns the enum that <paramref name="type"/> maps onto, or <see langword="null"/> when it is not an enum, maps
+		/// onto a value, or the mappings form a cycle. A nullable enum maps the way the enum does, onto the nullable enum.
+		/// </summary>
+		public static Type? GetMappedEnum(MappingSchema mappingSchema, Type type)
+		{
+			var enumType = type.UnwrapNullableType();
+			var mapped   = GetNext(mappingSchema, enumType);
+
+			if (mapped == null)
+				return null;
+
+			var visited = new HashSet<Type> { enumType };
+
+			for (var next = mapped; next != null; next = GetNext(mappingSchema, next.UnwrapNullableType()))
+			{
+				if (!visited.Add(next.UnwrapNullableType()))
+					return null;
+			}
+
+			return type.IsNullableType ? mapped.MakeNullable() : mapped;
+
+			static Type? GetNext(MappingSchema mappingSchema, Type enumType)
+			{
+				var mapped = GetDefaultMappingFromEnumType(mappingSchema, enumType);
+
+				return mapped?.UnwrapNullableType().IsEnum == true ? mapped : null;
+			}
+		}
+
+		/// <summary>
+		/// Returns the type that a column of <paramref name="enumType"/> is stored as: the default mapping of the last enum
+		/// in the chain of enums it maps onto.
+		/// </summary>
+		internal static Type? GetEnumStorageType(MappingSchema mappingSchema, Type enumType)
+		{
+			while (GetMappedEnum(mappingSchema, enumType) is { } mapped)
+				enumType = mapped;
+
+			return GetDefaultMappingFromEnumType(mappingSchema, enumType);
+		}
+
+		/// <summary>
+		/// Returns the conversion between an enum and the enum it maps onto, in either direction. A registered converter or
+		/// a <see cref="MapValueAttribute"/> that relates the two decides it, otherwise members with the same number
+		/// correspond.
+		/// </summary>
+		public static LambdaExpression GetMappedEnumConverter(MappingSchema mappingSchema, Type from, Type to, ConversionType conversionType)
+		{
+			if (!CorrespondByNumber(mappingSchema, from, to, conversionType))
+				return mappingSchema.GetConvertExpression(from, to, conversionType: conversionType)!;
+
+			var p = Expression.Parameter(from, "p");
+
+			if (!from.IsNullableType || to.IsNullableType)
+				return Expression.Lambda(Expression.ConvertChecked(p, to), p);
+
+			return Expression.Lambda(
+				Expression.Condition(
+					ExpressionHelper.Property(p, nameof(Nullable<>.HasValue)),
+					Expression.ConvertChecked(ExpressionHelper.Property(p, nameof(Nullable<>.Value)), to),
+					new DefaultValueExpression(mappingSchema, to)),
+				p);
+		}
+
+		/// <summary>
+		/// Converts a value of an enum to the enum it maps onto. A number that the other enum cannot hold is refused.
+		/// </summary>
+		internal static object? ChangeToMappedEnum(MappingSchema mappingSchema, object? value, Type from, Type to)
+		{
+			if (value is not Enum || !CorrespondByNumber(mappingSchema, from, to, ConversionType.ToDatabase))
+				return Converter.ChangeType(value, to, mappingSchema);
+
+			var toEnum = to.UnwrapNullableType();
+
+			return Enum.ToObject(toEnum, System.Convert.ChangeType(value, Enum.GetUnderlyingType(toEnum), CultureInfo.InvariantCulture));
+		}
+
+		/// <summary>
+		/// Converts a value of an enum to the last enum in the chain of enums it maps onto.
+		/// </summary>
+		internal static object? ChangeToLastMappedEnum(MappingSchema mappingSchema, object? value, Type enumType)
+		{
+			while (GetMappedEnum(mappingSchema, enumType) is { } mapped)
+			{
+				value    = ChangeToMappedEnum(mappingSchema, value, enumType, mapped);
+				enumType = mapped;
+			}
+
+			return value;
+		}
+
+		/// <summary>
+		/// Returns the values that stand for an enum member in the database: its <see cref="MapValueAttribute"/> values, or
+		/// those of the member it maps onto. Empty when the member is stored without a mapping of its own.
+		/// </summary>
+		internal static object?[] GetStoredValues(MappingSchema mappingSchema, Enum value)
+		{
+			var type = value.GetType();
+
+			if (GetMappedEnum(mappingSchema, type) is not { } mappedType)
+			{
+				return mappingSchema.GetMapValues(type)!
+					.Where(f => f.OrigValue.Equals(value))
+					.SelectMany(static f => f.MapValues)
+					.Select(static v => v.Value)
+					.ToArray();
+			}
+
+			if (ChangeToMappedEnum(mappingSchema, value, type, mappedType) is not Enum mapped)
+				return [null];
+
+			var stored = GetStoredValues(mappingSchema, mapped);
+
+			return stored.Length > 0 ? stored : [mappingSchema.EnumToValue(mapped)];
+		}
+
+		/// <summary>
+		/// Whether a member of <paramref name="type"/>, or of an enum it maps onto, is stored as <c>NULL</c>.
+		/// </summary>
+		internal static bool HasNullMember(MappingSchema mappingSchema, Type type)
+		{
+			for (var next = type.UnwrapNullableType(); next != null; next = GetMappedEnum(mappingSchema, next)?.UnwrapNullableType())
+			{
+				if (next.IsEnum && mappingSchema.GetCanBeNull(next))
+					return true;
+			}
+
+			return false;
+		}
+
+		static bool CorrespondByNumber(MappingSchema mappingSchema, Type from, Type to, ConversionType conversionType)
+		{
+			var fromEnum = from.UnwrapNullableType();
+			var toEnum   = to.  UnwrapNullableType();
+
+			if (HasConverter(from, to) || HasConverter(fromEnum, toEnum))
+				return false;
+
+			var fromValues = mappingSchema.GetMapValues(fromEnum)!.SelectMany(static f => f.MapValues).ToList();
+			var toValues   = mappingSchema.GetMapValues(toEnum)!.  SelectMany(static f => f.MapValues).ToList();
+
+			return (fromValues.Count == 0 || toValues.Count == 0)
+				&& !fromValues.Exists(v => v.Value?.GetType() == toEnum)
+				&& !toValues.  Exists(v => v.Value?.GetType() == fromEnum);
+
+			bool HasConverter(Type source, Type target)
+			{
+				return Converter.GetConverter(source, target) != null
+					|| mappingSchema.TryGetConvertExpression(source, target) != null
+					|| mappingSchema.GetConvertExpression(source, target, false, false, conversionType) != null;
+			}
+		}
+
 		#endregion
 	}
 }

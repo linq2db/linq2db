@@ -11,6 +11,7 @@ using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Expressions;
@@ -387,7 +388,8 @@ namespace LinqToDB.Remote
 						fieldType = typeof(string);
 					else
 					{
-						var type = Converter.GetDefaultMappingFromEnumType(db.MappingSchema, fieldType);
+						var type = ConvertBuilder.GetMappedEnum(db.MappingSchema, fieldType)
+							?? Converter.GetDefaultMappingFromEnumType(db.MappingSchema, fieldType);
 						if (type != null)
 						{
 							fieldType = type;

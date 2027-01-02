@@ -8,6 +8,7 @@ using System.Reflection;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Mapping;
@@ -48,7 +49,18 @@ namespace LinqToDB.Mapping
 
 			var dataType = mappingSchema.GetDataType(MemberType);
 			if (dataType.Type.DataType == DataType.Undefined)
-				dataType = mappingSchema.GetUnderlyingDataType(MemberType, out var _);
+			{
+				// A value converter decides the type of its column itself.
+				var hasValueConverter = mappingSchema.HasAttribute<ValueConverterAttribute>(memberAccessor.TypeAccessor.Type, MemberInfo);
+				var storageType       = hasValueConverter ? MemberType : GetStorageEnum(MemberType);
+
+				// The chain stops before an enum with a data type of its own, which then is the type of the column.
+				if (!hasValueConverter && ConvertBuilder.GetMappedEnum(mappingSchema, storageType) is { } typedEnum)
+					dataType = mappingSchema.GetDataType(typedEnum);
+
+				if (dataType.Type.DataType == DataType.Undefined)
+					dataType = mappingSchema.GetUnderlyingDataType(storageType, out var _);
+			}
 
 			MemberName        = columnAttribute?.MemberName ?? MemberInfo.Name;
 			ColumnName        = columnAttribute?.Name       ?? MemberInfo.Name;
@@ -232,7 +244,7 @@ namespace LinqToDB.Mapping
 			if (IsIdentity)
 				return false;
 
-			return MappingSchema.GetCanBeNull(MemberType);
+			return MappingSchema.GetCanBeNull(MemberType) || ConvertBuilder.HasNullMember(MappingSchema, MemberType);
 		}
 
 		/// <summary>
@@ -504,9 +516,22 @@ namespace LinqToDB.Mapping
 				// provider's decimal(18,10) and 'string option' the provider's preferred string type. The
 				// member type often has no DB type of its own (the converter is what maps it to a column).
 				// Falls back to the member type when there is no converter.
-				dbDataType = CalculateDbDataType(MappingSchema, ValueConverter?.ToProviderExpression.Body.Type ?? systemType);
+				dbDataType = CalculateDbDataType(MappingSchema, ValueConverter?.ToProviderExpression.Body.Type ?? GetStorageEnum(systemType));
 
 			return new DbDataType(systemType, dbDataType?.DataType ?? dataType, DbType ?? dbDataType?.DbType, Length ?? dbDataType?.Length, Precision ?? dbDataType?.Precision, Scale ?? dbDataType?.Scale);
+		}
+
+		// An enum that maps onto another enum is stored the way a column of that enum is.
+		Type GetStorageEnum(Type type)
+		{
+			while (ConvertBuilder.GetMappedEnum(MappingSchema, type) is { } mapped
+				&& MappingSchema.GetDataType(mapped.UnwrapNullableType()).Type.DataType == DataType.Undefined
+				&& MappingSchema.GetConvertExpression(type, typeof(DataParameter), false, false, ConversionType.ToDatabase) == null)
+			{
+				type = mapped;
+			}
+
+			return type;
 		}
 
 		/// <summary>
@@ -523,9 +548,14 @@ namespace LinqToDB.Mapping
 				systemType = ValueConverter.ToProviderExpression.Body.Type;
 			else
 			{
-				var convertLambda = MappingSchema.GetConvertExpression(
-					dbDataType.WithSystemType(dbDataType.SystemType),
-					dbDataType.WithSystemType(typeof(DataParameter)), createDefault: false);
+				LambdaExpression? convertLambda = null;
+
+				for (var type = dbDataType.SystemType; convertLambda == null && type != null; type = ConvertBuilder.GetMappedEnum(MappingSchema, type))
+				{
+					convertLambda = MappingSchema.GetConvertExpression(
+						dbDataType.WithSystemType(type),
+						dbDataType.WithSystemType(typeof(DataParameter)), createDefault: false);
+				}
 
 				// it is conversion via DataParameter, so we don't know destination type
 				if (convertLambda != null)
@@ -537,7 +567,7 @@ namespace LinqToDB.Mapping
 					var enumType = systemType.UnwrapNullableType();
 					if (enumType.IsEnum)
 					{
-						var type = Converter.GetDefaultMappingFromEnumType(MappingSchema, dbDataType.SystemType);
+						var type = ConvertBuilder.GetEnumStorageType(MappingSchema, dbDataType.SystemType);
 						if (type != null)
 						{
 							systemType = type;
@@ -742,10 +772,10 @@ namespace LinqToDB.Mapping
 		/// <returns>Expression with applied conversions.</returns>
 		public static Expression ApplyConversions(MappingSchema mappingSchema, Expression getterExpr, DbDataType dbDataType, IValueConverter? valueConverter, bool includingEnum)
 		{
-			return ApplyConversions(mappingSchema, getterExpr, dbDataType, valueConverter, includingEnum, canBeNull: false);
+			return ApplyConversions(mappingSchema, getterExpr, dbDataType, valueConverter, includingEnum, canBeNull: false, isColumn: false);
 		}
 
-		private static Expression ApplyConversions(MappingSchema mappingSchema, Expression getterExpr, DbDataType dbDataType, IValueConverter? valueConverter, bool includingEnum, bool canBeNull)
+		private static Expression ApplyConversions(MappingSchema mappingSchema, Expression getterExpr, DbDataType dbDataType, IValueConverter? valueConverter, bool includingEnum, bool canBeNull, bool isColumn)
 		{
 			// search for type preparation converter
 			var prepareConverter = mappingSchema.GetConvertExpression(getterExpr.Type, getterExpr.Type, false, false, ConversionType.ToDatabase);
@@ -819,13 +849,19 @@ namespace LinqToDB.Mapping
 					// For DataType.Enum we do not provide any additional conversion
 					if (valueConverter == null && includingEnum && dbDataType.DataType != DataType.Enum && getterExpr.Type.UnwrapNullableType().IsEnum)
 					{
+						// The database holds the values of the last enum in the chain. A value without a column keeps the first step:
+						// what it is compared with decides how it has to be written.
+						var mappedEnum = isColumn ? ConvertBuilder.GetMappedEnum(mappingSchema, getterExpr.Type) : null;
+
 						var type = dbDataType.SystemType != typeof(object) && !dbDataType.SystemType.UnwrapNullableType().IsEnum
 							? dbDataType.SystemType
-							: Converter.GetDefaultMappingFromEnumType(mappingSchema, getterExpr.Type);
+							: mappedEnum ?? Converter.GetDefaultMappingFromEnumType(mappingSchema, getterExpr.Type);
 
 						if (type != null)
 						{
-							var enumConverter = mappingSchema.GetConvertExpression(getterExpr.Type, type, conversionType: ConversionType.ToDatabase)!;
+							var enumConverter = type == mappedEnum
+								? ConvertBuilder.GetMappedEnumConverter(mappingSchema, getterExpr.Type, type, ConversionType.ToDatabase)
+								: mappingSchema.GetConvertExpression(getterExpr.Type, type, conversionType: ConversionType.ToDatabase)!;
 							getterExpr = InternalExtensions.ApplyLambdaToExpression(enumConverter, getterExpr);
 
 							convertLambda = mappingSchema.GetConvertExpression(
@@ -837,6 +873,10 @@ namespace LinqToDB.Mapping
 							if (convertLambda != null)
 							{
 								getterExpr = InternalExtensions.ApplyLambdaToExpression(convertLambda, getterExpr);
+							}
+							else if (type == mappedEnum)
+							{
+								getterExpr = ApplyConversions(mappingSchema, getterExpr, dbDataType, null, includingEnum, canBeNull, isColumn);
 							}
 						}
 					}
@@ -855,7 +895,7 @@ namespace LinqToDB.Mapping
 		/// <returns>Expression with applied conversions.</returns>
 		public Expression ApplyConversions(Expression getterExpr, DbDataType dbDataType, bool includingEnum)
 		{
-			return ApplyConversions(MappingSchema, getterExpr, dbDataType, ValueConverter, includingEnum, CanBeNull);
+			return ApplyConversions(MappingSchema, getterExpr, dbDataType, ValueConverter, includingEnum, CanBeNull, isColumn: true);
 		}
 
 		ColumnDescriptor[]? _valueSiblings;
