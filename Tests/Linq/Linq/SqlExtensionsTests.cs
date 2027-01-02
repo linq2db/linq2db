@@ -286,7 +286,7 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void Expr_Compiled_Interpolated_BuildsOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -331,7 +331,7 @@ namespace Tests.Linq
 				.ShouldBe([2]);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void Expr_Compiled_ArgumentArray([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);

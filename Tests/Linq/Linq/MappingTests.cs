@@ -1569,7 +1569,7 @@ namespace Tests.Linq
 		[ActiveIssue(4955, Configuration = TestProvName.AllMariaDB, SkipForLinqService = true,
 			ErrorTypeName = "System.OverflowException", ErrorMessage = "Arithmetic operation resulted in an overflow.",
 			Details = "CAST to BIGINT doesn't work in MariaDB, so 2147483648 comes back as an int and overflows on the way out.")]
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_Int64([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool inline, [Values(null, 1L)] long? first)
 		{
 			using var db = GetDataContext(context);
@@ -1613,7 +1613,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_UInt64([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool inline, [Values(null, 1ul)] ulong? first)
 		{
 			using var db = GetDataContext(context);
@@ -1657,7 +1657,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_UInt32([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool inline, [Values(null, 1u)] uint? first)
 		{
 			using var db = GetDataContext(context);
@@ -1701,7 +1701,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_Decimal([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool inline, [Values] bool isNull)
 		{
 			using var db = GetDataContext(context);
@@ -1745,7 +1745,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_Double([DataSources] string context, [Values] bool inline, [Values(null, 0D)] double? first)
 		{
 			using var db = GetDataContext(context);
@@ -1789,7 +1789,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4955"), QueryCacheTest]
 		public void MappingTypingByConstant_FromQuery_Float([DataSources] string context, [Values] bool inline, [Values(null, 0F)] float? first)
 		{
 			using var db = GetDataContext(context);

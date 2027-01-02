@@ -1371,7 +1371,7 @@ namespace Tests.Linq
 			db.LastQuery.ShouldBe(sql);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_Compiled_FormattableStringArgument([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1421,7 +1421,7 @@ namespace Tests.Linq
 			ids.ShouldContain(2);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_RawSqlString_TopLevel_QueryReused([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1495,7 +1495,7 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_Compiled_ArgumentArray([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1668,7 +1668,7 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_Compiled_EqualArgumentsBindCurrentValue([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1695,7 +1695,7 @@ namespace Tests.Linq
 				.ShouldBe(TimeSpan.Zero);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_Compiled_EqualArgumentArrayBindsCurrentValue([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1741,7 +1741,7 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSql_Compiled_Interpolated_BuildsOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1759,7 +1759,7 @@ namespace Tests.Linq
 			query2.GetCompiledQueryInfo().ShouldBeSameAs(query1.GetCompiledQueryInfo());
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000"), QueryCacheTest]
 		public void FromSqlScalar_Nested_Compiled_BuildsOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataConnection(context);
