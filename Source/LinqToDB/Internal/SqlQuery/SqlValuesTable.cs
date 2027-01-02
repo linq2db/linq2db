@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Threading;
 
 using LinqToDB.Internal.SqlQuery.Visitors;
@@ -38,7 +39,8 @@ namespace LinqToDB.Internal.SqlQuery
 		internal SqlValuesTable(ISqlExpression? source, List<Func<object, ISqlExpression>>? valueBuilders, IEnumerable<SqlField> fields, List<List<ISqlExpression>>? rows)
 		{
 			Source        = source;
-			ValueBuilders = valueBuilders;
+			// A copy: a field added to one table later must not add its builder to the other.
+			ValueBuilders = valueBuilders?.ToList();
 			Rows          = rows;
 
 			foreach (var field in fields)

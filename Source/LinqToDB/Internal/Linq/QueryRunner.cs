@@ -336,7 +336,9 @@ namespace LinqToDB.Internal.Linq
 					if (accessor.ClientToProviderConverter != null)
 						providerValue = accessor.ClientToProviderConverter(clientValue); 
 
-					if (dbDataType == null && accessor.DbDataTypeAccessor != null)
+					// The type of a list comes from an item, and a list without a value has none: the parent keys of an eager load
+					// have no value until the parents are read.
+					if (accessor.ItemAccessor == null && accessor.DbDataTypeAccessor != null)
 					{
 						dbDataType = accessor.DbDataTypeAccessor(clientValue);
 					}

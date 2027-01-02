@@ -29,6 +29,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>KeyedQuery: the child references a parent expression that can't be expressed as a <c>VALUES</c> key (e.g. <c>Contains</c> / <c>Any</c> on a parent collection, or a parent ref used only in a projection).</summary>
 		ComplexParentReference,
 
+		/// <summary>KeyedQuery: the converter of a parent key turns NULL into another stored value, so the key of an absent parent can't be told from the key of a parent that has that value.</summary>
+		ConvertedNullKey,
+
 		/// <summary>CteUnion: the batch succeeded for some eager loads but did not include this one (e.g. a branch with zero detail placeholders was skipped).</summary>
 		BatchCacheMiss,
 

@@ -10,6 +10,7 @@ using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -17,6 +18,13 @@ namespace LinqToDB.Internal.Linq.Builder
 {
 	sealed class EnumerableContext : BuildContextBase
 	{
+		/// <summary>
+		/// A part of the parent keys of a keyed eager load.
+		/// </summary>
+		/// <param name="IsNullOfAbsentRow">The part is NULL only when the parent row it belongs to is absent.</param>
+		/// <param name="ConvertedColumn">The parent column, when it or the mapping schema converts its values.</param>
+		internal readonly record struct ParentKeyPart(bool IsNullOfAbsentRow, ColumnDescriptor? ConvertedColumn);
+
 		public override Expression?    Expression    { get; }
 		public override MappingSchema  MappingSchema => Builder.MappingSchema;
 		public          SqlValuesTable Table         { get; }
@@ -25,22 +33,27 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		readonly EnumerableParameterizationConfig? _parameterization;
 
-		public EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, ISqlExpression source, SelectQuery query, Type elementType, EnumerableParameterizationConfig? parameterization = null)
+		// Set when the rows are the parent keys of a keyed eager load.
+		readonly ParentKeyPart[]? _parentKeys;
+
+		public EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, ISqlExpression source, SelectQuery query, Type elementType, EnumerableParameterizationConfig? parameterization = null, ParentKeyPart[]? parentKeys = null)
 			: base(translationModifier, builder, elementType, query)
 		{
 			Table             = new SqlValuesTable(source);
 			_parameterization = parameterization;
+			_parentKeys       = parentKeys;
 
 			SelectQuery.From.Table(Table);
 		}
 
-		EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, Expression expression, SelectQuery query, SqlValuesTable table, Type elementType, EnumerableParameterizationConfig? parameterization)
+		EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, Expression expression, SelectQuery query, SqlValuesTable table, Type elementType, EnumerableParameterizationConfig? parameterization, ParentKeyPart[]? parentKeys)
 			: base(translationModifier, builder, elementType, query)
 		{
 			Parent            = null;
 			Table             = table;
 			Expression        = expression;
 			_parameterization = parameterization;
+			_parentKeys       = parentKeys;
 		}
 
 		static readonly ConstructorInfo _parameterConstructor =
@@ -75,7 +88,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (memberExpression.Expression == null)
 				return null;
 
-			var currentDescriptor = Builder.CurrentDescriptor;
+			var parentKey = GetParentKey(memberExpression);
+
+			// A parent key is sent as its own column stores it, whatever column it is compared with.
+			var currentDescriptor = parentKey.ConvertedColumn ?? Builder.CurrentDescriptor;
 
 			var isSpecial = SequenceHelper.IsSpecialProperty(memberExpression, memberExpression.Type, "item");
 
@@ -102,7 +118,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Utils.MakeUniqueNames([fieldName], _fieldsMap.Select(x => ((SqlField)x.placeholder.Sql).Name), x => x, (e, v, s) => fieldName = v);
 
 			var entityDescriptor = MappingSchema.GetEntityDescriptor(memberExpression.Expression.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated);
-			var entityColumnDescriptor = entityDescriptor.FindColumnDescriptor(memberExpression.Member);
+			var entityColumnDescriptor = parentKey.ConvertedColumn == null ? entityDescriptor.FindColumnDescriptor(memberExpression.Member) : null;
 
 			var dbDataType = currentDescriptor?.GetDbDataType(true)
 							 ?? entityColumnDescriptor?.GetDbDataType(true)
@@ -114,8 +130,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			var canBeNull        = possibleNull || entityColumnDescriptor?.CanBeNull != false;
-			var field            = new SqlField(dbDataType, fieldName, canBeNull);
+			var canBeNull        = _parentKeys != null
+				? CanParentKeyBeNull(memberExpression)
+				: possibleNull || entityColumnDescriptor?.CanBeNull != false;
+			var field            = new SqlField(dbDataType, fieldName, canBeNull)
+			{
+				IsNullOfAbsentRow = canBeNull && parentKey.IsNullOfAbsentRow,
+			};
+
+			if (parentKey.ConvertedColumn != null)
+				field.ColumnDescriptor = parentKey.ConvertedColumn;
+
 			var fieldPlaceholder = ExpressionBuilder.CreatePlaceholder(this, field, memberExpression);
 
 			_fieldsMap.Add((memberExpression, currentDescriptor, fieldPlaceholder));
@@ -123,6 +148,51 @@ namespace LinqToDB.Internal.Linq.Builder
 			Table.AddFieldWithValueBuilder(field, valueGetter);
 
 			return fieldPlaceholder;
+		}
+
+		// A parent key is NULL only when its type can hold null. Over a nullable foreign key a key reported as nullable
+		// without need turns the join into `fk = key OR fk IS NULL AND key IS NULL`, which databases run far slower.
+		bool CanParentKeyBeNull(Expression keyPart)
+		{
+			while (keyPart is MemberExpression { Expression: { } owner } member)
+			{
+				if (MappingSchema.GetCanBeNull(member.Type))
+					return true;
+
+				keyPart = owner;
+			}
+
+			return MappingSchema.GetCanBeNull(ElementType);
+		}
+
+		// A key of one part is a bare value, and one of several is a tuple that keeps the parts from the eighth on in Rest.
+		ParentKeyPart GetParentKey(Expression keyPart)
+		{
+			if (_parentKeys == null)
+				return default;
+
+			if (_parentKeys.Length == 1)
+				return _parentKeys[0];
+
+			var path = new Stack<string>();
+
+			while (keyPart is MemberExpression { Expression: { } owner } member)
+			{
+				path.Push(member.Member.Name);
+				keyPart = owner;
+			}
+
+			var first = 0;
+
+			while (path.Count > 1 && string.Equals(path.Peek(), "Rest", StringComparison.Ordinal))
+			{
+				first += 7;
+				path.Pop();
+			}
+
+			return path.Count > 0 && path.Peek() is ['I', 't', 'e', 'm', >= '1' and <= '7' and var number]
+				? _parentKeys[first + number - '1']
+				: default;
 		}
 
 		static Expression BuildNullPropagationGetter(ParameterExpression objectVariable, ParameterExpression resultVariable, List<MemberInfo> members, int memberIndex, Func<Expression, Expression> finalizer)
@@ -236,6 +306,24 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression BuildGetter(Expression accessor)
 			{
+				var getter = BuildValue(accessor);
+
+				// The conversions of a parent key are those of its column, which can be not nullable. They have no answer for the
+				// NULL of an absent row.
+				if (_parentKeys != null && accessor.Type.IsNullableOrReferenceType && descriptor?.ValueConverter?.HandlesNulls != true)
+				{
+					getter = Expression.Condition(
+						Expression.Equal(accessor, Expression.Constant(null, accessor.Type)),
+						Expression.New(_sqlValueConstructor, Expression.Constant(dbDataType), Expression.Constant(null, typeof(object))),
+						getter,
+						typeof(ISqlExpression));
+				}
+
+				return getter;
+			}
+
+			Expression BuildValue(Expression accessor)
+			{
 				if (descriptor != null)
 					accessor = descriptor.ApplyConversions(accessor, dbDataType, true);
 				else
@@ -243,11 +331,25 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (accessor.Type == typeof(DataParameter))
 				{
+					var localGenerator = new ExpressionGenerator();
+					var variable = localGenerator.AssignToVariable(accessor);
+
+					if (_parentKeys != null)
+					{
+						// A parent key is inlined like the keys that need no conversion: there can be more of them than a command
+						// takes parameters, and ClickHouse takes none.
+						localGenerator.AddExpression(
+							Expression.New(
+								_sqlValueConstructor,
+								Expression.Property(variable, Reflection.Methods.LinqToDB.DataParameter.DbDataType),
+								Expression.Property(variable, Reflection.Methods.LinqToDB.DataParameter.Value)));
+
+						return localGenerator.Build();
+					}
+
 					// Columns whose mapping returns DataParameter are always rendered as parameters
 					// regardless of EnumerableParameterizationConfig — the DataParameter carries provider
 					// metadata (Direction/Size/DbType) that would be lost if inlined as a literal.
-					var localGenerator = new ExpressionGenerator();
-					var variable = localGenerator.AssignToVariable(accessor);
 					localGenerator.AddExpression(
 					Expression.New(
 						_parameterConstructor,
@@ -291,7 +393,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (flags.IsTable() || flags.IsAssociationRoot() || flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsExtractProjection())
 					return path;
 
-				var isScalar = MappingSchema.IsScalarType(ElementType);
+				var isScalar = MappingSchema.IsScalarType(ElementType) || _parentKeys is [{ ConvertedColumn: not null }];
 				if (isScalar || Builder.CurrentDescriptor != null)
 				{
 					var dbType = Builder.CurrentDescriptor?.GetDbDataType(true) ?? MappingSchema.GetDbDataType(ElementType);
@@ -299,7 +401,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						if (path.Type != ElementType)
 						{
-							path = ((ContextRefExpression)path).WithType(ElementType);
+							// A conversion of the row arrives as a reference of the target type, see SequenceHelper.ReplaceContext.
+							var element = SequenceHelper.CreateSpecialProperty(((ContextRefExpression)path).WithType(ElementType), ElementType, "item");
+							return Expression.Convert(element, path.Type);
 						}
 
 						var specialProp = SequenceHelper.CreateSpecialProperty(path, ElementType, "item");
@@ -325,7 +429,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		public override IBuildContext Clone(CloningContext context)
 		{
 			var result = new EnumerableContext(TranslationModifier, Builder, Expression!, context.CloneElement(SelectQuery),
-				context.CloneElement(Table), ElementType, _parameterization);
+				context.CloneElement(Table), ElementType, _parameterization, _parentKeys);
 
 			context.RegisterCloned(this, result);
 

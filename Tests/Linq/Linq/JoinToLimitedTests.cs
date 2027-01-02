@@ -5,6 +5,8 @@ using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -345,6 +347,103 @@ namespace Tests.Linq
 					  from c in cg.Distinct()
 					  select new { o, c };
 
+			AreEqual(exp, act);
+		}
+
+		// Both tests below put a limited query on the FROM side of a multi-source FROM and read more rows
+		// than its own limit, so a provider that escalates the TOP to the whole joined result returns one
+		// row instead of two. The count assertion on the expected side is what keeps them sensitive: with
+		// a single child the two outcomes coincide and the tests would pass against the defect.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void JoinFromLimited([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expParents = Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var actParents = db.Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var exp = from p in expParents
+					  from c in Child.Where(c => c.ParentID == p.ParentID)
+					  select new { p.ParentID, c.ChildID };
+
+			var act = from p in actParents
+					  from c in db.Child.Where(c => c.ParentID == p.ParentID)
+					  select new { p.ParentID, c.ChildID };
+
+			exp.Count()
+				.ShouldBe(2);
+			AreEqual(exp, act);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void CrossJoinFromLimited([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expParents = Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var actParents = db.Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var exp = from p in expParents
+					  from c in Child.Where(c => c.ParentID == 2)
+					  select new { p.ParentID, c.ChildID };
+
+			var act = from p in actParents
+					  from c in db.Child.Where(c => c.ParentID == 2)
+					  select new { p.ParentID, c.ChildID };
+
+			exp.Count()
+				.ShouldBe(2);
+			AreEqual(exp, act);
+		}
+
+		// The loss the rule accepts. A limited source LEFT JOINed to the "one" side on its whole primary key
+		// returns exactly one row per limited row, so escalating the TOP to the joined result picks the same
+		// rows - ASE answers this correctly, and it is refused here anyway. The rule reads neither join
+		// cardinality nor key uniqueness, and narrowing it would take unique-key analysis plus a purity check
+		// on the enclosing query, for one provider: the simpler rule is kept and the loss is pinned instead.
+		// The limits of any future exception are the four shapes that are wrong on ASE today: a WHERE on the
+		// joined column, an outer ORDER BY, an INNER JOIN dropping an unmatched row, and a LEFT JOIN to the
+		// "many" side.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void LeftJoinFromLimitedToUniqueKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expChildren = Child
+				.Where(c => c.ParentID == 2)
+				.Take(2);
+
+			var actChildren = db.Child
+				.Where(c => c.ParentID == 2)
+				.Take(2);
+
+			var exp = from c in expChildren
+					  join p in Parent on c.ParentID equals p.ParentID into pg
+					  from p in pg.DefaultIfEmpty()
+					  select new { c.ChildID, ParentID = p == null ? (int?)null : p.ParentID };
+
+			var act = from c in actChildren
+					  join p in db.Parent on c.ParentID equals p.ParentID into pg
+					  from p in pg.DefaultIfEmpty()
+					  select new { c.ChildID, ParentID = p == null ? (int?)null : p.ParentID };
+
+			// One row per limited child, so the limit and the joined result agree: every other provider
+			// returns both rows, and so would ASE if the shape reached it.
+			exp.Count()
+				.ShouldBe(2);
 			AreEqual(exp, act);
 		}
 	}

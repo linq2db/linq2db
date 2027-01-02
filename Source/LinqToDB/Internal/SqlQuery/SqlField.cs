@@ -58,6 +58,8 @@ namespace LinqToDB.Internal.SqlQuery
 			CreateOrder      = field.CreateOrder;
 			ColumnDescriptor = field.ColumnDescriptor;
 			IsDynamic        = field.IsDynamic;
+
+			IsNullOfAbsentRow = field.IsNullOfAbsentRow;
 		}
 
 		public SqlField(ColumnDescriptor column)
@@ -87,6 +89,12 @@ namespace LinqToDB.Internal.SqlQuery
 		public bool              SkipOnEntityFetch { get; set; }
 		public string?           CreateFormat      { get; set; }
 		public int?              CreateOrder       { get; set; }
+
+		/// <summary>
+		/// The value is NULL only when the row it was read from is absent. As with a column of an outer joined table, that
+		/// NULL is known only to the queries that have <see cref="Table"/> in scope, see <see cref="NullabilityContext"/>.
+		/// </summary>
+		internal bool           IsNullOfAbsentRow { get; init; }
 
 		public SqlField? BasedOn { get; set; }
 

@@ -15,6 +15,7 @@ using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Mapping;
 using LinqToDB.Metrics;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -37,9 +38,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// execution context, written by a key-extraction harvester and read by the child's VALUES parameter.
 		/// Inner eager loads within the child query fall back to Default strategy.
 		/// </summary>
+		/// <param name="projection">The parent's projection, which holds <paramref name="eagerLoad"/>.</param>
 		Expression? ProcessEagerLoadingKeyedQuery(
 			IBuildContext          buildContext,
 			SqlEagerLoadExpression eagerLoad,
+			Expression             projection,
 			ParameterExpression    queryParameter,
 			List<Harvester>        harvesters,
 			Expression[]           previousKeys,
@@ -76,6 +79,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			foreach (var dependency in dependencies)
+			{
+				if (IsNullKeyConverted(buildContext, dependency, eagerLoad, projection))
+				{
+					state.FallbackReason = EagerLoadFallbackReason.ConvertedNullKey;
+					return null;
+				}
+			}
+
 			var clonedParentContext = cloningContext.CloneContext(buildContext);
 			clonedParentContext     = new EagerContext(new SubQueryContext(clonedParentContext), buildContext.ElementType);
 
@@ -86,12 +98,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var mainKeys   = new Expression[dependencies.Count];
 			var detailKeys = new Expression[dependencies.Count];
+			var keyParts   = new EnumerableContext.ParentKeyPart[dependencies.Count];
 
 			int i = 0;
 			foreach (var dependency in dependencies)
 			{
-				mainKeys[i]   = dependency;
+				// The database gets NULL for a key whose row can be absent, and so decides which children such a parent has.
+				mainKeys[i]   = CanKeyBeAbsent(buildContext, dependency, eagerLoad, projection)
+					? Expression.Convert(dependency, dependency.Type.MakeNullable())
+					: dependency;
 				detailKeys[i] = cloningContext.CloneExpression(dependency);
+				keyParts[i]   = GetParentKeyPart(buildContext, dependency);
 				++i;
 			}
 
@@ -99,6 +116,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var mainType   = clonedParentContext.ElementType;
 			var detailType = TypeHelper.GetEnumerableElementType(eagerLoad.Type);
+
+			// The child is a query of its own, and a CteUnion batch nested in it numbers the child rows by the current
+			// ordering. The parent's ordering must not be there: the child has none of its tables.
+			using var orderByIsolation = IsolateOrderBy();
 
 			if (dependencies.Count == 0)
 			{
@@ -183,6 +204,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				// (which repurposes the keys harvester slot) cannot clobber the keys.
 				var keysDataIndex = harvesters.Count;
 				harvesters.Add(new KeysDataSlotHarvester(keysDataIndex));
+				_keyedQueryKeys[keysDataIndex] = keyParts;
 
 				// Source: local key collection read from that dedicated slot (written by the keys step).
 				var sourceExpr = _buildKeyedQueryKeysSourceMethodInfo
@@ -218,8 +240,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					// then project to KeyDetailEnvelope using the child FK as the grouping key.
 					var containsMethod = Methods.Enumerable.Contains.MakeGenericMethod(keyType);
 
+					if (childFkExpr!.Type != keyType)
+						childFkExpr = Expression.Convert(childFkExpr, keyType);
+
 					// Replace the equality with Contains
-					var capturedFk = childFkExpr!;
+					var capturedFk = childFkExpr;
 					var modifiedSequence = correctedSequence.Transform(
 						(detailKey: detailKeys[0], containsMethod, sourceExpr, capturedFk),
 						static (ctx, e) =>
@@ -253,8 +278,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					// first 7 members. Instead carry the key as an explicit tuple rebuilt from its leaf
 					// accessors (the same New-based shape used for the VALUES keys), so every leaf is carried
 					// as its own scalar column and the client reconstructs the full nested key by index.
+					// A member with a converted column is not a column of the tuple either, so it would be left out.
 					var carriedKey = (Expression)keyParameter;
-					if (mainKeys.Length >= ValueTupleTypes.Length)
+					if (mainKeys.Length >= ValueTupleTypes.Length || mainKeys.Length > 1 && Array.Exists(keyParts, part => part.ConvertedColumn != null))
 					{
 						var keyLeaves = new Expression[mainKeys.Length];
 						for (var li = 0; li < mainKeys.Length; li++)
@@ -307,6 +333,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					foreach (var dep in dependencies)
 					{
 						keyDetailKeys[ki] = keyCloningContext.CloneExpression(dep);
+						if (keyDetailKeys[ki].Type != mainKeys[ki].Type)
+							keyDetailKeys[ki] = Expression.Convert(keyDetailKeys[ki], mainKeys[ki].Type);
 						++ki;
 					}
 				}
@@ -344,13 +372,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				_buildVisitor = saveVisitor;
 
 				IBuildContext? detailSequence = null;
+				var            skipNullKeys   = false;
 
 				if (containsSequence != null)
 				{
 					var tagLines   = Tag?.Lines.Count ?? 0;
 					var extensions = SqlQueryExtensions?.Count ?? 0;
 
-					detailSequence = BuildKeyColumnDetailSequence(containsSequence, sourceExpr, childFkExpr!, keyType, detailType, keyDetailType);
+					detailSequence = BuildKeyColumnDetailSequence(containsSequence, sourceExpr, childFkExpr!, keyType, detailType, keyDetailType, out var canFkBeNull);
+
+					// The NULL key of an absent row matches the children whose foreign key is NULL, and here there are none.
+					skipNullKeys = detailSequence != null && keyType != detailKeyExpression.Type && !canFkBeNull;
 
 					if (detailSequence == null)
 					{
@@ -366,7 +398,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				detailSequence ??= BuildSequence(new BuildInfo((IBuildContext?)null, BuildCorrelatedChild(),
 					new SelectQuery()));
 
-				var parameters = new object?[] { detailSequence, mainKeyExpression, queryParameter, harvesters, orderByToApply, detailKeys, keysDataIndex, keyExtractionSequence, state };
+				var parameters = new object?[] { detailSequence, mainKeyExpression, queryParameter, harvesters, orderByToApply, detailKeys, keysDataIndex, skipNullKeys, keyExtractionSequence, state };
 
 				resultExpression = _buildKeyedQueryHarvesterAttachedMethodInfo
 					.MakeGenericMethod(keyType, detailType)
@@ -390,6 +422,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <item>A dependency appears only in a projection, not in a filter.</item>
 		/// <item>A dependency appears in a complex filter expression (e.g., <c>.Contains()</c>,
 		///   <c>.Any()</c>, subqueries referencing parent navigation collections).</item>
+		/// <item>A dependency is compared under a conversion, and not every dependency is a column
+		///   (see <see cref="IsKeyColumn"/>).</item>
 		/// </list>
 		/// </para>
 		/// </summary>
@@ -401,11 +435,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression[]        previousKeys)
 		{
 			var foundInSimpleBinary = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+			var foundConverted      = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
 			foundInSimpleBinary.AddRange(previousKeys); // previousKeys are always acceptable
 
 			// Check association predicate
 			if (predicate != null)
-				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary);
+				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary, foundConverted);
 
 			// Walk Where lambdas in the method call chain
 			var current = sequenceExpression;
@@ -420,7 +455,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						var whereLambda = mce.Arguments[1].UnwrapLambda();
 						if (whereLambda != null)
-							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary);
+							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary, foundConverted);
 					}
 
 					current = mce.Arguments[0];
@@ -436,21 +471,208 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// Every dependency must have been found in a simple binary comparison
-			return allDependencies.All(foundInSimpleBinary.Contains);
+			if (allDependencies.All(foundInSimpleBinary.Contains))
+				return true;
+
+			// Over a nullable foreign key the comparison converts the parent key, (int?)parent.Id == child.ParentId. That is
+			// accepted only when every key is a column: other converted keys keep falling back to Default. So does native
+			// Access, which the flag marks: it also rejects the FROM-less SELECT the keys are sent in.
+			return !DataContext.SqlProviderFlags.IsFromRequiredForSubQueryColumn
+				&& allDependencies.All(d => (foundInSimpleBinary.Contains(d) || foundConverted.Contains(d)) && IsKeyColumn(context, d));
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when <paramref name="key"/> reads a column of a parent table.
+		/// </summary>
+		bool IsKeyColumn(IBuildContext context, Expression key)
+		{
+			return BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression placeholder
+				&& UnwrapColumn(placeholder.Sql) is SqlField;
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when <paramref name="key"/> can be NULL in a parent row although its type has no value
+		/// for that, usually because the key belongs to an optional row that is absent.
+		/// A collection that is read only when that row is there, like one loaded into its entity, does not count: its key is
+		/// not reported as nullable, which would make the join over a nullable foreign key slower.
+		/// </summary>
+		bool CanKeyBeAbsent(IBuildContext context, Expression key, SqlEagerLoadExpression eagerLoad, Expression projection)
+		{
+			if (!key.Type.IsValueType || MappingSchema.GetCanBeNull(key.Type))
+				return false;
+
+			if (BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is not SqlPlaceholderExpression placeholder)
+				return false;
+
+			if (!placeholder.Sql.CanBeNullable(NullabilityContext.GetContext(placeholder.SelectQuery ?? context.SelectQuery)))
+				return false;
+
+			return UnwrapColumn(placeholder.Sql) is not SqlField { CanBeNull: false, Table: { } table } || !IsReadOnlyWithRow(table, eagerLoad, projection);
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when <paramref name="projection"/> reads the collection only where the row of
+		/// <paramref name="table"/> is there.
+		/// </summary>
+		static bool IsReadOnlyWithRow(ISqlTableSource table, SqlEagerLoadExpression eagerLoad, Expression projection)
+		{
+			var presentColumns = new PresentColumnsCollector().Collect(projection, eagerLoad.SequenceExpression);
+
+			return presentColumns.Exists(sql => UnwrapColumn(sql) is SqlField present && ReferenceEquals(present.Table, table));
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the row of <paramref name="key"/> can be absent and the converter of its column
+		/// has another stored value for NULL. The key is read converted, so that of an absent row is the same as the key of a
+		/// row that has the value.
+		/// </summary>
+		bool IsNullKeyConverted(IBuildContext context, Expression key, SqlEagerLoadExpression eagerLoad, Expression projection)
+		{
+			if (BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is not SqlPlaceholderExpression placeholder
+				|| QueryHelper.GetValueConverter(placeholder.Sql) is not { HandlesNulls: true } converter)
+			{
+				return false;
+			}
+
+			var nullability = NullabilityContext.GetContext(placeholder.SelectQuery ?? context.SelectQuery);
+
+			var canRowBeAbsent = UnwrapColumn(placeholder.Sql) is SqlField { IsNullOfAbsentRow: false, Table: { } table }
+				? nullability.CanBeNullSource(table) != false && !IsReadOnlyWithRow(table, eagerLoad, projection)
+				: placeholder.Sql.CanBeNullable(nullability);
+
+			if (!canRowBeAbsent)
+				return false;
+
+			var providerType = converter.FromProviderExpression.Parameters[0].Type;
+			var nullValue    = Expression.Constant(MappingSchema.GetDefaultValue(providerType), providerType);
+			var modelValue   = InternalExtensions.ApplyLambdaToExpression(converter.FromProviderExpression, nullValue);
+
+			return InternalExtensions.ApplyLambdaToExpression(converter.ToProviderExpression, modelValue).EvaluateExpression() != null;
+		}
+
+		/// <summary>
+		/// Describes the column <paramref name="key"/> reads, for the table the keys are sent in.
+		/// Whether the column can be NULL in a row that is there matters because the Default strategy builds the child filter
+		/// from that alone: <c>fk &lt;&gt; key</c> gets no <c>OR key IS NULL</c> for a key that is NULL only because its row
+		/// is absent.
+		/// </summary>
+		EnumerableContext.ParentKeyPart GetParentKeyPart(IBuildContext context, Expression key)
+		{
+			if (BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is not SqlPlaceholderExpression placeholder)
+				return default;
+
+			var column = QueryHelper.GetColumnDescriptor(placeholder.Sql);
+
+			return new(
+				!placeholder.Sql.CanBeNullable(NullabilityContext.NonQuery),
+				column?.ValueConverter != null || !MappingSchema.IsScalarType(key.Type) ? column : null);
+		}
+
+		/// <summary>
+		/// Collects the columns that are known to be not NULL wherever a projection reads an eager-loaded collection:
+		/// <c>parent == null ? null : new Parent { Children = collection }</c>.
+		/// </summary>
+		sealed class PresentColumnsCollector : ExpressionVisitorBase
+		{
+			readonly List<ISqlExpression> _present = new();
+
+			Expression            _sequence = default!;
+			List<ISqlExpression>? _result;
+
+			public List<ISqlExpression> Collect(Expression projection, Expression sequenceExpression)
+			{
+				_sequence = sequenceExpression;
+
+				Visit(projection);
+
+				return _result ?? [];
+			}
+
+			internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node)
+			{
+				if (ExpressionEqualityComparer.Instance.Equals(node.SequenceExpression, _sequence))
+				{
+					// The collection can be read in several places, a column has to be there in all of them.
+					if (_result == null)
+						_result = [.. _present];
+					else
+						_result.RemoveAll(sql => !_present.Contains(sql));
+				}
+
+				return node;
+			}
+
+			protected override Expression VisitConditional(ConditionalExpression node)
+			{
+				Visit(node.Test);
+
+				var count = _present.Count;
+
+				AddPresent(node.Test, true);
+				Visit(node.IfTrue);
+				_present.RemoveRange(count, _present.Count - count);
+
+				AddPresent(node.Test, false);
+				Visit(node.IfFalse);
+				_present.RemoveRange(count, _present.Count - count);
+
+				return node;
+			}
+
+			void AddPresent(Expression test, bool isTrue)
+			{
+				switch (test)
+				{
+					case BinaryExpression { NodeType: ExpressionType.AndAlso } both when isTrue:
+						AddPresent(both.Left, isTrue);
+						AddPresent(both.Right, isTrue);
+						break;
+
+					case BinaryExpression { NodeType: ExpressionType.OrElse } neither when !isTrue:
+						AddPresent(neither.Left, isTrue);
+						AddPresent(neither.Right, isTrue);
+						break;
+
+					case UnaryExpression { NodeType: ExpressionType.Not } negation:
+						AddPresent(negation.Operand, !isTrue);
+						break;
+
+					case MarkerExpression marker:
+						AddPresent(marker.InnerExpression, isTrue);
+						break;
+
+					case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } comparison
+						when isTrue == (comparison.NodeType == ExpressionType.NotEqual):
+					{
+						var tested = comparison.Right.IsNullValue ? comparison.Left : comparison.Left.IsNullValue ? comparison.Right : null;
+
+						if (tested?.UnwrapConvert() is SqlPlaceholderExpression placeholder)
+							_present.Add(placeholder.Sql);
+
+						break;
+					}
+
+					case SqlReaderIsNullExpression isNull when isTrue == isNull.IsNot:
+						_present.Add(isNull.Placeholder.Sql);
+						break;
+				}
+			}
 		}
 
 		/// <summary>
 		/// Visits the expression and marks dependencies that appear as operands of simple binary
 		/// comparison operators (Equal, GreaterThan, etc.). Dependencies found in other contexts
-		/// (method calls, subqueries) are NOT marked.
+		/// (method calls, subqueries) are NOT marked. An operand that is a converted dependency
+		/// is marked in <paramref name="foundConverted"/>.
 		/// </summary>
 		static void CollectSimpleBinaryDependencies(
 			IBuildContext       context,
 			Expression          expression,
 			HashSet<Expression> allDependencies,
-			HashSet<Expression> found)
+			HashSet<Expression> found,
+			HashSet<Expression> foundConverted)
 		{
-			expression.Visit((allDependencies, found), static (ctx, e) =>
+			expression.Visit((allDependencies, found, foundConverted), static (ctx, e) =>
 			{
 				if (e is BinaryExpression binary &&
 					binary.NodeType is ExpressionType.Equal
@@ -460,12 +682,23 @@ namespace LinqToDB.Internal.Linq.Builder
 						or ExpressionType.LessThan
 						or ExpressionType.LessThanOrEqual)
 				{
-					if (ctx.allDependencies.Contains(binary.Left))
-						ctx.found.Add(binary.Left);
-					if (ctx.allDependencies.Contains(binary.Right))
-						ctx.found.Add(binary.Right);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.foundConverted, binary.Left);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.foundConverted, binary.Right);
 				}
 			});
+
+			static void MarkDependency(HashSet<Expression> allDependencies, HashSet<Expression> found, HashSet<Expression> foundConverted, Expression operand)
+			{
+				if (allDependencies.Contains(operand))
+				{
+					found.Add(operand);
+					return;
+				}
+
+				var unwrapped = operand.UnwrapConvert();
+				if (allDependencies.Contains(unwrapped))
+					foundConverted.Add(unwrapped);
+			}
 		}
 
 		/// <summary>
@@ -651,8 +884,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression childFk,
 			Type       keyType,
 			Type       detailType,
-			Type       keyDetailType)
+			Type       keyDetailType,
+			out bool   canFkBeNull)
 		{
+			canFkBeNull = true;
+
 			var fkRoot = childFk;
 
 			while (true)
@@ -752,6 +988,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (BuildSqlExpression(filterSequence, childFk.Replace(fkParameter, rowRef)) is not SqlPlaceholderExpression keyPlaceholder)
 				return null;
+
+			canFkBeNull = keyPlaceholder.Sql.CanBeNullable(NullabilityContext.GetContext(filterSequence.SelectQuery));
 
 			// EagerContext keeps a reference to the built sequence from being expanded to the query below it,
 			// which would bypass the filter.
@@ -957,6 +1195,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return false;
 		}
 
+		/// <summary>
+		/// Replaces the parent keys in a child sequence with the members of <paramref name="keyParameter"/>.
+		/// </summary>
 		static Expression ReplaceDetailKeysWithParameter(
 			Expression           expression,
 			Expression[]         detailKeys,
@@ -970,18 +1211,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					? keyParameter
 					: AccessValueTupleField(keyParameter, idx);
 
+				// Read by its member, a lifted key stays a member access as the key it stands for: a comparison treats an operand
+				// under a conversion in its own way.
 				if (keyAccess.Type != detailKeys[idx].Type)
-					keyAccess = Expression.Convert(keyAccess, detailKeys[idx].Type);
+					keyAccess = ExpressionHelper.Property(keyAccess, nameof(Nullable<>.Value));
 
 				replacements[detailKeys[idx]] = keyAccess;
 			}
 
-			return expression.Transform(replacements, static (ctx, e) =>
-			{
-				if (ctx.TryGetValue(e, out var replacement))
-					return replacement;
-				return e;
-			})!;
+			return expression.Transform(replacements, static (ctx, e) => ctx.TryGetValue(e, out var replacement) ? replacement : e)!;
 		}
 
 		// Canonicalize key order so the inlined VALUES table is identical regardless of which extraction
@@ -1094,6 +1332,20 @@ namespace LinqToDB.Internal.Linq.Builder
 			return Expression.Call(getKeys, ExecutionContextParam, ExpressionInstances.Int32(keysDataIndex));
 		}
 
+		// By the slot the keys are kept in.
+		readonly Dictionary<int, EnumerableContext.ParentKeyPart[]> _keyedQueryKeys = new();
+
+		/// <summary>
+		/// Returns the parts of the parent keys, or <see langword="null"/> when <paramref name="expression"/> is not the keys
+		/// source of a keyed eager load, see <see cref="BuildKeyedQueryKeysSource{TKey}"/>.
+		/// </summary>
+		internal EnumerableContext.ParentKeyPart[]? GetKeyedQueryKeys(Expression expression)
+		{
+			return expression is MethodCallExpression { Arguments: [_, ConstantExpression { Value: int keysDataIndex }] } call && call.IsSameGenericMethod(_getKeysAtMethodInfo)
+				? _keyedQueryKeys[keysDataIndex]
+				: null;
+		}
+
 		static readonly MethodInfo _buildKeyedQueryHarvesterAttachedMethodInfo =
 			typeof(ExpressionBuilder).GetMethod(nameof(BuildKeyedQueryHarvesterAttached), BindingFlags.Instance | BindingFlags.NonPublic)
 			?? throw new InvalidOperationException();
@@ -1106,6 +1358,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			List<(LambdaExpression, bool)>? additionalOrderBy,
 			Expression[]                    previousKeys,
 			int                             keysDataIndex,
+			bool                            skipNullKeys,
 			IBuildContext                   keyExtractionSequence,
 			EagerLoadState                  state)
 			where TKey : notnull
@@ -1118,7 +1371,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (!BuildQuery(keyQuery, keyExtractionSequence, queryParameter, ref harvesters!, previousKeys))
 				return keyQuery.ErrorExpression!;
 
-			var keyHarvester = new KeyedQueryKeysHarvester<TKey>(keyQuery) { MainKeyExpression = keyExpression, KeysDataIndex = keysDataIndex };
+			var keyHarvester = new KeyedQueryKeysHarvester<TKey>(keyQuery) { MainKeyExpression = keyExpression, KeysDataIndex = keysDataIndex, SkipNullKeys = skipNullKeys };
 			harvesters.Add(keyHarvester);
 
 			// --- Step 2: Build child query harvester ---
@@ -1168,6 +1421,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			public Func<object, TKey>? BufferKeyExtractor { get; set; }
 
 			/// <summary>
+			/// Set during buffer setup when a buffer row can have no key: tells whether it has one.
+			/// It has none when the parent comes from an optional association and its row is absent.
+			/// The collection is not read for such a row, see <see cref="CanKeyBeAbsent"/>.
+			/// </summary>
+			public Func<object, bool>? BufferHasKey { get; set; }
+
+			/// <summary>
 			/// The main key expression (composed of SqlPlaceholderExpressions) used to build BufferKeyExtractor.
 			/// </summary>
 			public Expression? MainKeyExpression { get; set; }
@@ -1178,6 +1438,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			/// <summary>Dedicated execution-context slot this harvester writes the extracted keys into; the child reads them from there.</summary>
 			public int KeysDataIndex { get; set; }
 
+			/// <summary>Set when a NULL key matches no child, so it is not sent.</summary>
+			public bool SkipNullKeys { get; set; }
+
 			public KeyedQueryKeysHarvester(Query<TKey> query)
 			{
 				_query = query;
@@ -1185,7 +1448,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public override object Execute(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context)
 			{
-				var keys = SortKeysDeterministically(_query.GetResultEnumerable(dataContext, expressions, context).ToArray());
+				var keys = PrepareKeys(_query.GetResultEnumerable(dataContext, expressions, context).ToArray());
 				// The child reads its parent keys from the dedicated KeysDataIndex slot. See BuildKeyedQueryHarvesterAttached.
 				context?.SetResult(KeysDataIndex, keys);
 				return keys;
@@ -1193,7 +1456,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public override async Task<object> ExecuteAsync(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context, CancellationToken cancellationToken)
 			{
-				var keys = SortKeysDeterministically(await _query.GetResultEnumerable(dataContext, expressions, context)
+				var keys = PrepareKeys(await _query.GetResultEnumerable(dataContext, expressions, context)
 					.ToArrayAsync(cancellationToken).ConfigureAwait(false));
 				context?.SetResult(KeysDataIndex, keys);
 				return keys;
@@ -1208,13 +1471,37 @@ namespace LinqToDB.Internal.Linq.Builder
 					return;
 				}
 
-				var keySet = new HashSet<TKey>(ValueComparer.GetDefaultValueComparer<TKey>(favorStructuralComparisons: true));
+				var keySet     = new HashSet<TKey>(ValueComparer.GetDefaultValueComparer<TKey>(favorStructuralComparisons: true));
+				var hasNullKey = false;
+
 				foreach (var row in buffer)
-					keySet.Add(BufferKeyExtractor(row));
+				{
+					// An absent parent has no key, and no children to load.
+					if (BufferHasKey != null && !BufferHasKey(row))
+						continue;
+
+					var key = BufferKeyExtractor(row);
+
+					// Kept apart: the comparer may call Equals of the key itself.
+					if (key is null)
+						hasNullKey = true;
+					else
+						keySet.Add(key);
+				}
+
+				TKey[] keys = hasNullKey ? [default!, .. keySet] : [.. keySet];
 
 				// Write the (canonicalized) keys into the dedicated slot, exactly where the SQL key extraction
 				// path would; the child reads them from there.
-				context.SetResult(KeysDataIndex, SortKeysDeterministically(keySet.ToArray()));
+				context.SetResult(KeysDataIndex, PrepareKeys(keys));
+			}
+
+			TKey[] PrepareKeys(TKey[] keys)
+			{
+				if (SkipNullKeys)
+					keys = Array.FindAll(keys, static key => key is not null);
+
+				return SortKeysDeterministically(keys);
 			}
 
 			public override void GetUsedParametersAndValues(ICollection<SqlParameter> parameters, ICollection<SqlValue> values)
@@ -1300,16 +1587,23 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var selectQuery = sequence.SelectQuery;
 
+			finalized = ReadLiftedPlaceholders(finalized);
+
 			// 1. Collect unique resolved SqlPlaceholderExpressions
-			var placeholders  = new List<SqlPlaceholderExpression>();
-			var seenIndices   = new HashSet<int>();
-			finalized.Visit((placeholders, seenIndices), static (ctx, e) =>
+			var byIndex = new Dictionary<int, SqlPlaceholderExpression>();
+			finalized.Visit(byIndex, static (byIndex, e) =>
 			{
-				if (e is SqlPlaceholderExpression p && p.Index != null && ctx.seenIndices.Add(p.Index.Value))
-					ctx.placeholders.Add(p);
+				if (e is SqlPlaceholderExpression { Index: { } index } p)
+				{
+					// A column read both with and without its NULL is buffered with it.
+					if (!byIndex.TryGetValue(index, out var known) || p.ConvertType.IsNullableType && p.ConvertType.UnwrapNullableType() == known.ConvertType)
+						byIndex[index] = p;
+				}
 
 				return true;
 			});
+
+			var placeholders = byIndex.Values.ToList();
 
 			if (placeholders.Count == 0)
 			{
@@ -1329,6 +1623,33 @@ namespace LinqToDB.Internal.Linq.Builder
 			_setupKeyedQueryBufferMethodInfo
 				.MakeGenericMethod(typeof(T), bufferType)
 				.InvokeExt(this, new object[] { query, sequence, finalized, harvesters, selectQuery, placeholders.ToArray(), colTypes, harvesterStartIndex });
+		}
+
+		/// <summary>
+		/// A conversion of a column to a nullable type asks for its NULL, as in <see cref="ToReadExpression"/>.
+		/// </summary>
+		static Expression ReadLiftedPlaceholders(Expression expression)
+		{
+			return expression.Transform(static e =>
+			{
+				if (e is not UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type.IsNullableType: true } lift)
+					return e;
+
+				return lift.Operand switch
+				{
+					SqlPlaceholderExpression placeholder when placeholder.Type == lift.Type.UnwrapNullableType() =>
+						placeholder.MakeNullable(),
+
+					SqlPlaceholderExpression { Type.IsNullableOrReferenceType: false } placeholder =>
+						Expression.Convert(placeholder.MakeNullable(), lift.Type),
+
+					UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Operand: SqlPlaceholderExpression { Type.IsNullableOrReferenceType: false } converted } numeric
+						when numeric.Type == lift.Type.UnwrapNullableType() && (numeric.Method == null || numeric.Method.DeclaringType == numeric.Type) =>
+						Expression.Convert(converted.MakeNullable(), lift.Type, numeric.Method),
+
+					_ => e,
+				};
+			});
 		}
 
 		static readonly MethodInfo _setupKeyedQueryBufferMethodInfo =
@@ -1368,7 +1689,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var bufferRowParam = Expression.Parameter(typeof(TBuffer), "bufRow");
 			var harvesterParam = Expression.Parameter(typeof(SqlCommandExecutionContext), "pr");
 
-			var visitor = new BufferReconstructionVisitor(placeholderMap, bufferRowParam, harvesterParam);
+			var visitor = new BufferReconstructionVisitor(MappingSchema, placeholderMap, bufferRowParam, harvesterParam);
 			var reconstructed = visitor.Visit(finalized)!;
 
 			if (reconstructed.Type != typeof(T))
@@ -1443,7 +1764,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						_setKeyExtractorMethodInfo
 							.MakeGenericMethod(typeof(TBuffer), tKey)
-							.InvokeExt(null, new object[] { kp, keyExpr, placeholderMap });
+							.InvokeExt(null, new object[] { MappingSchema, kp, keyExpr, placeholderMap });
 					}
 				}
 			}
@@ -1484,7 +1805,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Builds and sets the BufferKeyExtractor on a KeyedQueryKeysHarvester.
 		/// The extractor takes a buffer row (TBuffer as object) and returns TKey.
 		/// </summary>
-		static void SetKeyExtractorFromBuffer<TBuffer, TKey>(KeyedQueryKeysHarvester<TKey> keysHarvester, Expression mainKeyExpression, Dictionary<int, int> placeholderMap)
+		static void SetKeyExtractorFromBuffer<TBuffer, TKey>(MappingSchema mappingSchema, KeyedQueryKeysHarvester<TKey> keysHarvester, Expression mainKeyExpression, Dictionary<int, int> placeholderMap)
 			where TKey : notnull
 		{
 			var bufferRowParam = Expression.Parameter(typeof(object), "row");
@@ -1492,7 +1813,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var typedRow       = Expression.Convert(bufferRowParam, typeof(TBuffer));
 			var dummyHarvester = Expression.Parameter(typeof(SqlCommandExecutionContext), "unused");
 
-			var visitor = new BufferReconstructionVisitor(placeholderMap, typedRow, dummyHarvester);
+			var visitor = new BufferReconstructionVisitor(mappingSchema, placeholderMap, typedRow, dummyHarvester);
 			var keyFromBuffer = visitor.Visit(mainKeyExpression)!;
 
 			if (keyFromBuffer.Type != typeof(TKey))
@@ -1500,6 +1821,48 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var lambda = Expression.Lambda<Func<object, TKey>>(keyFromBuffer, bufferRowParam);
 			keysHarvester.BufferKeyExtractor = lambda.CompileExpression();
+
+			var hasKey = BuildHasKey(mappingSchema, mainKeyExpression, visitor);
+			if (hasKey != null)
+				keysHarvester.BufferHasKey = Expression.Lambda<Func<object, bool>>(hasKey, bufferRowParam).CompileExpression();
+		}
+
+		/// <summary>
+		/// Builds the check that a buffer row has a key, or returns <see langword="null"/> when it always has one.
+		/// A key part that is not nullable in the key type is nullable in the buffer when its table is outer joined, and is
+		/// NULL there when the row is absent. A part whose type has a value for NULL is not checked: such a parent can have
+		/// children.
+		/// </summary>
+		static Expression? BuildHasKey(MappingSchema mappingSchema, Expression key, BufferReconstructionVisitor visitor)
+		{
+			switch (key)
+			{
+				case NewExpression newExpression:
+				{
+					Expression? hasKey = null;
+
+					foreach (var argument in newExpression.Arguments)
+					{
+						var hasPart = BuildHasKey(mappingSchema, argument, visitor);
+						if (hasPart != null)
+							hasKey = hasKey == null ? hasPart : Expression.AndAlso(hasKey, hasPart);
+					}
+
+					return hasKey;
+				}
+
+				case UnaryExpression { NodeType: ExpressionType.Convert, Method: null } convert:
+					return BuildHasKey(mappingSchema, convert.Operand, visitor);
+
+				case SqlPlaceholderExpression placeholder
+					when !mappingSchema.GetCanBeNull(placeholder.ConvertType) && visitor.GetBufferField(placeholder) is { Type.IsNullableType: true } field:
+				{
+					return Expression.NotEqual(field, Expression.Constant(null, field.Type));
+				}
+
+				default:
+					return null;
+			}
 		}
 
 		/// <summary>
@@ -1509,15 +1872,18 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		sealed class BufferReconstructionVisitor : ExpressionVisitorBase
 		{
+			readonly MappingSchema         _mappingSchema;
 			readonly Dictionary<int, int>  _placeholderMap;
 			readonly Expression            _bufferRowExpr;
 			readonly Expression            _harvesterExpr;
 
 			public BufferReconstructionVisitor(
+				MappingSchema        mappingSchema,
 				Dictionary<int, int> placeholderMap,
 				Expression           bufferRowExpr,
 				Expression           harvesterExpr)
 			{
+				_mappingSchema  = mappingSchema;
 				_placeholderMap = placeholderMap;
 				_bufferRowExpr  = bufferRowExpr;
 				_harvesterExpr  = harvesterExpr;
@@ -1531,15 +1897,25 @@ namespace LinqToDB.Internal.Linq.Builder
 				return base.VisitParameter(node);
 			}
 
+			public Expression? GetBufferField(SqlPlaceholderExpression node)
+			{
+				return node.Index != null && _placeholderMap.TryGetValue(node.Index.Value, out var pos)
+					? AccessValueTupleField(_bufferRowExpr, pos)
+					: null;
+			}
+
 			public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
 			{
-				if (node.Index != null && _placeholderMap.TryGetValue(node.Index.Value, out var pos))
-				{
-					var field = AccessValueTupleField(_bufferRowExpr, pos);
-					return field.Type == node.ConvertType ? field : Expression.Convert(field, node.ConvertType);
-				}
+				var field = GetBufferField(node);
 
-				return Expression.Default(node.ConvertType);
+				if (field == null)
+					return Expression.Default(node.ConvertType);
+
+				// NULL in a value that is not nullable is read as its default, as ConvertFromDataReaderExpression reads it.
+				if (field.Type.IsNullableType && !node.ConvertType.IsNullableOrReferenceType)
+					field = Expression.Coalesce(field, new DefaultValueExpression(_mappingSchema, field.Type.UnwrapNullableType()).Reduce());
+
+				return field.Type == node.ConvertType ? field : Expression.Convert(field, node.ConvertType);
 			}
 
 			internal override Expression VisitSqlReaderIsNullExpression(SqlReaderIsNullExpression node)

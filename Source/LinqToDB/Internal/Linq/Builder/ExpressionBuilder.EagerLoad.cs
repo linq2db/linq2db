@@ -542,7 +542,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Resolves the effective <see cref="EagerLoadingStrategy"/> from the build context and global options.
 		/// <see cref="EagerLoadingStrategy.CteUnion"/> is transparently remapped to
-		/// <see cref="EagerLoadingStrategy.KeyedQuery"/> when the current provider does not support CTEs or window functions.
+		/// <see cref="EagerLoadingStrategy.KeyedQuery"/> when the current provider does not support CTEs or window functions,
+		/// and <see cref="EagerLoadingStrategy.Default"/> is remapped the same way for an element-operator query when the
+		/// provider declares <see cref="SqlProvider.SqlProviderFlags.IsJoinDerivedTableWithTakeInvalid"/>.
 		/// </summary>
 		EagerLoadingStrategy ResolveStrategy(IBuildContext buildContext)
 		{
@@ -557,6 +559,20 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (strategy == EagerLoadingStrategy.CteUnion
 				&& (!DataContext.SqlProviderFlags.IsCommonTableExpressionsSupported
 					|| !DataContext.SqlProviderFlags.IsWindowFunctionsSupported))
+			{
+				strategy = EagerLoadingStrategy.KeyedQuery;
+			}
+
+			// The Default strategy joins the parent query into the detail preamble, and such a provider applies a
+			// limited parent's TOP to the whole joined result - so the detail rows come back silently short. The
+			// keyed strategy carries the parent keys instead of joining, which has no such shape. Only the element
+			// operators are remapped: First() puts the TOP in the derived table that is joined directly. Take(n)
+			// leaves it under a DISTINCT wrapper. The provider does not keep that TOP local either, but details of
+			// parents that were not loaded are dropped, so the answer is right, while the keyed strategy would need
+			// a key table that grows with n.
+			if (strategy == EagerLoadingStrategy.Default
+				&& DataContext.SqlProviderFlags.IsJoinDerivedTableWithTakeInvalid
+				&& buildContext is FirstSingleBuilder.FirstSingleContext)
 			{
 				strategy = EagerLoadingStrategy.KeyedQuery;
 			}
@@ -656,7 +672,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							harvesterExpression = strategy switch
 							{
-								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
+								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, expression, queryParameter, localHarvesters, previousKeys, attempt),
 								_                               => ProcessEagerLoadingExpression(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
 							};
 						}
