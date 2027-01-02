@@ -816,7 +816,14 @@ namespace LinqToDB.Linq.Translation
 			if (information.OrderBy != null)
 			{
 				orderItems ??= new();
-				if (!TranslateOrderItems(translationContext, translationContext.ProviderFlags.DefaultNullsOrdering, translationContext.ProviderFlags.IsNullsOrderingSupported, !IsNullsPositionIrrelevant(functionName, information), methodCall.Type, information.OrderBy, orderItems, out var orderError))
+
+				// An emulation key would be a second sort key, which a RANGE value offset refuses, so a position that changes
+				// nothing must not ask for one.
+				var orderBy = !translationContext.ProviderFlags.IsNullsOrderingSupported && IsNullsPositionIrrelevant(functionName, information)
+					? information.OrderBy.Select(o => o with { Nulls = Sql.NullsPosition.None })
+					: information.OrderBy;
+
+				if (!TranslateOrderItems(translationContext, translationContext.ProviderFlags.DefaultNullsOrdering, translationContext.ProviderFlags.IsNullsOrderingSupported, deferNullsToBuilder: true, methodCall.Type, orderBy, orderItems, out var orderError))
 					return orderError;
 			}
 

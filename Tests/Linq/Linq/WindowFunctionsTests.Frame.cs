@@ -297,7 +297,7 @@ namespace Tests.Linq
 
 			var emulated =
 				from t in table
-				select Sql.Window.Sum(t.IntValue, w => w.OrderBy(t.NullableDoubleValue, Sql.NullsPosition.Last).RangeBetween.ValuePreceding(1).And.ValueFollowing(2));
+				select Sql.Window.Sum(t.IntValue, w => w.OrderBy(t.NullableDoubleValue, Sql.NullsPosition.Last).RangeBetween.Unbounded.And.ValueFollowing(2));
 
 			Assert.That(
 				() => emulated.ToList(),
@@ -309,6 +309,61 @@ namespace Tests.Linq
 				select Sql.Window.Sum(t.IntValue, w => w.OrderBy(t.Id).RangeBetween.ValuePreceding(1).And.ValueFollowing(2));
 
 			control.ToList();
+		}
+
+		// The frame of FrameRangeOffsetBoundedOverOuterJoinedKey over a key that is nullable by mapping: the NULLS position
+		// cannot change it either, so no emulation key is added and the frame is not refused.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6733#discussion_r5121475612")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void FrameRangeOffsetBoundedOverNullableKey([SupportsAnalyticFunctionsContext(
+			// SQL Server does not support RANGE with value offsets
+			TestProvName.AllSqlServer,
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			data[0].NullableIntValue = null;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Around = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(t.NullableIntValue, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(10)
+						.And
+						.ValueFollowing(10)),
+					Behind = Sql.Window.Sum(t.Id, w => w
+						.OrderByDesc(t.NullableIntValue, Sql.NullsPosition.First)
+						.RangeBetween
+						.ValuePreceding(20)
+						.And
+						.CurrentRow),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			// The key is NULL for t.Id 1 and 9, and t.Id * 10 for the rest. Informix gives a row whose RANGE key is NULL an
+			// empty frame, read back as 0.
+			var nullPeers = context.IsAnyOf(TestProvName.AllInformix) ? 0 : 10;
+
+			result
+				.Select(r => r.Around)
+				.ShouldBe([nullPeers, 5, 9, 12, 15, 18, 21, 15, nullPeers]);
+
+			result
+				.Select(r => r.Behind)
+				.ShouldBe([nullPeers, 9, 12, 15, 18, 21, 15, 8, nullPeers]);
 		}
 
 		// Only RANGE limits a value offset to one sort key: a GROUPS offset counts peer groups, which every sort key
