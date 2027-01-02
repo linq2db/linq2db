@@ -1672,6 +1672,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (selectQuery.Select.IsDistinctOn)
 				return false;
 
+			if (QueryHelper.IsAggregatedToOneRecord(selectQuery))
+			{
+				selectQuery.Select.IsDistinct = false;
+				return true;
+			}
+
 			if (IsComplexQuery(selectQuery, false))
 				return false;
 

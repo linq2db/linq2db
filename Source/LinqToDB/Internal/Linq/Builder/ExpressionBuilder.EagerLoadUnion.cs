@@ -234,9 +234,14 @@ namespace LinqToDB.Internal.Linq.Builder
 						[branchEnvKeyField, branchEnvDetailField]);
 					var resultSel = Expression.Lambda(envNew, detailParam);
 
+					// The rows of a group are an Enumerable chain.
+					var branchSequence = info.ExpandedSequence;
+					if (!typeof(IQueryable<>).MakeGenericType(info.DetailType).IsAssignableFrom(branchSequence.Type))
+						branchSequence = Expression.Call(Methods.Queryable.AsQueryable.MakeGenericMethod(info.DetailType), branchSequence);
+
 					var selectExpr = Expression.Call(
 						Methods.Queryable.Select.MakeGenericMethod(info.DetailType, branchEnvType),
-						info.ExpandedSequence,
+						branchSequence,
 						Expression.Quote(resultSel));
 
 					branchCteExpr = Expression.Call(

@@ -177,6 +177,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			KeepOrderByOfGroupingKeys(builder, dataSequence, groupingKeys, groupingKind);
 
+			groupBy.HasSingleGroup = groupingSubquery.SelectQuery.GroupBy is { IsEmpty: true, GroupingType: GroupingType.Default };
+
+			if (groupBy.HasSingleGroup)
+			{
+				// Without GROUP BY only an aggregate makes the query return one row. DISTINCT does it when there is none;
+				// the optimizer removes it when there is one.
+				SetSingleGroupDistinct(groupingSubquery.SelectQuery, true);
+			}
+
 #if DEBUG
 			System.Diagnostics.Debug.WriteLine("BuildMethodCall GroupBy:\n" + groupBy.SelectQuery);
 #endif
@@ -605,6 +614,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
+		static void SetSingleGroupDistinct(SelectQuery query, bool isDistinct)
+		{
+			query.Select.OptimizeDistinct = isDistinct;
+			query.Select.IsDistinct       = isDistinct;
+		}
+
 		static Expression AppendGroupBy(ExpressionBuilder builder, IBuildContext keyContext, Expression path, Dictionary<Expression, SqlPlaceholderExpression> currentPlaceholders, SelectQuery query, Expression groupByExpression)
 		{
 			var placeholders = ExpressionBuildVisitor.CollectPlaceholders(groupByExpression);
@@ -634,6 +649,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					placeholder = builder.UpdateNesting(query, p);
 					currentPlaceholders.Add(traversed, placeholder);
+
+					if (query.GroupBy.IsEmpty)
+					{
+						// GROUP BY replaces the DISTINCT of a grouping with nothing to group by, see BuildMethodCall
+						SetSingleGroupDistinct(query, false);
+					}
 
 					query.GroupBy.Items.Add(placeholder.Sql);
 				}
@@ -822,6 +843,20 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public ElementContext Element { get; }
 
+			// Every key is a constant, so all rows of the source are one group. Not read from GROUP BY each time: reading a member
+			// of a composite constant key adds an item to it.
+			public bool HasSingleGroup { get; set; }
+
+			/// <summary>
+			/// Keeps the query of a single group without DISTINCT when it calculates a function that may be an aggregate, but is not
+			/// declared as one: the optimizer would not remove the DISTINCT, and the function would be separated from the rows.
+			/// </summary>
+			public void RegisterUndeclaredAggregate()
+			{
+				if (HasSingleGroup)
+					SetSingleGroupDistinct(SubQuery.SelectQuery, false);
+			}
+
 			public override Type ElementType => _groupingType;
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
@@ -980,24 +1015,19 @@ namespace LinqToDB.Internal.Linq.Builder
 					false
 				);
 
-				return clone;
-			}
+				clone.HasSingleGroup = HasSingleGroup;
 
-			static Expression MakeSubQueryExpression(MappingSchema mappingSchema, Expression sequence,
-				ParameterExpression                                param,         Expression expr1, Expression expr2)
-			{
-				var filterLambda = Expression.Lambda(ExpressionBuilder.Equal(mappingSchema, expr1, expr2), param);
-				return TypeHelper.MakeMethodCall(Methods.Enumerable.Where, sequence, filterLambda);
+				return clone;
 			}
 
 			public Expression MakeSubQueryExpression(Expression buildExpression)
 			{
-				var expr = MakeSubQueryExpression(
-					MappingSchema,
-					_sequenceExpr,
-					_key.Lambda.Parameters[0],
-					ExpressionHelper.PropertyOrField(buildExpression, "Key"),
-					_key.Lambda.Body);
+				// The single group has every row of the source, so there is no key to compare.
+				Expression filter = HasSingleGroup
+					? ExpressionInstances.True
+					: ExpressionBuilder.Equal(MappingSchema, ExpressionHelper.PropertyOrField(buildExpression, "Key"), _key.Lambda.Body);
+
+				var expr = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, Expression.Lambda(filter, _key.Lambda.Parameters[0]));
 
 				// do not repeat simple projection
 				if (Element.Body != Element.Lambda.Parameters[0])
