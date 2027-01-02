@@ -1338,9 +1338,7 @@ namespace Tests.Linq
 			[Column("Child2Field")] public int? Value { get; set; }
 		}
 
-		class HiddenMemberChild1 : HiddenMemberBase
-		{
-		}
+		class HiddenMemberChild1 : HiddenMemberBase;
 
 		class HiddenMemberChild2 : HiddenMemberBase
 		{
@@ -1359,14 +1357,10 @@ namespace Tests.Linq
 			[Column("Child1Field")] public int? Value { get; set; }
 		}
 
-		class OwnColumnChild1 : OwnColumnBase
-		{
-		}
+		class OwnColumnChild1 : OwnColumnBase;
 
 		[Column("Child2Field", nameof(Value))]
-		class OwnColumnChild2 : OwnColumnBase
-		{
-		}
+		class OwnColumnChild2 : OwnColumnBase;
 
 		[Test]
 		public void TestInheritanceInsert([DataSources(false)] string context, [Values] BulkCopyType bcType)
