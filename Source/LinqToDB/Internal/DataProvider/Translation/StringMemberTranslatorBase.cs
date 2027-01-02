@@ -32,6 +32,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 #endif
 			Registration.RegisterMethod(() => Sql.Replace("", "", ""), TranslateSqlReplace);
 			Registration.RegisterMethod(() => Sql.Replace("", (char?)null, null), TranslateSqlReplace);
+			Registration.RegisterMethod(() => Sql.Right("", 0), TranslateSqlRight);
 			Registration.RegisterMember(() => "".Length, TranslateLength);
 
 			Registration.RegisterMethod(() => "".CompareTo(""), TranslateCompareTo);
@@ -343,6 +344,27 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return translationContext.CreateErrorExpression(methodCall.Arguments[1], type: methodCall.Type);
 
 			var resultSql = TranslateReplace(translationContext, methodCall, translationFlags, translatedField, translatedOldValue, translatedNevValue);
+
+			if (resultSql == null)
+				return null;
+
+			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, resultSql, methodCall);
+		}
+
+		Expression? TranslateSqlRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+		{
+			// No client-evaluation guard: a call over constants goes to SQL too.
+			// An untranslatable argument returns null rather than an error, so that a projection can run the call on the client.
+			// A column compared with or set to the result describes the result, not the arguments: its converter and type stay out.
+			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
+
+			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedValue))
+				return null;
+
+			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[1], out var translatedLength))
+				return null;
+
+			var resultSql = TranslateRight(translationContext, methodCall, translationFlags, translatedValue, translatedLength);
 
 			if (resultSql == null)
 				return null;
@@ -1104,6 +1126,34 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		{
 			var factory = translationContext.ExpressionFactory;
 			return factory.Length(value);
+		}
+
+		/// <summary>
+		/// Translates <c>Sql.Right</c>: the rightmost <paramref name="length"/> characters of <paramref name="value"/>.
+		/// </summary>
+		public virtual ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
+		{
+			var factory = translationContext.ExpressionFactory;
+
+			return factory.Function(factory.GetDbDataType(methodCall.Type), "RIGHT", value, length);
+		}
+
+		/// <summary>
+		/// Translates <c>Sql.Right(s, n)</c> as <c>Sql.Substring(s, s.Length - n + 1, n)</c>. Not for an engine that counts
+		/// a negative start from the end of the string: there a length beyond the string returns only its tail.
+		/// </summary>
+		protected static ISqlExpression? TranslateRightAsSubstring(ITranslationContext translationContext, MethodCallExpression methodCall)
+		{
+			var str    = methodCall.Arguments[0];
+			var length = methodCall.Arguments[1];
+
+			var start = Expression.Add(
+				Expression.Subtract(Expression.Convert(Expression.Property(str, nameof(string.Length)), typeof(int?)), length),
+				Expression.Constant(1, typeof(int?)));
+
+			var substring = Expression.Call(MemberHelper.MethodOf(() => Sql.Substring(null, null, null)), str, start, length);
+
+			return translationContext.TranslateToSqlExpression(substring, out var translated) ? translated : null;
 		}
 
 		public virtual ISqlExpression? TranslateLPad(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression padding, ISqlExpression paddingChar)

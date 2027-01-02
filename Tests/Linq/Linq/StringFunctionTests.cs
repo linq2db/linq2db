@@ -1831,6 +1831,250 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First(), Is.EqualTo("ohn"));
 		}
 
+		sealed class RightValues
+		{
+			[PrimaryKey          ] public int     Id { get; set; }
+			[Column(Length = 10) ] public string? S  { get; set; }
+			[Column              ] public int?    N  { get; set; }
+		}
+
+		// In-range lengths and nulls, where every provider must answer as the client does. Trailing blanks catch a length
+		// taken with a function that ignores them. Left out: the zero length on Oracle, Sybase and Informix, which answer NULL;
+		// both null rows on Jet and ACE, which fail on them; the null length on LibRed, which refuses it.
+		[Test]
+		public void RightInRange([DataSources] string context)
+		{
+			var data = new List<RightValues>
+			{
+				new() { Id = 2, S = "John", N = 3 },
+				new() { Id = 3, S = "John", N = 4 },
+				new() { Id = 4, S = "ab  ", N = 2 },
+			};
+
+			if (!context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllSybase, TestProvName.AllInformix))
+				data.Add(new() { Id = 1, S = "John", N = 0 });
+
+			if (!context.IsAnyOf(TestProvName.AllNativeAccess))
+				data.Add(new() { Id = 5, S = null,   N = 2    });
+
+			if (!context.IsAnyOf(TestProvName.AllAccess))
+				data.Add(new() { Id = 6, S = "John", N = null });
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var projection = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Right = Sql.Right(r.S, r.N) });
+
+			AssertQuery(projection);
+
+			var predicate = t
+				.Where(r => Sql.Right(r.S, r.N) == "ohn");
+
+			AssertQuery(predicate);
+		}
+
+		// The providers without a plain RIGHT, and Informix. A negative substr start counts from the right on Oracle, SQLite and
+		// Informix, which returned a part of the string. Every other provider keeps its engine's own answer.
+		[Test]
+		public void RightLongerThanString([IncludeDataSources(true,
+			TestProvName.AllOracle, TestProvName.AllSQLite, TestProvName.AllInformix, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllYdb)]
+			string context)
+		{
+			var data = new[]
+			{
+				new RightValues { Id = 1, S = "John", N = 5 },
+				new RightValues { Id = 2, S = "John", N = 6 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Right = Sql.Right(r.S, r.N) });
+
+			AssertQuery(query);
+		}
+
+		static string AppendMark(string? s) => s + "!";
+		static int    PlusOne(int n)        => n + 1;
+
+		// An argument the server cannot evaluate leaves a projected Sql.Right to the client.
+		[Test]
+		public void RightUntranslatableArgumentIsClientSide([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 2))
+				.ToList()
+				.ShouldBe(["n!"]);
+
+			db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(p.FirstName, PlusOne(p.ID)))
+				.ToList()
+				.ShouldBe(["hn"]);
+
+			// the client runs Sql.Right's own body: a zero length is empty, a length beyond the string is the whole string
+			var zero = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 0))
+				.Single();
+
+			var beyond = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 9))
+				.Single();
+
+			zero.ShouldBe("");
+			beyond.ShouldBe("John!");
+		}
+
+		sealed class ShortTextConverter() : ValueConverter<string, string>(v => v.Length > 5 ? v.Substring(0, 5) : v, v => v, false);
+
+		sealed class RightTarget
+		{
+			[PrimaryKey                                                                     ] public int     Id   { get; set; }
+			[Column(Length = 20), ValueConverter(ConverterType = typeof(ShortTextConverter))] public string? Text { get; set; }
+		}
+
+		// The converter of the column beside the call must not change the string that is cut.
+		[Test]
+		public void RightComparedWithConverterColumn([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new RightTarget { Id = 1, Text = "th" },
+				new RightTarget { Id = 2, Text = "n"  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var text  = "John Smith";
+			var query = t.Where(r => r.Text == Sql.Right(text, 2));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ActiveIssue(6833, Configurations = [TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3], BaselinesMismatch = true)]
+		public void RightAssignedToConverterColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new RightTarget { Id = 1, Text = "old" }]);
+
+			var text = "John Smith";
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Text, r => Sql.Right(text, 2))
+				.Update();
+
+			t
+				.Value(r => r.Id, 2)
+				.Value(r => r.Text, () => Sql.Right(text, 3))
+				.Insert();
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => r.Text)
+				.ToList()
+				.ShouldBe(["th", "ith"]);
+		}
+
+		sealed class RightVarChar
+		{
+			[PrimaryKey                                      ] public int     Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public string? Text { get; set; }
+		}
+
+		// SQL Server only: a VarChar literal there loses the characters outside the database's code page.
+		[Test]
+		public void RightKeepsUnicodeLiteralBesideVarChar([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new RightVarChar { Id = 1, Text = "one" },
+				new RightVarChar { Id = 2, Text = "two" },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Right = Sql.Right(r.Id == 1 ? "жщ" : r.Text, 1) });
+
+			AssertQuery(query);
+		}
+
+		// Sql.Stuff reaches Sql.Right through AltStuff, and Sql.Substring on SQLite and Oracle; with constant arguments and the
+		// option on, the result is the client's either way.
+		[Test]
+		public void InsertConstantArgumentsWithPreferClientCalculation([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(true));
+
+			db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => "John".Insert(1, "x"))
+				.ToList()
+				.ShouldBe(["Jxohn"]);
+		}
+
+		// A captured length is a parameter, which the substring emulations reference more than once; the second run takes
+		// the cached query with a new value.
+		[Test]
+		public void RightCapturedLength([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var id     = 1;
+			var length = 3;
+
+			var query = db.Person
+				.Where(p => p.ID == id)
+				.Select(p => Sql.Right(p.FirstName, length));
+
+			query
+				.ToList()
+				.ShouldBe(["ohn"]);
+
+			length = 2;
+
+			query
+				.ToList()
+				.ShouldBe(["hn"]);
+		}
+
+		// Sql.Right prefers the server: with constant arguments it still becomes SQL rather than a client call, also when
+		// the context prefers client calculation.
+		[Test]
+		public void RightConstantArgumentIsServerSide([DataSources] string context, [Values] bool preferClient)
+		{
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+
+			var query = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right("John", 3));
+
+			query
+				.ToList()
+				.ShouldBe(["ohn"]);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			(sql.Contains("right", StringComparison.OrdinalIgnoreCase) || sql.Contains("substr", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeTrue(sql);
+		}
+
 		[Test]
 		public void Substring1([DataSources] string context)
 		{
@@ -1891,6 +2135,55 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			var q = from p in db.Person where Sql.Stuff(p.FirstName, 3, 1, "123") == "Jo123n" && p.ID == 1 select p;
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+		}
+
+		sealed class StuffValues
+		{
+			[PrimaryKey          ] public int    Id     { get; set; }
+			[Column(Length = 10) ] public string S      { get; set; } = null!;
+			[Column              ] public int    Start  { get; set; }
+			[Column              ] public int    Length { get; set; }
+		}
+
+		// Only SQLite and Oracle take the rest of the string with Sql.Substring. Its start is never below 1, so it needs no clamp.
+		[Test]
+		public void StuffTailIsNotClamped([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle)] string context)
+		{
+			var data = new[]
+			{
+				new StuffValues { Id = 1, S = "John", Start = 1, Length = 0  },
+				new StuffValues { Id = 2, S = "John", Start = 2, Length = 1  },
+				new StuffValues { Id = 3, S = "John", Start = 4, Length = 1  },
+				new StuffValues { Id = 4, S = "John", Start = 1, Length = 4  },
+				new StuffValues { Id = 5, S = "John", Start = 2, Length = 10 },
+				new StuffValues { Id = 6, S = "ab  ", Start = 1, Length = 1  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Text = Sql.Stuff(r.S, r.Start, r.Length, "xy") });
+
+			// Literal values: AssertQuery would run the same mapped expression on the client.
+			query
+				.ToArray()
+				.Select(r => r.Text)
+				.ShouldBe(["xyJohn", "Jxyhn", "Johxy", "xy", "Jxy", "xyb  "]);
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("MAX(");
+			sql.ShouldNotContain("GREATEST(");
+
+			t
+				.Where(r => r.Id == 2)
+				.Select(r => Sql.Stuff(AppendMark(r.S), 2, 1, "xy"))
+				.ToList()
+				.ShouldBe(["Jxyhn!"]);
 		}
 
 		sealed class Category
