@@ -34,9 +34,9 @@ namespace LinqToDB.Internal.Expressions
 
 		/// <summary>
 		/// Compares two values by content: collections are compared item by item, so a re-evaluated collection with
-		/// the same items stays equal to the recorded one. A constant left in the query cache key is compared this way
-		/// too when it is a collection, except for a multi-dimensional array. A queryable on either side is treated as
-		/// opaque, because enumerating it may execute a query.
+		/// the same items stays equal to the recorded one. A constant left in the query cache key is compared this way only
+		/// when <see cref="ExpressionCacheHelpers.IsCopiedWhole"/> allows it. A queryable on either side is treated as opaque,
+		/// because enumerating it may execute a query.
 		/// </summary>
 		internal static bool CompareValues(object? a, object? b)
 		{
@@ -52,16 +52,16 @@ namespace LinqToDB.Internal.Expressions
 			if (a is string || b is string)
 				return a.Equals(b);
 
-			// SequencesEqual boxes every item, which is slow for a large binary value
-			if (a is byte[] ba && b is byte[] bb)
+			// SequencesEqual boxes every item, which is slow for a large binary value.
+			// The type check is needed because an sbyte[] and an array of a byte enum pass as byte[] too.
+			if (a is byte[] ba && b is byte[] bb && a.GetType() == b.GetType())
 				return ba.SequenceEqual(bb);
 
 			if (a is IEnumerable ae && b is IEnumerable be)
 				return SequencesEqual(ae, be);
 
-			// a conversion to DataParameter creates a new one on every evaluation
-			if (a is DataParameter pa && b is DataParameter pb)
-				return pa.DbDataType == pb.DbDataType && CompareValues(pa.Value, pb.Value);
+			if (a is DataParameterSnapshot snapshot)
+				return b is DataParameter parameter && snapshot.Matches(parameter);
 
 			return a.Equals(b);
 		}

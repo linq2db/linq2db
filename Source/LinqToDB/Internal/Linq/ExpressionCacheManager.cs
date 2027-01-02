@@ -9,6 +9,7 @@ using System.Reflection;
 
 using LinqToDB;
 using LinqToDB.Common;
+using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Expressions.ExpressionVisitors;
@@ -494,7 +495,7 @@ namespace LinqToDB.Internal.Linq
 					}
 
 					// The caller can change the array after the build; the key keeps the contents that the query was built from.
-					if (c.Value is Array array)
+					if (c.Value is Array array && ExpressionCacheHelpers.IsCopiedWhole(array))
 						return new TransformInfo(Expression.Constant(array.Clone(), e.Type));
 				}
 
@@ -657,7 +658,7 @@ namespace LinqToDB.Internal.Linq
 					var otherValueExpr = PrepareComparedAccessor(dc, accessor);
 
 					comparisionFunctions ??= [];
-					comparisionFunctions.Add(BuildValueComparison(ValueConstant(GetValueSnapshot(evaluator.Evaluate(accessor)), otherValueExpr.Type), otherValueExpr));
+					comparisionFunctions.Add(BuildValueComparison(ValueConstant(GetComparedValueSnapshot(evaluator.Evaluate(accessor)), otherValueExpr.Type), otherValueExpr));
 				}
 			}
 
@@ -713,7 +714,7 @@ namespace LinqToDB.Internal.Linq
 
 		// Types whose IEquatable<T>.Equals agrees with Equals(object), so the typed comparison gives the result
 		// CompareValues gives. A user struct may implement the two differently, and must keep the old comparison.
-		static bool HasPlainValueEquality(Type type)
+		internal static bool HasPlainValueEquality(Type type)
 		{
 			type = Nullable.GetUnderlyingType(type) ?? type;
 
@@ -743,8 +744,9 @@ namespace LinqToDB.Internal.Linq
 		/// <summary>
 		/// A <see cref="SqlQueryDependentAttribute"/> argument selects the query by its value. The cached tree does not
 		/// compare one that becomes a placeholder - a collection the mapping schema does not treat as scalar, an object, a
-		/// value a parameter reads - and keeps the caller's own object when a collection is not an array, which misses a
-		/// change made in place. Such an argument is checked against a copy of the value the query was built for instead.
+		/// value a parameter reads - and keeps the caller's own object when <see cref="ExpressionCacheHelpers.IsCopiedWhole"/>
+		/// doesn't allow a copy, which misses a change made in place. Such an argument is checked against a copy of the value
+		/// the query was built for instead.
 		/// </summary>
 		void AddDependentValueChecks(IDataContext dc, Expression expression, HashSet<Expression> nonComparable, ref List<DependentValueCheck>? checks)
 		{
@@ -820,6 +822,13 @@ namespace LinqToDB.Internal.Linq
 			return value;
 		}
 
+		static object? GetComparedValueSnapshot(object? value)
+		{
+			return value is DataParameter parameter && DataParameterSnapshot.CanCopy(parameter)
+				? new DataParameterSnapshot(parameter)
+				: GetValueSnapshot(value);
+		}
+
 		/// <summary>
 		/// Registers parameter which is used in non-query operation and not present in result SQL. Like handling Skip in Providers which do not support it.
 		/// </summary>
@@ -854,7 +863,7 @@ namespace LinqToDB.Internal.Linq
 		public void MarkAsValue(Expression expression, object? currentValue)
 		{
 			_byValueCompare ??= new();
-			_byValueCompare.Add((GetValueSnapshot(currentValue), expression));
+			_byValueCompare.Add((GetComparedValueSnapshot(currentValue), expression));
 		}
 
 		public void RegisterSqlValue(Expression constantExpr, SqlValue value)

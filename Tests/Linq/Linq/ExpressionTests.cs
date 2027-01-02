@@ -2117,6 +2117,382 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
+		sealed class ElementTypeBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(ElementType(builder.GetValue<Array>(0)));
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(ElementTypeBuilder), ServerSideOnly = true)]
+		static int ElementType(Array values) => values.GetType() == typeof(byte[]) ? 2 : 1;
+
+		// The runtime lets an sbyte[] be read as a byte[], but they are different values.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void CapturedArrayOfAnotherElementType([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(Array values)
+			{
+				return db.Person
+					.Where(p => p.ID == ElementType(values))
+					.Select(p => p.ID);
+			}
+
+			Query(new sbyte[] { 1 })
+				.ToArray()
+				.ShouldBe([1]);
+
+			Query(new byte[] { 1 })
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		// Without items only the type tells the arrays apart.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ConstantEmptyArrayOfAnotherElementType([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LiteralQuery(db, nameof(ElementType), Array.Empty<sbyte>(), typeof(Array))
+				.ToArray()
+				.ShouldBe([1]);
+
+			LiteralQuery(db, nameof(ElementType), Array.Empty<byte>(), typeof(Array))
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		sealed class LowerBoundBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(builder.GetValue<Array>(0).GetLowerBound(0));
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(LowerBoundBuilder), ServerSideOnly = true)]
+		static int LowerBound(Array values) => values.GetLowerBound(0);
+
+		// The same elements from another first index are another value.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ConstantArrayOfAnotherLowerBound([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LiteralQuery(db, nameof(LowerBound), Array.CreateInstance(typeof(int), [2], [1]), typeof(Array))
+				.ToArray()
+				.ShouldBe([1]);
+
+			LiteralQuery(db, nameof(LowerBound), Array.CreateInstance(typeof(int), [2], [3]), typeof(Array))
+				.ToArray()
+				.ShouldBe([3]);
+		}
+
+		static IQueryable<int> LiteralQuery(Model.ITestDataContext db, string method, object value, Type type)
+		{
+			var p    = Expression.Parameter(typeof(Model.Person), "p");
+			var body = Expression.Equal(
+				Expression.PropertyOrField(p, nameof(Model.Person.ID)),
+				Expression.Call(typeof(ExpressionTests), method, null, Expression.Constant(value, type)));
+
+			return db.Person
+				.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+				.Select(p => p.ID);
+		}
+
+		// An array that the key can't copy whole still finds its own query.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void SameMultiDimensionalArrayHitsCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values = new int[2, 2];
+			var query  = LiteralQuery(db, nameof(RowCount), values, typeof(Array));
+
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			var missCount = query.GetCacheMissCount();
+
+			LiteralQuery(db, nameof(RowCount), values, typeof(Array))
+				.ToArray()
+				.ShouldBe([2]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		sealed class NestedMaxLiteralBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(builder.GetValue<int[][]>(0).Max(v => v.Max()));
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(NestedMaxLiteralBuilder), ServerSideOnly = true)]
+		static int NestedMaxLiteral(int[][] values) => values.Max(v => v.Max());
+
+		// A copy of the outer array still holds the caller's inner one.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ConstantNestedArrayChangedInPlace([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inner = new[] { 1, 2 };
+
+			LiteralQuery(db, nameof(NestedMaxLiteral), new[] { inner }, typeof(int[][]))
+				.ToArray()
+				.ShouldBe([2]);
+
+			inner[1] = 3;
+
+			LiteralQuery(db, nameof(NestedMaxLiteral), new[] { inner }, typeof(int[][]))
+				.ToArray()
+				.ShouldBe([3]);
+		}
+
+		sealed class ListMaxLiteralBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(builder.GetValue<List<int>>(0).Max());
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(ListMaxLiteralBuilder), ServerSideOnly = true)]
+		static int ListMaxLiteral(List<int> values) => values.Max();
+
+		// The key holds the caller's list, so an equal new one must not match it.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ScalarListChangedInPlaceBesideEqualList([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var ms = new MappingSchema();
+			ms.SetScalarType(typeof(List<int>));
+
+			using var db = GetDataContext(context, ms);
+
+			var ids = new List<int> { 1, 3 };
+
+			LiteralQuery(db, nameof(ListMaxLiteral), ids, typeof(List<int>))
+				.ToArray()
+				.ShouldBe([3]);
+
+			ids[1] = 2;
+
+			LiteralQuery(db, nameof(ListMaxLiteral), new List<int> { 1, 2 }, typeof(List<int>))
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		sealed class ParameterLiteralBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(
+					builder.GetValue<DataParameter>(0).Value switch
+					{
+						byte[] bytes    => bytes[0],
+						FoldedText text => int.Parse(text.Text, CultureInfo.InvariantCulture),
+						var value       => (int)value!,
+					});
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(ParameterLiteralBuilder), ServerSideOnly = true)]
+		static int ParameterLiteral(DataParameter parameter) => throw new ServerSideOnlyException(nameof(ParameterLiteral));
+
+		public enum ParameterChange { SharedBytes, EqualBytes, SharedObject, ObjectToValue, SetValue, SetValueOfSame }
+
+		// The recorded parameter must not follow the caller's one.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void DataParameterLiteralSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] ParameterChange change)
+		{
+			using var db = GetDataContext(context);
+
+			int[] Query(DataParameter parameter)
+			{
+				return db.Person
+					.Where(p => p.ID == ParameterLiteral(parameter))
+					.Select(p => p.ID)
+					.ToArray();
+			}
+
+			var bytes = new byte[] { 1 };
+			var text  = new FoldedText { Text = "1" };
+			var first = change switch
+			{
+				ParameterChange.SharedBytes or ParameterChange.EqualBytes => new DataParameter("p", bytes, DataType.VarBinary),
+				ParameterChange.SharedObject                              => new DataParameter("p", text, DataType.Int32),
+				ParameterChange.ObjectToValue                             => new DataParameter("p", text),
+				_                                                         => new DataParameter("p", 1, DataType.Int32),
+			};
+
+			Query(first)
+				.ShouldBe([1]);
+
+			bytes[0]  = 2;
+			text.Text = "2";
+
+			if (change is ParameterChange.ObjectToValue or ParameterChange.SetValue or ParameterChange.SetValueOfSame)
+				first.Value = 2;
+
+			var second = change switch
+			{
+				ParameterChange.SharedBytes   => new DataParameter("p", bytes, DataType.VarBinary),
+				ParameterChange.EqualBytes    => new DataParameter("p", new byte[] { 2 }, DataType.VarBinary),
+				ParameterChange.SharedObject  => new DataParameter("p", text, DataType.Int32),
+				ParameterChange.ObjectToValue => new DataParameter("p", 2),
+				ParameterChange.SetValue      => new DataParameter("p", 2, DataType.Int32),
+				_                             => first,
+			};
+
+			Query(second)
+				.ShouldBe([2]);
+		}
+
+		// An equal new parameter finds the cached query, and so does the same one when its value can't be copied.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void DataParameterLiteralReusesQuery([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool copied)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(DataParameter parameter)
+			{
+				return db.Person
+					.Where(p => p.ID == ParameterLiteral(parameter))
+					.Select(p => p.ID);
+			}
+
+			var first  = copied ? new DataParameter("p", new byte[] { 1 }) : new DataParameter("p", new FoldedText { Text = "1" });
+			var second = copied ? new DataParameter("p", new byte[] { 1 }) : first;
+			var query  = Query(first);
+
+			query
+				.ToArray()
+				.ShouldBe([1]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query(second)
+				.ToArray()
+				.ShouldBe([1]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		public enum ValueForm { DecimalScale, DoubleZeroSign, FloatZeroSign, DateTimeKind, DateTimeOffset }
+
+		sealed class ValueFormBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var argument = builder.GetValue<object>(0);
+
+				builder.ResultExpression = new SqlValue(FormOf(argument is DataParameter parameter ? parameter.Value : ((Array)argument).GetValue(0)));
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(ValueFormBuilder), ServerSideOnly = true)]
+		static int ArrayForm(Array values) => FormOf(values.GetValue(0));
+
+		[Sql.Extension("", BuilderType = typeof(ValueFormBuilder), ServerSideOnly = true)]
+		static int ParameterForm(DataParameter parameter) => FormOf(parameter.Value);
+
+		static int FormOf(object? value)
+		{
+			return value switch
+			{
+				decimal v        => (decimal.GetBits(v)[3] >> 16) & 0xFF,
+				double v         => 1 / v > 0 ? 1 : 2,
+				float v          => 1 / v > 0 ? 1 : 2,
+				DateTime v       => (int)v.Kind,
+				DateTimeOffset v => v.Offset.Hours,
+				_                => 0,
+			};
+		}
+
+		public enum ValueHolder { Array, NullableArray, Parameter }
+
+		// The two values are equal for Equals, but they have different forms, and the query is built from the form.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void EqualValuesOfAnotherForm([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] ValueForm form, [Values] ValueHolder holder)
+		{
+			using var db = GetDataContext(context);
+
+			Array Values<T>(T value)
+				where T : struct
+			{
+				return holder == ValueHolder.NullableArray ? new T?[] { value } : new[] { value };
+			}
+
+			IQueryable<int> Query(bool second)
+			{
+				var values = form switch
+				{
+					ValueForm.DecimalScale   => Values(second ? 1.00m : 1.0m),
+					ValueForm.DoubleZeroSign => Values(second ? -0.0 : 0.0),
+					ValueForm.FloatZeroSign  => Values(second ? -0.0f : 0.0f),
+					ValueForm.DateTimeKind   => Values(new DateTime(2020, 1, 1, 0, 0, 0, second ? DateTimeKind.Local : DateTimeKind.Utc)),
+					_                        => Values(new DateTimeOffset(2020, 1, 1, second ? 2 : 1, 0, 0, TimeSpan.FromHours(second ? 2 : 1))),
+				};
+
+				if (holder != ValueHolder.Parameter)
+					return LiteralQuery(db, nameof(ArrayForm), values, typeof(Array));
+
+				var parameter = new DataParameter("p", values.GetValue(0));
+
+				return db.Person
+					.Where(p => p.ID == ParameterForm(parameter))
+					.Select(p => p.ID);
+			}
+
+			Query(second: false)
+				.ToArray()
+				.ShouldBe([1]);
+
+			var query = Query(second: true);
+
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query(second: true)
+				.ToArray()
+				.ShouldBe([2]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
 		[Sql.Extension("", BuilderType = typeof(MaxLiteralBuilder), ServerSideOnly = true)]
 		static int DependentMaxLiteral([SqlQueryDependent] int[] values) => values.Max();
 
@@ -2238,8 +2614,6 @@ namespace Tests.Linq
 					.Where(IdIsTwoWhen(condition))
 					.Select(p => p.ID);
 			}
-
-			ShouldHitCacheOnRebuild(Query, new List<int> { 2 }, 2, new List<int> { 2 }, 2);
 
 			var ids = new List<int> { 2 };
 
