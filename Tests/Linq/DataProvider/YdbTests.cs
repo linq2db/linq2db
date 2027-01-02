@@ -379,6 +379,39 @@ namespace Tests.DataProvider
 			}
 		}
 
+		// YDB: the driver adds the database only to a path that doesn't start with the same text
+		[Test]
+		public void BulkCopyTargetNamedLikeDatabase(
+			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
+			[Values("local", "/local")]                      string  connectionDatabase,
+			[Values(null, "local")]                          string? schemaName,
+			[Values(null, "local")]                          string? databaseName)
+		{
+			const string tableName = "localBulkCopyTarget";
+
+			var connectionString = new DbConnectionStringBuilder
+			{
+				ConnectionString = GetConnectionString(context),
+				["Database"]     = connectionDatabase,
+			}.ConnectionString;
+
+			using var db     = GetDataConnection(context, o => o.UseConnectionString(GetDataProvider(context), connectionString));
+			using var root   = db.CreateLocalTable<BulkCopyTargetRow>(tableName);
+			using var folder = db.CreateLocalTable<BulkCopyTargetRow>(tableName, "local");
+
+			db.BulkCopy(
+				new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, TableName = tableName, SchemaName = schemaName, DatabaseName = databaseName },
+				[new BulkCopyTargetRow { Id = 1 }]);
+
+			root
+				.Count()
+				.ShouldBe(schemaName == null ? 1 : 0);
+
+			folder
+				.Count()
+				.ShouldBe(schemaName == null ? 0 : 1);
+		}
+
 		// YDB: the only database of the server is "local"
 		[Test]
 		public void BulkCopyUnknownDatabase([IncludeDataSources(false, TestProvName.AllYdb)] string context)

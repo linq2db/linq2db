@@ -144,15 +144,20 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 			var batchSize   = options.BulkCopyOptions.MaxBatchSize ?? 10_000;
 
-			// the driver adds the database of the connection itself
 			if (tableName.StartsWith(database, StringComparison.Ordinal))
 				tableName = tableName.Substring(database.Length);
+
+			// The driver adds the database unless the path starts with the same text.
+			// With "Database=local" that is also true for the folder "local" and the table "localities".
+			var path = tableName.StartsWith('/')
+				? tableName
+				: $"{dbConnection.Database.TrimEnd('/')}/{tableName}";
 
 			var rd = createDataReader(columns);
 			await using var _ = rd.ConfigureAwait(false);
 
 			// there is no any options available for this API
-			var writer = _provider.Adapter.BeginBulkCopy(dbConnection, tableName, fields, cancellationToken);
+			var writer = _provider.Adapter.BeginBulkCopy(dbConnection, path, fields, cancellationToken);
 
 			var rowsCopied   = new BulkCopyRowsCopied();
 			var currentCount = 0;
