@@ -101,7 +101,6 @@ namespace Tests.Linq
 
 		// the windowed sum of a 64-bit integer is a decimal on some servers, whose quotient would keep the fraction
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
 		public void LongSumDividesAsInteger([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
