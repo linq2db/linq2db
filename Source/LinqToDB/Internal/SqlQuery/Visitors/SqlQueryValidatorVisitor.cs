@@ -15,6 +15,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		SqlProviderFlags              _providerFlags = default!;
 		int?                          _columnSubqueryLevel;
 		bool                          _isColumnSubqueryEntry;
+		bool                          _isUpdateSetter;
 		Stack<ISqlExpression>?        _ignoredExpressions;
 		List<ISqlTableSource>?        _currentSources;
 
@@ -45,6 +46,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_inExpression           = false;
 			_columnSubqueryLevel    = default;
 			_isColumnSubqueryEntry  = false;
+			_isUpdateSetter         = false;
 			_errorMessage           = default!;
 			_ignoredExpressions     = null;
 			_currentSources         = null;
@@ -88,6 +90,24 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			errorMessage = _errorMessage;
 
 			return IsValid;
+		}
+
+		/// <summary>
+		/// Validates a subquery that <c>UPDATE ... SET</c> assigns. Differs from a column subquery only by
+		/// <see cref="SqlProviderFlags.IsUpdateSetterWithParentReferenceInJoinConditionSupported"/>.
+		/// </summary>
+		internal bool IsValidUpdateSetter(SelectQuery setterQuery, SelectQuery updateQuery, SqlProviderFlags providerFlags)
+		{
+			_isUpdateSetter = true;
+
+			try
+			{
+				return IsValidQuery(setterQuery, updateQuery, fakeJoin: null, columnSubqueryLevel: 0, providerFlags, out _);
+			}
+			finally
+			{
+				_isUpdateSetter = false;
+			}
 		}
 
 		public bool IsValidSubQuery(SelectQuery selectQuery, [NotNullWhen(false)] out string? errorMessage)
@@ -223,7 +243,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 
-				if (!_providerFlags.IsSubqueryWithParentReferenceInJoinConditionSupported)
+				if (!_providerFlags.IsSubqueryWithParentReferenceInJoinConditionSupported
+					&& !(_isUpdateSetter && _providerFlags.IsUpdateSetterWithParentReferenceInJoinConditionSupported))
 				{
 					var current = QueryHelper.EnumerateAccessibleSources(selectQuery).ToList();
 

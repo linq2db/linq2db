@@ -54,6 +54,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			// TODO: retest for ORA 23
 			SqlProviderFlags.SupportsBooleanType                                   = false;
 
+			// Oracle 12+ runs such a subquery in SET, but can return wrong values for it in a SELECT column,
+			// so IsSubqueryWithParentReferenceInJoinConditionSupported stays off for every version.
+			SqlProviderFlags.IsUpdateSetterWithParentReferenceInJoinConditionSupported = version >= OracleVersion.v12;
+
 			SqlProviderFlags.RowConstructorSupport = RowFeature.Equality | RowFeature.CompareToSelect | RowFeature.In |
 			                                         RowFeature.Update   | RowFeature.Overlaps;
 

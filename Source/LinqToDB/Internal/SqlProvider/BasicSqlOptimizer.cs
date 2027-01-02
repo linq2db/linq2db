@@ -1296,8 +1296,19 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 			}
 
+			// The setter-only relaxation needs joins that keep every target row. An INNER JOIN / CROSS APPLY refused here goes
+			// to MakeUniversalUpdate, whose EXISTS skips a row without a match; moved into SET, that row would become NULL.
+			var keepsTargetRows = tableSource.Joins.TrueForAll(static j => j.JoinType is JoinType.Left or JoinType.OuterApply);
+
+			// A row setter that is still a query can move whole, and then its constants and target values become NULL with the rest.
+			var canMoveWholeRow = updateStatement.Update.Items.Exists(static i => i is { Column: SqlRowExpression, Expression: SelectQuery { HasNoTables: false } });
+
 			// check that provider can handle such move
-			if (!SqlProviderHelper.IsValidQuery(subquery, updateStatement.SelectQuery, null, 0, SqlProviderFlags, out _))
+			var isValid = keepsTargetRows && !canMoveWholeRow
+				? SqlProviderHelper.IsValidUpdateSetter(subquery, updateStatement.SelectQuery, SqlProviderFlags)
+				: SqlProviderHelper.IsValidQuery(subquery, updateStatement.SelectQuery, null, 0, SqlProviderFlags, out _);
+
+			if (!isValid)
 				return false;
 
 			tableSource.Joins.Clear();
