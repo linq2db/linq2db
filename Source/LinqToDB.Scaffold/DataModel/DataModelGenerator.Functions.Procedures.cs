@@ -79,6 +79,19 @@ namespace LinqToDB.DataModel
 					return;
 			}
 
+			string procedureName;
+
+			try
+			{
+				procedureName = context.MakeFullyQualifiedRoutineName(storedProcedure.Name);
+			}
+			catch (LinqToDBException)
+			{
+				// the database provider cannot write this name, so there is no call to generate
+				// TODO: use logger (#6954)
+				return;
+			}
+
 			var methodsGroup                       = (region ??= context.AddStoredProcedureRegion(storedProcedure.Method.Name)).Methods(false);
 			var useOrdinalMapping                  = false;
 			ResultTableModel? customTable          = null;
@@ -114,9 +127,9 @@ namespace LinqToDB.DataModel
 			}
 
 			if (context.Options.GenerateProcedureSync)
-				BuildStoredProcedureMethod(context, storedProcedure, methodsGroup, useOrdinalMapping, customTable, returnElementType, customRecordProperties, classes, null, false);
+				BuildStoredProcedureMethod(context, storedProcedure, procedureName, methodsGroup, useOrdinalMapping, customTable, returnElementType, customRecordProperties, classes, null, false);
 			if (context.Options.GenerateProcedureAsync)
-				BuildStoredProcedureMethod(context, storedProcedure, methodsGroup, useOrdinalMapping, customTable, returnElementType, customRecordProperties, classes, asyncResult, true);
+				BuildStoredProcedureMethod(context, storedProcedure, procedureName, methodsGroup, useOrdinalMapping, customTable, returnElementType, customRecordProperties, classes, asyncResult, true);
 		}
 
 		/// <summary>
@@ -124,6 +137,7 @@ namespace LinqToDB.DataModel
 		/// </summary>
 		/// <param name="context">Model generation context.</param>
 		/// <param name="storedProcedure">Stored procedure model.</param>
+		/// <param name="procedureName">Fully-qualified procedure name.</param>
 		/// <param name="methodsGroup">Method group to add new mapping method.</param>
 		/// <param name="useOrdinalMapping">If <see langword="true" />, by-ordinal mapping used for result mapping instead of by-name mapping.</param>
 		/// <param name="customTable">Custom result record model.</param>
@@ -135,6 +149,7 @@ namespace LinqToDB.DataModel
 		private static void BuildStoredProcedureMethod(
 			IDataModelGenerationContext context,
 			StoredProcedureModel        storedProcedure,
+			string                      procedureName,
 			MethodGroup                 methodsGroup,
 			bool                        useOrdinalMapping,
 			ResultTableModel?           customTable,
@@ -271,7 +286,7 @@ namespace LinqToDB.DataModel
 				var parametersCount       = (hasParameters ? 3 : 2) + (async ? 1 : 0);
 				var executeProcParameters = new ICodeExpression[parametersCount];
 				executeProcParameters[0]  = ctxParam.Reference;
-				executeProcParameters[1]  = context.AST.Constant(context.MakeFullyQualifiedRoutineName(storedProcedure.Name), true);
+				executeProcParameters[1]  = context.AST.Constant(procedureName, true);
 
 				if (async)
 					executeProcParameters[2] = cancellationTokenParameter!.Reference;
@@ -384,7 +399,7 @@ namespace LinqToDB.DataModel
 				}
 
 				queryProcParameters[0] = ctxParam.Reference;
-				queryProcParameters[^((hasParameters ? 2 : 1) + (async ? 1 : 0))] = context.AST.Constant(context.MakeFullyQualifiedRoutineName(storedProcedure.Name), true);
+				queryProcParameters[^((hasParameters ? 2 : 1) + (async ? 1 : 0))] = context.AST.Constant(procedureName, true);
 				if (async)
 					queryProcParameters[hasParameters ? ^2 : ^1] = cancellationTokenParameter!.Reference;
 				if (hasParameters)

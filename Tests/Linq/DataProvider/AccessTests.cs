@@ -13,6 +13,7 @@ using LinqToDB.Configuration;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Access;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -828,7 +829,7 @@ namespace Tests.DataProvider
 		}
 
 		// use characters from https://learn.microsoft.com/en-us/office/troubleshoot/access/error-using-special-characters
-		// Split three ways by what Access actually does with each identifier: a gate cannot target a ValueSource
+		// Split four ways by what Access actually does with each identifier: a gate cannot target a ValueSource
 		// argument, and one gate over all 33 marked the 21 that work as failing.
 		private static readonly string[] _identifiers =
 		[
@@ -843,7 +844,6 @@ namespace Tests.DataProvider
 			"char =",
 			"char &",
 			"char '",
-			"char \"",
 			"char @",
 			"char #",
 			"char %",
@@ -858,15 +858,20 @@ namespace Tests.DataProvider
 		private static readonly string[] _identifiersRejected =
 		[
 			" leading_space",
-			"char `",
 			"char !",
 			"char .",
-			"char ]",
-			"char [",
 			"char \r",
 			"char \t",
 			"char \b",
 			"char \n",
+		];
+
+		// linq2db refuses these itself: Access has no escape for them inside a bracketed name.
+		private static readonly string[] _identifiersNotRepresentable =
+		[
+			"char `",
+			"char ]",
+			"char [",
 		];
 
 		// These two divide the drivers: OleDb accepts both, ODBC rejects 'char ?' by name and reads 'char {'
@@ -883,11 +888,27 @@ namespace Tests.DataProvider
 			SpecialCharactersInColumnNameCore(context, columName);
 		}
 
-		[ActiveIssue(3893, Details = "no-declaration: Access rejects these outright, but not uniformly enough to declare: most give \"'<name>' is not a valid name\" through both drivers, while the control characters produce 'Syntax error in field definition' and one an ODBC 'COUNT field incorrect'. LibRed raises an ArgumentException naming the column, except for the brackets, which its lexer refuses outright.")]
+		[ActiveIssue(3893, Details = "no-declaration: Access rejects these outright, but not uniformly enough to declare: most give \"'<name>' is not a valid name\" through both drivers, while the control characters produce 'Syntax error in field definition' and one an ODBC 'COUNT field incorrect'. LibRed raises an ArgumentException naming the column.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
 		public void SpecialCharactersInColumnName_Rejected([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersRejected))] string columName)
 		{
 			SpecialCharactersInColumnNameCore(context, columName);
+		}
+
+		// Only Access refuses these names.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ErrorMessage = ErrorHelper.Error_Access_IdentifierNotRepresentable)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
+		public void SpecialCharactersInColumnName_NotRepresentable([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersNotRepresentable))] string columName)
+		{
+			SpecialCharactersInColumnNameCore(context, columName);
+		}
+
+		// Only linq2db's ODBC builder refuses this name.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessOdbc, ErrorMessage = ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
+		public void SpecialCharactersInColumnName_DoubleQuote([IncludeDataSources(TestProvName.AllAccess)] string context)
+		{
+			SpecialCharactersInColumnNameCore(context, "char \"");
 		}
 
 		[ActiveIssue(3893, Configuration = TestProvName.AllAccessOdbc,

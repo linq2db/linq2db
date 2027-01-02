@@ -226,22 +226,31 @@ namespace LinqToDB.Internal.DataProvider.DB2
 				case ConvertType.NameToSchema         :
 				case ConvertType.NameToDatabase       :
 				case ConvertType.NameToQueryTableAlias:
-					if (ProviderOptions.IdentifierQuoteMode != DB2IdentifierQuoteMode.None)
-					{
-						if (value.Length > 0 && value[0] == '"')
-							return sb.Append(value);
+					// an already-delimited name is passed through untouched
+					if (value.Length > 0 && value[0] == '"')
+						return sb.Append(value);
 
-						if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote ||
-						    value.StartsWith('_') ||
-						    value.Length > 0 && char.IsDigit(value[0]) ||
-						    value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c)))
-							return sb.Append('"').Append(value).Append('"');
-					}
-
-					break;
+					return BuildIdentifier(sb, value, convertType);
 			}
 
 			return sb.Append(value);
+		}
+
+		protected override bool RequiresQuoting(string value, ConvertType convertType)
+		{
+			if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.None)
+				return false;
+
+			if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote || value.StartsWith('_') || char.IsDigit(value[0]))
+				return true;
+
+			// TableName("SCHEMA.TABLE") is two parts, and a part can carry its own quotes. Quoting makes them one name,
+			// so only a letter that Db2 would fold, or white space, asks for it.
+			if (convertType is not (ConvertType.NameToQueryField or ConvertType.NameToQueryFieldAlias) && value.Contains('.', StringComparison.Ordinal))
+				return value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c));
+
+			// Db2 reads only these bare: it folds a lowercase letter and reads A-B as a subtraction.
+			return value.Any(c => c is not ((>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '@' or '#' or '$'));
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
