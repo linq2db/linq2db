@@ -867,5 +867,276 @@ namespace Tests.Linq
 			}
 		}
 		#endregion
+
+		public enum ChainShape
+		{
+			Add,
+			Multiply,
+			MethodLeaf,
+		}
+
+		public enum NestedComparisonShape
+		{
+			Conditional,
+			SeveralArms,
+			NullableArms,
+			Ordering,
+			PredicateChain,
+		}
+
+		sealed class NullableValue
+		{
+			public int? Value;
+		}
+
+		// the tree the compiler builds for a written-out chain: each operator's left operand is the chain before it
+		static Expression<Func<Model.Person, int>> LeftDeepChain(ChainShape shape, int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			Expression body = Expression.Field(p, nameof(Model.Person.ID));
+
+			if (shape == ChainShape.MethodLeaf)
+				body = Expression.Call(typeof(Math).GetMethod(nameof(Math.Abs), [typeof(int)])!, body);
+
+			for (var i = 0; i < depth; i++)
+			{
+				body = shape == ChainShape.Multiply
+					? Expression.Multiply(body, Expression.Constant(1))
+					: Expression.Add(body, Expression.Constant(1));
+			}
+
+			return Expression.Lambda<Func<Model.Person, int>>(body, p);
+		}
+
+		static Expression<Func<Model.Person, bool>> ComparisonWithLeftDeepSum(int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			Expression sum = Expression.Field(p, nameof(Model.Person.ID));
+
+			for (var i = 0; i < depth; i++)
+				sum = Expression.Add(sum, Expression.Field(p, nameof(Model.Person.ID)));
+
+			return Expression.Lambda<Func<Model.Person, bool>>(Expression.Equal(Expression.Field(p, nameof(Model.Person.ID)), sum), p);
+		}
+
+		// (p.ID > i ? 1 : <the level before> ? 2 : 0) == 0: each comparison has the one before it inside its operand
+		static Expression<Func<Model.Person, bool>> NestedComparison(NestedComparisonShape shape, int depth)
+		{
+			var p    = Expression.Parameter(typeof(Model.Person), "p");
+			var id   = Expression.Field(p, nameof(Model.Person.ID));
+			var type = shape == NestedComparisonShape.NullableArms ? typeof(int?) : typeof(int);
+
+			Expression body = Expression.GreaterThan(id, Expression.Constant(100));
+
+			for (var i = 0; i < depth; i++)
+			{
+				var test = Expression.GreaterThan(id, Expression.Constant(i));
+
+				if (shape == NestedComparisonShape.PredicateChain)
+				{
+					body = Expression.Equal(body, test);
+					continue;
+				}
+
+				Expression value = Expression.Condition(body, Expression.Constant(2, type), Expression.Constant(0, type));
+
+				if (shape == NestedComparisonShape.SeveralArms)
+					value = Expression.Condition(Expression.LessThan(id, Expression.Constant(-i)), Expression.Constant(3, type), value);
+
+				value = Expression.Condition(test, Expression.Constant(1, type), value);
+				body  = shape == NestedComparisonShape.Ordering
+					? Expression.GreaterThan(value, Expression.Constant(0, type))
+					: Expression.Equal(value, Expression.Constant(0, type));
+			}
+
+			return Expression.Lambda<Func<Model.Person, bool>>(body, p);
+		}
+
+		// (double)p.ID + 1.0 + …: the widened leaf lends no column descriptor, so no level of the chain has one
+		static Expression<Func<Model.Person, double>> LeftDeepChainOverWidenedColumn(int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			Expression body = Expression.Convert(Expression.Field(p, nameof(Model.Person.ID)), typeof(double));
+
+			for (var i = 0; i < depth; i++)
+				body = Expression.Add(body, Expression.Constant(1.0));
+
+			return Expression.Lambda<Func<Model.Person, double>>(body, p);
+		}
+
+		// c => new Person { ID = c.ID + 1 + … }: the recursive member reads its own field, which gets its column after the body
+		static Expression<Func<Model.Person, Model.Person>> RecursiveStepWithLeftDeepChain(int depth)
+		{
+			var c = Expression.Parameter(typeof(Model.Person), "c");
+
+			Expression body = Expression.Field(c, nameof(Model.Person.ID));
+
+			for (var i = 0; i < depth; i++)
+				body = Expression.Add(body, Expression.Constant(1));
+
+			return Expression.Lambda<Func<Model.Person, Model.Person>>(
+				Expression.MemberInit(
+					Expression.New(typeof(Model.Person)),
+					Expression.Bind(typeof(Model.Person).GetField(nameof(Model.Person.ID))!, body)),
+				c);
+		}
+
+		// v ?? (v ?? (… ?? p.ID)) over captured values: in a projection a client-side coalesce, in a predicate SQL
+		static Expression CoalesceChainOfValuesBody(ParameterExpression p, int depth)
+		{
+			Expression body = Expression.Convert(Expression.Field(p, nameof(Model.Person.ID)), typeof(int?));
+
+			for (var i = 0; i < depth; i++)
+				body = Expression.Coalesce(Expression.Field(Expression.Constant(new NullableValue()), nameof(NullableValue.Value)), body);
+
+			return body;
+		}
+
+		static Expression<Func<Model.Person, bool>> CoalesceChainOfValuesComparedWithOne(int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			return Expression.Lambda<Func<Model.Person, bool>>(Expression.Equal(CoalesceChainOfValuesBody(p, depth), Expression.Constant(1, typeof(int?))), p);
+		}
+
+		static Expression<Func<Model.Person, int?>> CoalesceChainOfValues(int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			return Expression.Lambda<Func<Model.Person, int?>>(CoalesceChainOfValuesBody(p, depth), p);
+		}
+
+		// Translation work measured as allocations on this thread, after a depth-1 warm-up. Depth 16 runs first: where an
+		// operand is translated twice per level, it fails within seconds instead of running depth 40 for hours.
+		static void AssertTranslatesInBoundedWork(Func<int, string> translate)
+		{
+			AssertTranslatesInBoundedWork(translate, 32, 16, 40);
+		}
+
+		static void AssertTranslatesInBoundedWork(Func<int, string> translate, int megabytes, params int[] depths)
+		{
+			translate(1);
+
+#if NET
+			foreach (var depth in depths)
+			{
+				var before = GC.GetAllocatedBytesForCurrentThread();
+				var sql    = translate(depth);
+
+				(GC.GetAllocatedBytesForCurrentThread() - before)
+					.ShouldBeLessThan(megabytes * 1024L * 1024, $"depth {depth}");
+
+				sql.ShouldContain("PersonID", Case.Insensitive);
+			}
+#else
+			// no per-thread allocation counter: the translation and its SQL only
+			translate(depths[0])
+				.ShouldContain("PersonID", Case.Insensitive);
+#endif
+		}
+
+		[Test]
+		public void LeftDeepChainTranslatesInBoundedWork([DataSources] string context, [Values] ChainShape shape)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Select(LeftDeepChain(shape, depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void ComparisonWithLeftDeepSumTranslatesInBoundedWork([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Where(ComparisonWithLeftDeepSum(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void ComparisonWithLeftDeepSumInCteBodyTranslatesInBoundedWork([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Where(ComparisonWithLeftDeepSum(depth))
+				.AsCte()
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void LeftDeepChainOverWidenedColumnTranslatesInBoundedWork([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Select(LeftDeepChainOverWidenedColumn(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void LeftDeepChainInRecursiveCteTranslatesInBoundedWork([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db
+				.GetCte<Model.Person>(cte => db.Person
+					.Select(p => new Model.Person { ID = p.ID })
+					.Concat(cte
+						.Where(c => c.ID < 3)
+						.Select(RecursiveStepWithLeftDeepChain(depth))))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void CoalesceChainOfValuesTranslatesInBoundedWork([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Select(CoalesceChainOfValues(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void CoalesceChainInPredicateTranslatesInBoundedWork([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Where(CoalesceChainOfValuesComparedWithOne(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void NestedComparisonTranslatesInBoundedWork([DataSources] string context, [Values] NestedComparisonShape shape)
+		{
+			using var db = GetDataContext(context);
+
+			// the work grows with the cube of the depth: measured at most 35 MB here, and over 250 MB where a level doubles it
+			var depth = shape == NestedComparisonShape.PredicateChain ? 16 : 12;
+
+			AssertTranslatesInBoundedWork(d => db.Person
+				.Where(NestedComparison(shape, d))
+				.ToSqlQuery()
+				.Sql, 96, depth);
+
+			AssertTranslatesInBoundedWork(d => db.Person
+				.Select(NestedComparison(shape, d))
+				.ToSqlQuery()
+				.Sql, 96, depth);
+		}
 	}
 }
