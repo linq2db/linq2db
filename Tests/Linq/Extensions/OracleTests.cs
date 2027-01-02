@@ -7,6 +7,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Extensions
 {
 	[TestFixture]
@@ -890,6 +892,39 @@ namespace Tests.Extensions
 				new PaymentExplicitNullability() { Id = 2, Method = PaymentMethod.Cheque },
 				new PaymentExplicitNullability() { Id = 3, Method = PaymentMethod.EFT },
 			};
+		}
+
+		// The condition compares a column with a subquery, so Parent is read by a derived table with a hint of its own
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void HintsNameTableMovedToDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.TableHint(OracleHints.Hint.Full)
+				.TableID("Ch");
+
+			var query =
+			(
+				from p in db.Parent
+					.TableHint(OracleHints.Hint.Full)
+					.TableID("Pr")
+				from c in children
+					.LeftJoin(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = (int?)c.ChildID,
+				}
+			)
+			.QueryHint(OracleHints.Hint.UseNL, Sql.TableSpec("Pr"), Sql.TableSpec("Ch"));
+
+			_ = query.ToList();
+
+			LastQuery!.ShouldContain("SELECT /*+ FULL(p_1.p) FULL(c_1) USE_NL(p_1.p c_1) */");
+			LastQuery!.ShouldContain("SELECT /*+ NO_MERGE */");
 		}
 
 		[Table("PaymentMethodNullability")]

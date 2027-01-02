@@ -1589,5 +1589,46 @@ namespace Tests.xUpdate
 			[Column] public int TotalId    { get; set; }
 			[Column] public int Sum   { get; set; }
 		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void UpdateJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var entities  = db.CreateLocalTable(
+			[
+				new UpdatedEntities { id = 1 },
+				new UpdatedEntities { id = 2 },
+				new UpdatedEntities { id = 3 },
+			]);
+			using var relations = db.CreateLocalTable(
+			[
+				new UpdateRelation { id = 1, RelatedValue1 = 1, RelatedValue2 = 10 },
+				new UpdateRelation { id = 2, RelatedValue1 = 1, RelatedValue2 = 20 },
+				new UpdateRelation { id = 3, RelatedValue1 = 2, RelatedValue2 = 30 },
+			]);
+
+			var query =
+				from e in entities
+				from r in relations
+					.LeftJoin(r => r.RelatedValue1 == e.id && r.id == relations
+						.Where(x => x.RelatedValue1 == e.id)
+						.Max(x => (int?)x.id))
+				select new { e, r };
+
+			query.Update(
+				x => x.e,
+				x => new UpdatedEntities
+				{
+					Value1 = x.r == null ? -1 : x.r.RelatedValue2,
+				});
+
+			var values = entities
+				.OrderBy(e => e.id)
+				.Select(e => e.Value1)
+				.ToArray();
+
+			values.ShouldBe([20, 30, -1]);
+		}
 	}
 }

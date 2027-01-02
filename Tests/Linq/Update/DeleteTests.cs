@@ -1007,5 +1007,166 @@ namespace Tests.xUpdate
 			public virtual MessageEventDTO? MessageEventDTO { get; set; }
 
 		}
+
+		[Table]
+		sealed class DeleteJoinedParent
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int? Value { get; set; }
+
+			public static readonly DeleteJoinedParent[] TestData =
+			[
+				new DeleteJoinedParent { Id = 1, Value = 1 },
+				new DeleteJoinedParent { Id = 2, Value = 1 },
+				new DeleteJoinedParent { Id = 3 },
+			];
+		}
+
+		[Table]
+		sealed class DeleteJoinedChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			// Parent 2 has no children
+			public static readonly DeleteJoinedChild[] TestData =
+			[
+				new DeleteJoinedChild { Id = 1, ParentId = 1 },
+				new DeleteJoinedChild { Id = 2, ParentId = 1 },
+				new DeleteJoinedChild { Id = 3, ParentId = 3 },
+			];
+		}
+
+		public enum JoinedSubqueryForm
+		{
+			Compared,
+			Arithmetic,
+			OverCte,
+		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799; only Oracle 11 accepts the arithmetic, so it stays there.
+		// If Oracle merges it back into the arithmetic, every parent is deleted
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void DeleteJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context, [Values] JoinedSubqueryForm form)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
+
+			var cte = children.AsCte();
+
+			var query = form switch
+			{
+				JoinedSubqueryForm.Compared =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id == children
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id))
+					where c == null
+					select p,
+
+				JoinedSubqueryForm.Arithmetic =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id - children
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id) == 0)
+					where c == null
+					select p,
+
+				_ =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id == cte
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id))
+					where c == null
+					select p,
+			};
+
+			query.Delete();
+
+			var ids = parents
+				.OrderBy(p => p.Id)
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([1, 3]);
+		}
+
+		// With IS [NOT] NULL for the check, Oracle 12 deletes wrong parents. The limit of DML is a ROWNUM condition.
+		// Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void DeleteJoinedOnFirstRowCheckingOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context, [Values] bool isNull)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
+
+			var query = isNull
+				? from p in parents
+				  from c in children
+					.LeftJoin(c => c.Id == children
+						.Where(x => x.ParentId == p.Id && p.Value == null)
+						.OrderByDescending(x => x.Id)
+						.Select(x => (int?)x.Id)
+						.FirstOrDefault())
+				  where c == null
+				  select p
+				: from p in parents
+				  from c in children
+					.LeftJoin(c => c.Id == children
+						.Where(x => x.ParentId == p.Id && p.Value != null)
+						.OrderByDescending(x => x.Id)
+						.Select(x => (int?)x.Id)
+						.FirstOrDefault())
+				  where c == null
+				  select p;
+
+			query.Delete();
+
+			var ids = parents
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([isNull ? 3 : 1]);
+		}
+
+		// With the subquery moved to a derived table, every parent is deleted
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged, ErrorMessage = "ORA-01799")]
+		public void DeleteByCountOverJoinComparedWithFirstRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(DeleteJoinedParent.TestData);
+
+			var query =
+				from p in parents
+				where
+					(
+						from d in children
+						from c in children
+							.LeftJoin(c => c.Id == children
+								.Where(x => x.ParentId == d.ParentId && x.Id > p.Value)
+								.OrderByDescending(x => x.Id)
+								.Select(x => (int?)x.Id)
+								.FirstOrDefault())
+						where d.ParentId == p.Id
+						select c
+					)
+					.Count(c => c != null) > 0
+				select p;
+
+			query.Delete();
+
+			var ids = parents
+				.OrderBy(p => p.Id)
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([2, 3]);
+		}
 	}
 }

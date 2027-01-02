@@ -467,7 +467,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			_columnSubqueryLevel   = 0;
 			_inExpression          = true;
-			_isColumnSubqueryEntry = true;
+
+			// A derived table with a query hint of its own, such as Oracle's NO_MERGE, is computed apart from the outer query,
+			// where the bug behind IsColumnSubqueryShouldNotContainParentIsNotNull does not show
+			_isColumnSubqueryEntry = column.Parent?.SqlQueryExtensions?.Exists(static e => e.Scope == Sql.QueryExtensionScope.QueryHint) != true;
 
 			base.VisitSqlColumnExpression(column, expression);
 

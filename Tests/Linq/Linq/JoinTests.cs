@@ -3956,11 +3956,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Oracle 11 and SQLite have no APPLY, so the correlated UNION source cannot be translated there
-		[ActiveIssue(6336, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01799: a column may not be outer-joined to a subquery",
-			Details = "The generated OUTER APPLY join condition is rejected by Oracle; measured on CI: Oracle.12/18/19/21/23 Managed")]
+		// Oracle 12+: Oracle 11 and SQLite have no APPLY, so the correlated UNION source cannot be translated there
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
-		// Oracle 12+: the OUTER APPLY join condition is rejected with ORA-01799; Oracle 11 and SQLite have no APPLY, so they are out
 		public void OuterApplyCorrelatedThroughUnionAndTakeInJoinCondition([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3987,6 +3984,2209 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(query);
+		}
+
+		// Every parent, joined to a UNION ALL that reads it. That needs an APPLY, which Oracle 11 does not have. With an APPLY
+		// in the statement, Oracle 12+ also raises ORA-01799.
+		static IQueryable<Parent> ParentsWithApply(IQueryable<Parent> parents, IQueryable<Child> children)
+		{
+			return
+				from p in parents
+				from d in children
+					.Where(x => x.ParentID == 1)
+					.Select(x => new { x.ParentID })
+					.Concat(
+						from x in children
+						where p.ParentID == x.ParentID
+						select new { x.ParentID })
+				select p;
+		}
+
+		void LeftJoinOnMaxOfParent(ITestDataContext db, IQueryable<Parent> parents)
+		{
+			var leftJoin =
+				from p in parents
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			var rows = AssertQuery(leftJoin);
+
+			var defaultIfEmpty =
+				from p in parents
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(defaultIfEmpty);
+
+			var groupJoin =
+				from p in parents
+				join c in db.Child
+					on db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) equals c.ChildID into g
+				from c in g.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(groupJoin);
+
+			// AssertQuery can evaluate neither this overload nor an association on the client, and the rows are the same
+			var leftJoinWithSelector = parents
+				.LeftJoin(
+					db.Child,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+					(p, c) => new
+					{
+						p.ParentID,
+						ChildID = c == null ? (int?)null : c.ChildID,
+					});
+
+			AreEqual(rows, leftJoinWithSelector);
+
+			var association =
+				from p in parents
+				from c in p.Children
+					.Where(c => c.ChildID == p.Children.Max(x => (int?)x.ChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AreEqual(rows, association);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error{0} in query expression")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error{0} in query expression")]
+		public void LeftJoinComparedWithMaxOfParent([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnMaxOfParent(db, db.Parent);
+		}
+
+		// With the subquery left in the condition, Oracle 12+ raises ORA-01799 because of the APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxOfParentBesideApply([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnMaxOfParent(db, ParentsWithApply(db.Parent, db.Child));
+		}
+
+		void LeftJoinOfSourceFilteredByOwnMax(ITestDataContext db, IQueryable<Parent> parents)
+		{
+			var filtered =
+				from p in parents
+				from c in db.Child
+					.Where(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == c.ParentID)
+						.Max(x => (int?)x.ChildID))
+					.LeftJoin(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(filtered);
+
+			var lastChildren =
+				from c in db.Child
+				let max = db.Child
+					.Where(x => x.ParentID == c.ParentID)
+					.Max(x => (int?)x.ChildID)
+				where c.ChildID == max
+				select c;
+
+			var filteredByLet =
+				from p in parents
+				from c in lastChildren.LeftJoin(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(filteredByLet);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error{0} in query expression")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error{0} in query expression")]
+		public void LeftJoinOfSourceComparedWithItsMax([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOfSourceFilteredByOwnMax(db, db.Parent);
+		}
+
+		// With the subquery left in the condition, Oracle 12+ raises ORA-01799 because of the APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinOfSourceComparedWithItsMaxBesideApply([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOfSourceFilteredByOwnMax(db, ParentsWithApply(db.Parent, db.Child));
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void OuterJoinComparedWithEarlierSubquery(
+			[IncludeDataSources(true, TestProvName.AllOracle)]              string      context,
+			[Values(SqlJoinType.Left, SqlJoinType.Right, SqlJoinType.Full)] SqlJoinType joinType)
+		{
+			using var db = GetDataContext(context);
+
+			var parents =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Max = db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ParentID),
+				};
+
+			// the compared column has to be on the nullable side of the join
+			var query = joinType == SqlJoinType.Right
+				? from p in parents
+				  from other in db.Parent.RightJoin(other => other.ParentID == p.ParentID && p.ParentID == p.Max)
+				  select new
+				  {
+					  ParentID = (int?)p.ParentID,
+					  Other    = (int?)other.ParentID,
+				  }
+				: from p in parents
+				  from other in db.Parent.Join(joinType, other => other.ParentID == p.Max)
+				  select new
+				  {
+					  ParentID = (int?)p.ParentID,
+					  Other    = (int?)other.ParentID,
+				  };
+
+			var withChildren = Parent
+				.Where(p => Child.Any(x => x.ParentID == p.ParentID));
+
+			// AssertQuery cannot evaluate RIGHT and FULL joins on the client.
+			// Every join finds the parents that have children, and the preserved sides add the others
+			var expected = Parent
+				.SqlJoinInternal(
+					Parent,
+					joinType,
+					(p, other) => other.ParentID == p.ParentID && withChildren.Contains(p),
+					(p, other) => new { p?.ParentID, Other = other?.ParentID });
+
+			AreEqual(expected, query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799 and Oracle 12 returns wrong rows
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryColumnOfSource([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.Select(c => new
+				{
+					c.ParentID,
+					c.ChildID,
+					Max = db.Child
+						.Where(x => x.ParentID == c.ParentID)
+						.Max(x => (int?)x.ParentID),
+				});
+
+			var laterJoin =
+				from p in db.Parent
+				from c in children.InnerJoin(c => c.ParentID == p.ParentID)
+				from other in db.Parent.LeftJoin(other => other.ParentID == c.Max)
+				select new
+				{
+					p.ParentID,
+					c.ChildID,
+					Other = other == null ? (int?)null : other.ParentID,
+				};
+
+			AssertQuery(laterJoin);
+
+			var joined =
+				from c in children
+				from other in db.Parent.LeftJoin(other => other.ParentID == c.Max)
+				select new
+				{
+					c.ParentID,
+					c.ChildID,
+					Other = other == null ? (int?)null : other.ParentID,
+				};
+
+			var ownJoin =
+				from p in db.Parent
+				from c in joined.LeftJoin(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+					Other   = c == null ? null       : c.Other,
+				};
+
+			AssertQuery(ownJoin);
+		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryInsideSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var column = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Max =
+						(
+							from d in db.Child
+							where d.ParentID == p.ParentID
+							from c in db.Child
+								.LeftJoin(c => c.ParentID == d.ParentID && c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID)
+									.Max(x => (int?)x.ChildID))
+							select c == null ? (int?)null : c.ChildID
+						)
+						.Max(),
+				});
+
+			AssertQuery(column);
+
+			var exists =
+				from p in db.Parent
+				where
+					(
+						from d in db.Child
+						where d.ParentID == p.ParentID
+						from c in db.Child
+							.LeftJoin(c => c.ParentID == d.ParentID && c.ChildID == db.Child
+								.Where(x => x.ParentID == d.ParentID)
+								.Max(x => (int?)x.ChildID))
+						select c == null ? (int?)null : c.ChildID
+					)
+					.Any(id => id > 12)
+				select new { p.ParentID };
+
+			AssertQuery(exists);
+		}
+
+		// Oracle 12+: 11 has no APPLY for a source with TAKE
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryOverFirstRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Max =
+						(
+							from d in db.Child
+								.Where(d => d.ParentID == p.ParentID)
+								.OrderBy(d => d.ChildID)
+								.Take(1)
+							from c in db.Child
+								.LeftJoin(c => c.ParentID == d.ParentID && c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID)
+									.Max(x => (int?)x.ChildID))
+							select c == null ? (int?)null : c.ChildID
+						)
+						.Max(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799. Computed before the first join, COUNT gives wrong rows everywhere
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithCountOverNullExtendedRow(
+			[IncludeDataSources(true, TestProvName.AllOracle)] string      context,
+			[Values(SqlJoinType.Right, SqlJoinType.Full)]      SqlJoinType joinType)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				from p in db.Parent.Join(joinType, p => p.ParentID == c.ParentID && c.ChildID > 30)
+				let count = db.Child.Count(x => x.ParentID == c.ParentID)
+				from other in db.Parent.LeftJoin(other => other.ParentID - 1 == count)
+				select new
+				{
+					ChildID  = (int?)c.ChildID,
+					ParentID = (int?)p.ParentID,
+					Other    = (int?)other.ParentID,
+				};
+
+			// AssertQuery cannot evaluate RIGHT and FULL joins on the client
+			var joined = Child
+				.SqlJoinInternal(
+					Parent,
+					joinType,
+					(c, p) => p.ParentID == c.ParentID && c.ChildID > 30,
+					(c, p) => new { Child = c, Parent = p });
+
+			var expected =
+				from j in joined
+				let count = Child.Count(x => x.ParentID == j.Child?.ParentID)
+				from other in Parent
+					.Where(other => other.ParentID - 1 == count)
+					.DefaultIfEmpty()
+				select new
+				{
+					j.Child?.ChildID,
+					j.Parent?.ParentID,
+					Other = other?.ParentID,
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// Every Oracle returns the right rows for a LEFT or RIGHT join with a subquery inside arithmetic with the column
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryInArithmeticKeepsIt([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var correlated =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 0)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(correlated);
+			AssertSubqueryStaysInCondition(correlated);
+
+			var uncorrelated =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - db.Child.Max(x => x.ChildID) == 0)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(uncorrelated);
+			AssertSubqueryStaysInCondition(uncorrelated);
+
+			var multiplied =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && (c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID)) * 2 == 0)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(multiplied);
+			AssertSubqueryStaysInCondition(multiplied);
+
+			var besideJoin =
+				from q in correlated
+				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == q.ParentID)
+				select new
+				{
+					q.ParentID,
+					q.ChildID,
+					SiblingID = sibling.ChildID,
+				};
+
+			AssertQuery(besideJoin);
+			AssertSubqueryStaysInCondition(besideJoin);
+
+			var right = db.Child
+				.RightJoin(
+					db.Parent,
+					(c, p) => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 0,
+					(c, p) => new
+					{
+						p.ParentID,
+						ChildID = (int?)c.ChildID,
+					});
+
+			// AssertQuery cannot evaluate a RIGHT join on the client, and the rows are those of the LEFT join
+			AreEqual(correlated, right);
+			AssertSubqueryStaysInCondition(right);
+		}
+
+		// With the subquery left in the condition, Oracle 11 can return wrong rows for the default value, for something computed
+		// from the subquery on the right side of an operation and beside a FULL JOIN, and raises ORA-01799 when the other operand
+		// has the column or a subquery too
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void OuterJoinComparedWithSubqueryInOtherArithmetic([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withDefault =
+				from p in db.Child
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - (db.Child
+						.Where(x => x.ChildID < p.ChildID)
+						.Max(x => (int?)x.ChildID) ?? 33) == 0)
+				where db.Parent.Any(x => x.ParentID == p.ParentID && x.ParentID > 2)
+				select new
+				{
+					p.ChildID,
+					OtherID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(withDefault);
+			AssertMovedOnOracle11(withDefault);
+
+			var sum =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - (db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Min(x => (int?)x.ChildID) + 1) == 0)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(sum);
+			AssertMovedOnOracle11(sum);
+
+			var nestedOnTheRight =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - (c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID)) > 100)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(nestedOnTheRight);
+			AssertMovedOnOracle11(nestedOnTheRight);
+
+			var bothOperands =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) > -c.ParentID)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(bothOperands);
+			AssertMovedOnOracle11(bothOperands);
+
+			var otherSubquery =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) < db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Min(x => (int?)x.ChildID) - 41)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(otherSubquery);
+			AssertMovedOnOracle11(otherSubquery);
+
+			// Oracle 11 keeps the first subquery here and moves the second one
+			var twoPredicates =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID
+						&& c.ChildID - db.Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID) == 0
+						&& c.ChildID > db.Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Min(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(twoPredicates);
+			AssertMovedOnOracle11(twoPredicates);
+
+			if (context.IsAnyOf(TestProvName.AllOracle11))
+			{
+				twoPredicates
+					.GetSelectQuery()
+					.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
+					.ShouldNotBeNull();
+			}
+
+			var full = db.Parent
+				.FullJoin(
+					db.Child,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 0,
+					(p, c) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					});
+
+			// AssertQuery cannot evaluate a FULL join on the client
+			var expected = Parent
+				.SqlJoinInternal(
+					Child,
+					SqlJoinType.Full,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+					(p, c) => new { p?.ParentID, c?.ChildID });
+
+			AreEqual(expected, full);
+			AssertMovedOnOracle11(full);
+
+			var besideFull = db.Parent
+				.LeftJoin(
+					db.Child,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 0,
+					(p, c) => new
+					{
+						ParentID = (int?)p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					})
+				.FullJoin(
+					db.Child,
+					(r, sibling) => sibling.ParentID == r.ParentID + 1,
+					(r, sibling) => new
+					{
+						r.ParentID,
+						r.ChildID,
+						SiblingID = (int?)sibling.ChildID,
+					});
+
+			var expectedBesideFull = Parent
+				.SqlJoinInternal(
+					Child,
+					SqlJoinType.Left,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+					(p, c) => new { p?.ParentID, c?.ChildID })
+				.SqlJoinInternal(
+					Child,
+					SqlJoinType.Full,
+					(r, sibling) => sibling.ParentID == r.ParentID + 1,
+					(r, sibling) => new { r?.ParentID, r?.ChildID, SiblingID = sibling?.ChildID });
+
+			AreEqual(expectedBesideFull, besideFull);
+			AssertMovedOnOracle11(besideFull);
+
+			void AssertMovedOnOracle11<T>(IQueryable<T> query)
+			{
+				if (context.IsAnyOf(TestProvName.AllOracle11))
+					AssertSubqueryIsMoved(query);
+			}
+		}
+
+		static Expression<Func<Parent, Child, bool>>[] GetConditionsWithSubquery(IQueryable<Parent> parents, IQueryable<Child> children, bool compareColumns)
+		{
+			if (compareColumns)
+			{
+				return
+				[
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == children
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+
+					(p, c) => c.ParentID == p.ParentID && c.ChildID < children
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+
+					(p, c) => c.ParentID == p.ParentID && c.ChildID - children
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 0,
+
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == children
+						.Where(x => x.ParentID == c.ParentID)
+						.Min(x => (int?)x.ChildID),
+				];
+			}
+
+			return
+			[
+				(p, c) => c.ParentID == (children
+					.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+					.Max(x => (int?)x.ParentID) ?? 1),
+
+				(p, c) => c.ParentID == children.Count(x => x.ParentID == p.ParentID),
+
+				(p, c) => c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID && parents.Any(y => y.ParentID == x.ParentID - 1))
+					.Max(x => (int?)x.ChildID),
+
+				(p, c) => c.ParentID == p.ParentID || c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ChildID),
+
+				(p, c) => c.ParentID >= p.ParentID && c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ChildID),
+
+				(p, c) => c.ParentID == p.ParentID + 1 && c.ChildID > children
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ChildID),
+
+				(p, c) => p.ParentID == p.Value1 && c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ChildID),
+			];
+		}
+
+		// Oracle 12+ returns the right rows, and a few of them faster, with the subquery left in the condition when that also
+		// compares a column of each side. Without it Oracle 18 uses the value of the first row for every other one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void OnlyJoinComparedWithSubquery(
+			[IncludeDataSources(true, TestProvName.AllOracle12Plus)]        string      context,
+			[Values(SqlJoinType.Left, SqlJoinType.Right, SqlJoinType.Full)] SqlJoinType joinType,
+			[Values]                                                        bool        compareColumns)
+		{
+			using var db = GetDataContext(context);
+
+			var conditions = GetConditionsWithSubquery(db.Parent, db.Child, compareColumns);
+			var predicates = GetConditionsWithSubquery(Parent.AsQueryable(), Child.AsQueryable(), compareColumns);
+
+			for (var i = 0; i < conditions.Length; i++)
+			{
+				var condition = conditions[i];
+				var predicate = predicates[i].Compile();
+
+				// a RIGHT join with the sides swapped gives the rows of the LEFT join
+				var query = joinType == SqlJoinType.Right
+					? db.Child
+						.RightJoin(
+							db.Parent,
+							Expression.Lambda<Func<Child, Parent, bool>>(condition.Body, condition.Parameters[1], condition.Parameters[0]),
+							(c, p) => new
+							{
+								ParentID = (int?)p.ParentID,
+								ChildID  = (int?)c.ChildID,
+							})
+					: db.Parent
+						.Join(
+							db.Child,
+							joinType,
+							condition,
+							(p, c) => new
+							{
+								ParentID = (int?)p.ParentID,
+								ChildID  = (int?)c.ChildID,
+							});
+
+				// AssertQuery cannot evaluate a RIGHT or FULL join on the client
+				var expected = Parent
+					.SqlJoinInternal(
+						Child,
+						joinType == SqlJoinType.Full ? SqlJoinType.Full : SqlJoinType.Left,
+						predicate,
+						(p, c) => new { p?.ParentID, c?.ChildID });
+
+				AreEqual(expected, query);
+
+				if (compareColumns)
+					AssertSubqueryStaysInCondition(query);
+				else
+					AssertSubqueryIsMoved(query);
+			}
+		}
+
+		// Oracle 12+: 11 raises ORA-01799 for these conditions, so the subquery moves there
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryBesideJoinKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context, [Values] SqlJoinType joinType)
+		{
+			using var db = GetDataContext(context);
+
+			var conditions = GetConditionsWithSubquery(db.Parent, db.Child, true);
+			var predicates = GetConditionsWithSubquery(Parent.AsQueryable(), Child.AsQueryable(), true);
+
+			for (var i = 0; i < conditions.Length; i++)
+			{
+				var condition = conditions[i];
+				var predicate = predicates[i].Compile();
+
+				var before = db.Parent
+					.LeftJoin(
+						db.Child,
+						condition,
+						(p, c) => new
+						{
+							ParentID = (int?)p.ParentID,
+							ChildID  = (int?)c.ChildID,
+						})
+					.Join(
+						db.Child,
+						joinType,
+						(r, sibling) => sibling.ParentID == r.ParentID + 1,
+						(r, sibling) => new
+						{
+							r.ParentID,
+							r.ChildID,
+							SiblingID = (int?)sibling.ChildID,
+						});
+
+				// AssertQuery cannot evaluate a RIGHT or FULL join on the client
+				var expected = Parent
+					.SqlJoinInternal(
+						Child,
+						SqlJoinType.Left,
+						predicate,
+						(p, c) => new { p?.ParentID, c?.ChildID })
+					.SqlJoinInternal(
+						Child,
+						joinType,
+						(r, sibling) => sibling.ParentID == r.ParentID + 1,
+						(r, sibling) => new { r?.ParentID, r?.ChildID, SiblingID = sibling?.ChildID });
+
+				AreEqual(expected, before);
+				AssertSubqueryStaysInCondition(before);
+			}
+
+			var after = db.Parent
+				.Join(
+					db.Child,
+					joinType,
+					(p, sibling) => sibling.ParentID == p.ParentID + 1,
+					(p, sibling) => new
+					{
+						ParentID  = (int?)p.ParentID,
+						SiblingID = (int?)sibling.ChildID,
+					})
+				.LeftJoin(
+					db.Child,
+					(r, c) => c.ParentID == r.ParentID && c.ChildID - db.Child.Max(x => x.ChildID) == 0,
+					(r, c) => new
+					{
+						r.ParentID,
+						r.SiblingID,
+						ChildID = (int?)c.ChildID,
+					});
+
+			var max           = Child.Max(x => x.ChildID);
+			var expectedAfter = Parent
+				.SqlJoinInternal(
+					Child,
+					joinType,
+					(p, sibling) => sibling.ParentID == p.ParentID + 1,
+					(p, sibling) => new { p?.ParentID, SiblingID = sibling?.ChildID })
+				.SqlJoinInternal(
+					Child,
+					SqlJoinType.Left,
+					(r, c) => c.ParentID == r.ParentID && c.ChildID == max,
+					(r, c) => new { r?.ParentID, r?.SiblingID, c?.ChildID });
+
+			AreEqual(expectedAfter, after);
+			AssertSubqueryStaysInCondition(after);
+		}
+
+		// linq2db refuses to select a subquery that checks a column of the outer row for NULL on Oracle 11.
+		// As a column of the derived table the server answers it rightly
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryCheckingOuterRow([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withDefault =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID - (db.Child
+						.Where(x => x.ParentID == p.ParentID && p.Value1 != null)
+						.Max(x => (int?)x.ChildID) ?? 0) == 0)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(withDefault);
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID && p.Value1 != null)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(compared);
+		}
+
+		static IQueryable<Child>[] GetLimitedSources(IQueryable<Child> children, IQueryable<GrandChild> grandChildren)
+		{
+			var limited = children
+				.OrderBy(c => c.ChildID)
+				.Take(10);
+
+			return
+			[
+				limited,
+
+				limited
+					.Where(c => c.ChildID > 11),
+
+				grandChildren
+					.Select(g => new Child { ParentID = g.ParentID!.Value, ChildID = g.ChildID!.Value })
+					.Distinct(),
+
+				grandChildren
+					.GroupBy(g => new { g.ParentID, g.ChildID })
+					.Select(g => new Child { ParentID = g.Key.ParentID!.Value, ChildID = g.Key.ChildID!.Value }),
+
+				from sibling in children
+				join c in limited on sibling.ChildID equals c.ChildID
+				select c,
+			];
+		}
+
+		// With the subquery left in the condition, Oracle 12 and 18 ignore the comparison with it.
+		// Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void OuterJoinOfLimitedSourceComparedWithFirstRow(
+			[IncludeDataSources(true, TestProvName.AllOracle12Plus)]        string      context,
+			[Values(SqlJoinType.Left, SqlJoinType.Right, SqlJoinType.Full)] SqlJoinType joinType)
+		{
+			using var db = GetDataContext(context);
+
+			var condition       = GetCondition(db.Child);
+			var clientCondition = GetCondition(Child.AsQueryable());
+			var predicate       = clientCondition.Compile();
+
+			var sources = GetLimitedSources(db.Child, db.GrandChild);
+			var rows    = GetLimitedSources(Child.AsQueryable(), GrandChild.AsQueryable());
+
+			for (var i = 0; i < sources.Length; i++)
+			{
+				var query = JoinWith(sources[i], condition);
+
+				AssertRows(rows[i], predicate, query);
+				AssertSubqueryIsMoved(query);
+			}
+
+			var conditionWithRest = GetConditionWithRest(Child.AsQueryable());
+			var comparedWithRest  = JoinWith(sources[0], GetConditionWithRest(db.Child));
+
+			AssertRows(rows[0], conditionWithRest.Compile(), comparedWithRest);
+			AssertSubqueryIsMoved(comparedWithRest);
+
+			var ofTable = JoinWith(db.Child, condition);
+
+			AssertRows(Child, predicate, ofTable);
+
+			if (joinType == SqlJoinType.Full)
+				AssertSubqueryIsMoved(ofTable);
+			else
+				AssertSubqueryStaysInCondition(ofTable);
+
+			var conditionWithMax = GetConditionWithMax(Child.AsQueryable());
+			var comparedWithMax  = JoinWith(sources[0], GetConditionWithMax(db.Child));
+
+			AssertRows(rows[0], conditionWithMax.Compile(), comparedWithMax);
+			AssertSubqueryStaysInCondition(comparedWithMax);
+
+			static Expression<Func<Parent, Child, bool>> GetCondition(IQueryable<Child> children)
+			{
+				return (p, c) => c.ParentID == p.ParentID && c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.OrderByDescending(x => x.ChildID)
+					.Select(x => (int?)x.ChildID)
+					.FirstOrDefault();
+			}
+
+			static Expression<Func<Parent, Child, bool>> GetConditionWithRest(IQueryable<Child> children)
+			{
+				return (p, c) => c.ParentID == p.ParentID && c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.OrderByDescending(x => x.ChildID)
+					.Skip(1)
+					.Max(x => (int?)x.ChildID);
+			}
+
+			static Expression<Func<Parent, Child, bool>> GetConditionWithMax(IQueryable<Child> children)
+			{
+				return (p, c) => c.ParentID == p.ParentID && c.ChildID == children
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ChildID);
+			}
+
+			// a RIGHT join with the sides swapped gives the rows of the LEFT join
+			IQueryable<(int?, int?)> JoinWith(IQueryable<Child> children, Expression<Func<Parent, Child, bool>> on)
+			{
+				return joinType == SqlJoinType.Right
+					? children
+						.RightJoin(
+							db.Parent,
+							Expression.Lambda<Func<Child, Parent, bool>>(on.Body, on.Parameters[1], on.Parameters[0]),
+							(c, p) => new ValueTuple<int?, int?>(p.ParentID, c.ChildID))
+					: db.Parent
+						.Join(
+							children,
+							joinType,
+							on,
+							(p, c) => new ValueTuple<int?, int?>(p.ParentID, c.ChildID));
+			}
+
+			// AssertQuery cannot evaluate a RIGHT or FULL join on the client
+			void AssertRows(IEnumerable<Child> children, Func<Parent, Child, bool> on, IQueryable<(int?, int?)> query)
+			{
+				var expected = Parent
+					.SqlJoinInternal(
+						children,
+						joinType == SqlJoinType.Full ? SqlJoinType.Full : SqlJoinType.Left,
+						on,
+						(p, c) => (p?.ParentID, c?.ChildID));
+
+				AreEqual(expected, query);
+			}
+		}
+
+		// Oracle 12 and 18 return the value of another row for a selected first row that checks a column of the outer row with
+		// IS [NOT] NULL. Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithFirstRowCheckingOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents =
+				from p in db.Parent
+				from sibling in db.Parent.InnerJoin(sibling => sibling.ParentID == p.ParentID)
+				select new { p.ParentID, sibling.Value1 };
+
+			// NULL is equal to NULL here
+			var nullableKey =
+				from p in parents
+				from other in db.Parent
+					.LeftJoin(other => other.ParentID == db.Parent
+						.Where(x => x.Value1 == p.Value1)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault())
+				select new
+				{
+					p.ParentID,
+					OtherID = other == null ? (int?)null : other.ParentID,
+				};
+
+			AssertQuery(nullableKey);
+			AssertChecksOuterRowWithFunction(nullableKey);
+
+			// the check of the subquery's own column can use an index
+			nullableKey
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("\"Value1\" IS NULL");
+
+			var ownCheck =
+				from p in parents
+				from other in db.Parent
+					.LeftJoin(other => other.ParentID == db.Parent
+						.Where(x => x.ParentID <= p.ParentID && p.Value1 != null)
+						.OrderByDescending(x => x.ParentID)
+						.Select(x => (int?)x.ParentID)
+						.FirstOrDefault())
+				select new
+				{
+					p.ParentID,
+					OtherID = other == null ? (int?)null : other.ParentID,
+				};
+
+			AssertQuery(ownCheck);
+			AssertChecksOuterRowWithFunction(ownCheck);
+		}
+
+		// The checked row belongs to a query further out than the join. Oracle 12+: linq2db refuses the first row of a correlated
+		// subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinInsideSubqueryComparedWithFirstRowCheckingOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var notNull =
+				from p in db.Parent
+				let lastChildren =
+					from d in db.Child
+					where d.ParentID == p.ParentID
+					from c in db.Child
+						.LeftJoin(c => c.ChildID == db.Child
+							.Where(x => x.ParentID == d.ParentID && p.Value1 != null)
+							.OrderByDescending(x => x.ChildID)
+							.Select(x => (int?)x.ChildID)
+							.FirstOrDefault())
+					select c
+				select new
+				{
+					p.ParentID,
+					Count = lastChildren.Count(c => c != null),
+					Any   = lastChildren.Any(c => c != null),
+				};
+
+			AssertQuery(notNull);
+			AssertChecksOuterRowWithFunction(notNull);
+
+			var isNull =
+				from p in db.Parent
+				let lastChildren =
+					from d in db.Child
+					where d.ParentID == p.ParentID
+					from c in db.Child
+						.LeftJoin(c => c.ChildID == db.Child
+							.Where(x => x.ParentID == d.ParentID && p.Value1 == null)
+							.OrderByDescending(x => x.ChildID)
+							.Select(x => (int?)x.ChildID)
+							.FirstOrDefault())
+					select c
+				select new
+				{
+					p.ParentID,
+					Count = lastChildren.Count(c => c != null),
+					Any   = lastChildren.Any(c => c != null),
+				};
+
+			AssertQuery(isNull);
+			AssertChecksOuterRowWithFunction(isNull);
+		}
+
+		// A source below the derived table that filters its own rows can use an index of the column
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinOfFilteredSourceComparedWithSubqueryKeepsNullCheck([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+					.Where(p => p.Value1 != null)
+					.OrderBy(p => p.ParentID)
+					.Take(3)
+				from c in db.Child
+					.LeftJoin(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+			AssertSubqueryIsMoved(query);
+
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NVL2(");
+		}
+
+		// The first row with the check stands below the derived table, and so does the row that it checks.
+		// Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinOfSourceWithFirstRowCheckingItsRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					LastID = db.Child
+						.Where(x => x.ParentID == p.ParentID && p.Value1 != null)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => (int?)x.ChildID)
+						.FirstOrDefault(),
+				})
+				.OrderBy(p => p.ParentID)
+				.Take(5);
+
+			var query =
+				from p in parents
+				from c in db.Child
+					.LeftJoin(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					p.LastID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+			AssertSubqueryIsMoved(query);
+			AssertChecksOuterRowWithFunction(query);
+		}
+
+		// With the subquery left in the condition, Oracle 12 and 18 return wrong rows or corrupted values for an equality with
+		// an aggregate. AsSubQuery keeps the LEFT JOIN: without it the condition becomes a HAVING in an APPLY.
+		// Oracle 12+: linq2db refuses the first row of a correlated subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinOfGroupedSourceComparedWithFirstRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var families = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new
+				{
+					ParentID = g.Key,
+					Count    = g.Count(),
+					LastID   = g.Max(x => x.ChildID),
+				})
+				.AsSubQuery();
+
+			var query =
+				from p in db.Parent
+				from f in families
+					.LeftJoin(f => f.Count == p.ParentID && f.LastID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderByDescending(x => x.ChildID)
+						.Select(x => (int?)x.ChildID)
+						.FirstOrDefault())
+				select new
+				{
+					p.ParentID,
+					FamilyID = f == null ? (int?)null : f.ParentID,
+				};
+
+			AssertQuery(query);
+			AssertSubqueryIsMoved(query);
+		}
+
+		// With the subquery left in the condition, Oracle 12 and later raise ORA-01799. Oracle 12+: 11 has no APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinBesideOuterApplyComparedWithSubquery([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from first in db.GrandChild
+					.Where(x => x.ParentID == p.ParentID)
+					.OrderBy(x => x.GrandChildID)
+					.Take(2)
+					.DefaultIfEmpty()
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					FirstID = first == null ? null : first.GrandChildID,
+					ChildID = c     == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("OUTER APPLY");
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799 and Oracle 12 returns wrong rows
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryOverInnerJoinedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inner =
+				from p in db.Parent
+				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == p.ParentID)
+				from other in db.Parent
+					.LeftJoin(other => other.ParentID == db.Child
+						.Where(x => x.ParentID == sibling.ParentID)
+						.Max(x => (int?)x.ParentID))
+				select new
+				{
+					p.ParentID,
+					sibling.ChildID,
+					OtherID = other == null ? (int?)null : other.ParentID,
+				};
+
+			AssertQuery(inner);
+			AssertSubqueryIsMoved(inner);
+
+			var cross =
+				from p in db.Parent
+				from sibling in db.Parent
+				from other in db.Parent
+					.LeftJoin(other => other.ParentID == db.Child
+						.Where(x => x.ParentID == sibling.ParentID)
+						.Max(x => (int?)x.ParentID))
+				select new
+				{
+					p.ParentID,
+					SiblingID = sibling.ParentID,
+					OtherID   = other == null ? (int?)null : other.ParentID,
+				};
+
+			AssertQuery(cross);
+			AssertSubqueryIsMoved(cross);
+		}
+
+		// Oracle 12+: one condition without an equality of the two sides is enough to move the subquery of the other one too
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinsComparedWithSubqueriesMoveBoth([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from last in db.Child
+					.LeftJoin(last => last.ParentID == p.ParentID && last.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				from first in db.Child
+					.LeftJoin(first => first.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Min(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					LastID  = last  == null ? (int?)null : last.ChildID,
+					FirstID = first == null ? (int?)null : first.ChildID,
+				};
+
+			AssertQuery(query);
+
+			query
+				.GetSelectQuery()
+				.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
+				.ShouldBeNull();
+		}
+
+		// Oracle refuses the subquery in the condition when SQL text of the same statement has an APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinBesideSqlTextComparedWithSubquery(
+			[IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context,
+			[Values("FromSql", "TableExpression", "Filter")]         string text)
+		{
+			using var db = GetDataContext(context);
+
+			var children = text switch
+			{
+				"FromSql"         => db.FromSql<Child>(
+					"""
+					SELECT c.*
+					FROM "Child" c
+						OUTER APPLY (SELECT p."ParentID" as "Id" FROM "Parent" p WHERE p."ParentID" = c."ParentID") a
+					"""),
+				"TableExpression" => db.Child.WithTableExpression(
+					"""
+					(SELECT c.* FROM {0} c OUTER APPLY (SELECT p."ParentID" as "Id" FROM "Parent" p WHERE p."ParentID" = c."ParentID") a) {1}
+					"""),
+				_                 => (IQueryable<Child>)db.Child,
+			};
+
+			var query =
+				from p in db.Parent
+				from c in children
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = (int?)c.ChildID,
+				};
+
+			if (text == "Filter")
+			{
+				query = query
+					.Where(r => Sql.Expr<bool>(
+						"""
+						EXISTS (SELECT 1 FROM "Child" y OUTER APPLY (SELECT z."ParentID" as "Id" FROM "Parent" z WHERE z."ParentID" = y."ParentID") a)
+						"""));
+			}
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ChildID == Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					ChildID = c?.ChildID,
+				};
+
+			// AssertQuery cannot evaluate SQL text on the client
+			AreEqual(expected, query);
+		}
+
+		sealed class OracleNumber
+		{
+			[Column("COLUMN_VALUE")] public int Value { get; set; }
+		}
+
+		[Sql.TableFunction("ODCINUMBERLIST", argIndices: new[] { 1, 2, 3 }, Schema = "SYS")]
+		static ITable<OracleNumber> OracleNumbers(IDataContext db, int first, int second, int third)
+			=> db.TableFromExpression(() => OracleNumbers(db, first, second, third));
+
+		// Oracle refuses the subquery in the condition next to a table function
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinOfTableFunctionComparedWithSubquery([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from n in OracleNumbers(db, 1, 2, 5)
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == n.Value && c.ChildID == db.Child
+						.Where(x => x.ParentID == n.Value)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					n.Value,
+					ChildID = (int?)c.ChildID,
+				};
+
+			var expected =
+				from n in new[] { 1, 2, 5 }
+				from c in Child
+					.Where(c => c.ChildID == Child
+						.Where(x => x.ParentID == n)
+						.Max(x => (int?)x.ChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					Value   = n,
+					ChildID = c?.ChildID,
+				};
+
+			// AssertQuery cannot evaluate the function on the client
+			AreEqual(expected, query);
+		}
+
+		// Oracle 11 cannot read the outer row from inside a derived table (ORA-00904), so the subquery stays in the condition there
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-01799")]
+		public void LeftJoinInsideExistsComparedWithSubqueryOverOuterRow([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				where
+					(
+						from d in db.Child
+						from c in db.Child
+							.LeftJoin(c => c.ChildID == db.Child
+								.Where(x => x.ParentID == p.ParentID)
+								.Max(x => (int?)x.ChildID))
+						where d.ParentID == p.ParentID
+						select c == null ? (int?)null : c.ChildID
+					)
+					.Any(id => id > 12)
+				select new { p.ParentID };
+
+			AssertQuery(query);
+		}
+
+		// The subquery stays in the condition of its join
+		static void AssertSubqueryStaysInCondition<T>(IQueryable<T> query)
+		{
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			query
+				.GetSelectQuery()
+				.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
+				.ShouldNotBeNull();
+		}
+
+		static void AssertSubqueryIsMoved<T>(IQueryable<T> query)
+		{
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+		}
+
+		static void AssertChecksOuterRowWithFunction<T>(IQueryable<T> query)
+		{
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NVL2(");
+		}
+
+		// Oracle accepts each of these conditions as it is
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void JoinWithAcceptedSubqueryKeepsIt([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var constant =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID) == 22)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(constant);
+			AssertSubqueryStaysInCondition(constant);
+
+			var notNull =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID < 30)
+						.Max(x => (int?)x.ChildID) != null)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(notNull);
+			AssertSubqueryStaysInCondition(notNull);
+
+			var preservedSide =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && p.ParentID * 11 == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(preservedSide);
+			AssertSubqueryStaysInCondition(preservedSide);
+
+			var exists =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && db.Child.Any(x => x.ParentID == p.ParentID && x.ChildID > c.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(exists);
+			AssertSubqueryStaysInCondition(exists);
+
+			var contains =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+						.Select(x => x.ChildID)
+						.Contains(c.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(contains);
+			AssertSubqueryStaysInCondition(contains);
+
+			var innerJoin =
+				from p in db.Parent
+				from c in db.Child
+					.InnerJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					c.ChildID,
+				};
+
+			AssertQuery(innerJoin);
+			AssertSubqueryStaysInCondition(innerJoin);
+
+			// the joined side is the preserved one here, and AssertQuery cannot evaluate a RIGHT join on the client
+			var rightJoin =
+				from p in db.Parent
+				from c in db.Child
+					.RightJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					ParentID = (int?)p.ParentID,
+					ChildID  = (int?)c.ChildID,
+				};
+
+			var expected = Parent
+				.SqlJoinInternal(
+					Child,
+					SqlJoinType.Right,
+					(p, c) => c.ParentID == p.ParentID && c.ChildID == Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+					(p, c) => new { p?.ParentID, c?.ChildID });
+
+			AreEqual(expected, rightJoin);
+			AssertSubqueryStaysInCondition(rightJoin);
+		}
+
+		// A derived table over one side of the join cannot read the other side
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-01799")]
+		public void LeftJoinComparedWithSubqueryOverBothSidesKeepsIt([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID <= c.ChildID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+			AssertSubqueryStaysInCondition(query);
+		}
+
+		// Oracle drops the connection for a derived table that reads an outer row in a CROSS APPLY, and returns wrong rows for
+		// one below a FULL JOIN. Oracle 12+: 11 has no APPLY, and linq2db refuses a nested FULL JOIN there
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void JoinComparedWithSubqueryOverOuterRowKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var crossApply =
+				from p in db.Parent
+				let max = db.Child
+					.Where(x => x.ParentID == p.ParentID)
+					.Max(x => (int?)x.ParentID)
+				from n in
+					from c in db.Child
+					where c.ParentID == p.ParentID
+					from other in db.Parent.LeftJoin(other => other.ParentID == max)
+					select new
+					{
+						c.ChildID,
+						Other = (int?)other.ParentID,
+					}
+				select new
+				{
+					p.ParentID,
+					n.ChildID,
+					n.Other,
+				};
+
+			AssertSubqueryStaysInCondition(crossApply);
+
+			var fullJoin = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Max =
+						(
+							from c in db.Child
+							where c.ParentID == p.ParentID
+							from other in db.Parent
+								.FullJoin(other => other.ParentID == db.Child
+									.Where(x => x.ParentID == p.ParentID)
+									.Min(x => (int?)x.ParentID))
+							select (int?)other.ParentID
+						)
+						.Max(),
+				});
+
+			AssertSubqueryStaysInCondition(fullJoin);
+		}
+
+		// As columns of a derived table in an APPLY of a nested query, these subqueries make Oracle return wrong rows.
+		// It raises ORA-01799 for them in the condition. Oracle 12+: 11 has no APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinInsideNestedApplyComparedWithSubqueryOverOuterRowKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var firstRow = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count =
+						(
+							from d in db.Child
+							from c in db.Child
+								.LeftJoin(c => c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID && x.ChildID > p.Value1)
+									.OrderByDescending(x => x.ChildID)
+									.Select(x => (int?)x.ChildID)
+									.FirstOrDefault())
+							where d.ParentID == p.ParentID
+							select c
+						)
+						.Count(c => c != null),
+				});
+
+			AssertSubqueryStaysInCondition(db.Parent
+				.Where(t => firstRow.Any(r => r.ParentID == t.ParentID && r.Count > 0)));
+
+			AssertSubqueryStaysInCondition(firstRow.Concat(firstRow));
+
+			var grouped = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count =
+						(
+							from d in db.Child
+							from c in db.Child
+								.LeftJoin(c => c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID && x.ChildID > p.Value1)
+									.GroupBy(x => x.ParentID)
+									.Select(g => g.Max(x => (int?)x.ChildID))
+									.Max())
+							where d.ParentID == p.ParentID
+							select c
+						)
+						.Count(c => c != null),
+				});
+
+			AssertSubqueryStaysInCondition(db.Parent
+				.Where(t => grouped.Any(r => r.ParentID == t.ParentID && r.Count > 0)));
+
+			var union = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count =
+						(
+							from d in db.Child
+							from c in db.Child
+								.LeftJoin(c => c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID && db.Child
+										.Where(y => y.ParentID == d.ParentID && y.ChildID > p.Value1)
+										.Select(y => y.ChildID)
+										.Concat(db.Parent
+											.Select(y => y.ParentID))
+										.Contains(x.ChildID))
+									.Max(x => (int?)x.ChildID))
+							where d.ParentID == p.ParentID
+							select c
+						)
+						.Count(c => c != null),
+				});
+
+			AssertSubqueryStaysInCondition(db.Parent
+				.Where(t => union.Any(r => r.ParentID == t.ParentID && r.Count > 0)));
+		}
+
+		// Without a query inside, the subquery can be a column of a derived table there. Oracle 12+: 11 has no APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinInsideNestedApplyComparedWithMaxOverOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counts = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count =
+						(
+							from d in db.Child
+							where d.ParentID == p.ParentID
+							from c in db.Child
+								.LeftJoin(c => c.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID && x.ChildID > p.Value1)
+									.Max(x => (int?)x.ChildID))
+							select c
+						)
+						.Count(c => c != null),
+				});
+
+			var query = counts.Concat(counts);
+
+			AssertQuery(query);
+			AssertSubqueryIsMoved(query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799. The subquery is compared and also selected
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSelectedSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var maxValues =
+				from c in db.Child
+				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == c.ParentID)
+				let max = db.Parent
+					.Where(x => x.ParentID == sibling.ParentID)
+					.Max(x => (int?)x.ParentID)
+				from other in db.Parent.LeftJoin(other => other.ParentID == max)
+				select new { Max = max };
+
+			var query =
+				from p in db.Parent
+				from m in maxValues
+				select new
+				{
+					p.ParentID,
+					m.Max,
+				};
+
+			AssertQuery(query);
+		}
+
+		void LeftJoinOnConditionalColumn(ITestDataContext db, IQueryable<Parent> parents)
+		{
+			// the grouping leaves a column in the EXISTS, as a compared subquery has
+			var query =
+				from p in parents
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && (db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+						.GroupBy(x => x.ChildID)
+						.Any(g => g.Count() == 1) ? c.ChildID : 0) == db.Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxByConditionalColumn([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnConditionalColumn(db, db.Parent);
+		}
+
+		// With the subquery left in the condition, Oracle 12+ raises ORA-01799 because of the APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxByConditionalColumnBesideApply([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnConditionalColumn(db, ParentsWithApply(db.Parent, db.Child));
+		}
+
+		// The condition and the outer query read the same expression over the subquery. Oracle 12+: 11 has no APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithExpressionReadOutside([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var source =
+				from c in db.Child
+				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == c.ParentID)
+				where c.ChildID == 33 || c.ChildID == 44
+				select new
+				{
+					c.ParentID,
+					c.ChildID,
+					NextID = db.Parent
+						.Where(x => x.ParentID == sibling.ParentID)
+						.Max(x => (int?)x.ParentID) + 1,
+				};
+
+			var withFirst =
+				from s in source
+				from first in
+					(
+						from d in db.Child
+						from other in db.Parent.LeftJoin(other => other.ParentID == s.NextID)
+						where d.ParentID == s.ParentID + 1
+						orderby d.ChildID
+						select new
+						{
+							d.ChildID,
+							OtherID = other == null ? (int?)null : other.ParentID,
+						}
+					)
+					.Take(1)
+					.DefaultIfEmpty()
+				select new
+				{
+					s.ChildID,
+					s.NextID,
+					OtherID = first == null ? null : first.OtherID,
+				};
+
+			var firstQuery =
+				from p in db.Parent
+				from s in withFirst
+				where p.ParentID == 1
+				select new
+				{
+					p.ParentID,
+					s.ChildID,
+					s.NextID,
+					s.OtherID,
+				};
+
+			AssertQuery(firstQuery);
+
+			firstQuery
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+
+			var withMax =
+				from s in source
+				select new
+				{
+					s.ChildID,
+					s.NextID,
+					OtherID =
+						(
+							from d in db.Child
+							from other in db.Parent.LeftJoin(other => other.ParentID == s.NextID)
+							where d.ParentID == s.ParentID + 1
+							select other == null ? (int?)null : other.ParentID
+						)
+						.Max(),
+				};
+
+			var maxQuery =
+				from p in db.Parent
+				from s in withMax
+				where p.ParentID == 1
+				select new
+				{
+					p.ParentID,
+					s.ChildID,
+					s.NextID,
+					s.OtherID,
+				};
+
+			AssertQuery(maxQuery);
+
+			maxQuery
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+		}
+
+		[Sql.Expression("CASE WHEN {0} = ANY {1} THEN 1 ELSE 0 END", ServerSideOnly = true)]
+		static int? EqualToAny(int? value, IQueryable<int?> values)
+		{
+			return values.Contains(value) ? 1 : 0;
+		}
+
+		[Sql.Expression("CASE WHEN EXISTS {0} THEN 1 ELSE 0 END", ServerSideOnly = true)]
+		static int? HasRows(IQueryable<int?> values)
+		{
+			return values.Any() ? 1 : 0;
+		}
+
+		// The condition reads the rows of these subqueries, not one value, so they cannot become a column.
+		// Oracle 12+: 11 refuses such a condition with ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithSubqueryOfManyValuesKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var any =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && EqualToAny(c.ChildID, db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+						.Select(x => (int?)x.ChildID)) == 1)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(any);
+			AssertSubqueryStaysInCondition(any);
+
+			var exists =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID > 20 + HasRows(db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+						.Select(x => (int?)x.ChildID)
+						.Take(1)))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(exists);
+			AssertSubqueryStaysInCondition(exists);
+
+			var grouped =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && EqualToAny(c.ChildID, db.Child
+						.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+						.GroupBy(x => x.ChildID)
+						.Select(g => g.Max(x => (int?)x.ChildID))) == 1)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(grouped);
+			AssertSubqueryStaysInCondition(grouped);
+
+			var minAndMax =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && EqualToAny(c.ChildID, db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.GroupBy(x => 1)
+						.Select(g => g.Max(x => (int?)x.ChildID))
+						.Concat(db.Child
+							.Where(x => x.ParentID == p.ParentID)
+							.GroupBy(x => 1)
+							.Select(g => g.Min(x => (int?)x.ChildID)))) == 1)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(minAndMax);
+			AssertSubqueryStaysInCondition(minAndMax);
+		}
+
+		// Without an equality of the two sides only the check of the template keeps these subqueries. Oracle can refuse the queries
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedOnlyWithSubqueryOfManyValuesKeepsIt([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var conditions = new Expression<Func<Parent, Child, bool>>[]
+			{
+				(p, c) => EqualToAny(c.ChildID, db.Child
+					.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+					.Select(x => (int?)x.ChildID)) == 1,
+
+				(p, c) => c.ChildID > 20 + HasRows(db.Child
+					.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+					.Select(x => (int?)x.ChildID)),
+
+				(p, c) => EqualToAny(c.ChildID, db.Child
+					.Where(x => x.ParentID == p.ParentID && x.ChildID > 21)
+					.GroupBy(x => x.ChildID)
+					.Select(g => g.Max(x => (int?)x.ChildID))) == 1,
+
+				(p, c) => EqualToAny(c.ChildID, db.Child
+					.Where(x => x.ParentID == p.ParentID)
+					.GroupBy(x => 1)
+					.Select(g => g.Max(x => (int?)x.ChildID))
+					.Concat(db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.GroupBy(x => 1)
+						.Select(g => g.Min(x => (int?)x.ChildID)))) == 1,
+			};
+
+			foreach (var condition in conditions)
+			{
+				var query = db.Parent
+					.LeftJoin(
+						db.Child,
+						condition,
+						(p, c) => new
+						{
+							p.ParentID,
+							ChildID = c == null ? (int?)null : c.ChildID,
+						});
+
+				AssertSubqueryStaysInCondition(query);
+			}
+		}
+
+		// One column cannot hold a row. Oracle 12+: linq2db refuses to compare a row with a subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ActiveIssue(6828, Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21], ErrorMessage = "Assert.That(exceptExpected, Is.Zero)", Details = "These servers join every parent with the child that the subquery finds for the first one")]
+		public void LeftJoinComparedWithRowOfSubqueryKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var row =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => Sql.Row(c.ParentID, c.ChildID) ==
+						(
+							from x in db.Child
+							where x.ParentID == p.ParentID
+							orderby x.ChildID descending
+							select Sql.Row(x.ParentID, x.ChildID)
+						)
+						.First())
+				select new
+				{
+					p.ParentID,
+					ChildID = (int?)c.ChildID,
+				};
+
+			// Sql.Row cannot be compared on the client
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+				});
+
+			AreEqual(expected, row);
+			AssertSubqueryStaysInCondition(row);
+		}
+
+		void LeftJoinOnMaxWithOwnLeftJoin(ITestDataContext db, IQueryable<Parent> parents)
+		{
+			var query =
+				from p in parents
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID ==
+						(
+							from d in db.Child
+							where d.ParentID == p.ParentID
+							from last in db.Child
+								.LeftJoin(last => last.ParentID == d.ParentID && last.ChildID == db.Child
+									.Where(x => x.ParentID == d.ParentID)
+									.Max(x => (int?)x.ChildID))
+							select last == null ? (int?)null : last.ChildID
+						)
+						.Max())
+				where p.ParentID == 2 || p.ParentID == 5
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxOverSameLeftJoin([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnMaxWithOwnLeftJoin(db, db.Parent);
+		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxOverSameLeftJoinBesideApply([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnMaxWithOwnLeftJoin(db, ParentsWithApply(db.Parent, db.Child));
+		}
+
+		void LeftJoinOnDayOfMaxDate(ITestDataContext db, IQueryable<Parent> parents)
+		{
+			// parent 1 has the child 11, and the date of its row is January 11
+			var query =
+				from p in parents
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Types
+						.Where(x => x.ID == p.ParentID)
+						.Max(x => x.DateTimeValue)
+						.Day)
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799. The subquery is an argument of EXTRACT
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithPartOfMaxDate([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnDayOfMaxDate(db, db.Parent);
+		}
+
+		// With the subquery left in the condition, Oracle 12+ raises ORA-01799 because of the APPLY
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithPartOfMaxDateBesideApply([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			LeftJoinOnDayOfMaxDate(db, ParentsWithApply(db.Parent, db.Child));
 		}
 
 		public class RightJoinFolder

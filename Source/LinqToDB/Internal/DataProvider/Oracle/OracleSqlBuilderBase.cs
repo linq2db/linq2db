@@ -259,6 +259,40 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			BuildExpression(exprPrecedence, expr.Expr2);
 		}
 
+		protected override void BuildPredicate(ISqlPredicate predicate)
+		{
+			if (predicate is SqlPredicate.IsNull isNull && ReadsOuterRowBelowHint(isNull.Expr1))
+			{
+				StringBuilder.Append("NVL2(");
+				BuildExpression(Precedence.Unknown, isNull.Expr1);
+				StringBuilder
+					.Append(", 1, 0) = ")
+					.Append(isNull.IsNot ? '1' : '0');
+
+				return;
+			}
+
+			base.BuildPredicate(predicate);
+		}
+
+		// Oracle 12 and 18 return the value of another row for a selected subquery with a row limit that checks a column of an
+		// outer row with IS [NOT] NULL. OracleOuterJoinSubqueries makes such subqueries: columns of a derived table with a hint.
+		// The outer row can be further out than the derived table. A check of the own row stays: it can use an index.
+		// The limit is not looked at: for DML it is a ROWNUM condition by now
+		bool ReadsOuterRowBelowHint(ISqlExpression expression)
+		{
+			for (var outer = Statement.ParentStatement; outer != null; outer = outer.ParentStatement)
+			{
+				if (outer.SelectQuery?.SqlQueryExtensions?.Exists(static e => e.Scope == Sql.QueryExtensionScope.QueryHint) == true)
+				{
+					return Statement.SelectQuery is { } query
+						&& QueryHelper.IsDependsOnOuterSources(expression, currentSources: QueryHelper.EnumerateAccessibleSources(query).ToList());
+				}
+			}
+
+			return false;
+		}
+
 		protected override void BuildIsDistinctPredicate(SqlPredicate.IsDistinct expr)
 		{
 			StringBuilder.Append("DECODE(");
@@ -648,6 +682,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					.Append(queryName)
 					.Append(") */")
 					;
+			}
+			else if (selectQuery?.SqlQueryExtensions is {} extensions)
+			{
+				BuildQueryExtensions(StringBuilder, extensions, " /*+ ", " ", " */", Sql.QueryExtensionScope.QueryHint);
 			}
 		}
 
