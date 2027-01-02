@@ -8,9 +8,10 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// <see cref="AssociationRoot"/>, <see cref="Table"/>, <see cref="Traverse"/>, <see cref="Subquery"/>,
 	/// <see cref="Expand"/> - is mutually exclusive: exactly one is set on any value reaching
 	/// <see cref="IBuildContext.MakeExpression"/>. <b>Modifiers</b> - <see cref="Keys"/>,
-	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForJoinedProjection"/> - are independent,
-	/// except that <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
-	/// <see cref="ExtractProjection"/>, and <see cref="ForJoinedProjection"/> only <see cref="ExtractProjection"/>.
+	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForJoinedProjection"/>,
+	/// <see cref="ForEagerLoad"/> - are independent, except that <see cref="Keys"/> only ever accompanies
+	/// <see cref="SQL"/>, <see cref="Expression"/> or <see cref="ExtractProjection"/>, <see cref="ForJoinedProjection"/>
+	/// only <see cref="ExtractProjection"/>, and <see cref="ForEagerLoad"/> only <see cref="Expand"/>.
 	/// <para>
 	/// Neither split is expressible in the type system, so both are enforced by the <c>LINQ2DB0004</c> /
 	/// <c>LINQ2DB0005</c> analyzer, which derives them from <c>ExpressionBuildVisitor.GetProjectFlags</c> -
@@ -64,5 +65,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Specify that the extracted projection belongs to a joined collection, whose rows the join condition filters
 		/// </summary>
 		ForJoinedProjection = 1 << 14,
+		/// <summary>
+		/// Specify that the expanded expression belongs to the sequence of an eager-loaded collection
+		/// </summary>
+		ForEagerLoad = 1 << 15,
 	}
 }

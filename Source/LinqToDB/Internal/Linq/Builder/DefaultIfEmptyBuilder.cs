@@ -179,6 +179,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			public bool        IsNullValidationDisabled { get; set; }
 			public Expression? DefaultValue             { get; }
 
+			/// <summary>
+			/// The context whose query holds the outer join, when this sequence is its joined side.
+			/// </summary>
+			public IBuildContext? JoinedTo { get; init; }
+
 			public const string NotNullPropName = "not_null";
 
 			public ReadOnlyCollection<Expression> GetNotNullConditions()
@@ -187,6 +192,41 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
+			{
+				// The detail query of an eager load repeats this join, and only the reference reads a computed value through it. A
+				// plain column is NULL on a missing row by itself.
+				if (JoinedTo != null && flags.IsForEagerLoad())
+				{
+					if (flags.IsMemberRoot())
+						return path;
+
+					if (!SequenceHelper.IsSameContext(path, this) && GetJoinedValue(path) is { } value)
+						return value is SqlFieldBase ? Builder.BuildExpression(this, SequenceHelper.CorrectExpression(path, this, Sequence)) : path;
+				}
+
+				var result = MakeJoinedExpression(path, flags);
+
+				// A query nested in the outer one cannot reach the joined query, so a value is handed out as a column of the
+				// joined query: only the column is NULL when the row is missing.
+				if (JoinedTo != null && (flags.IsSql() || flags.IsExpression()))
+					result = Builder.UpdateNesting(JoinedTo, result);
+
+				return result;
+			}
+
+			// What the joined query projects for the path: a field, or an expression that it computes.
+			ISqlExpression? GetJoinedValue(Expression path)
+			{
+				if (Builder.BuildSqlExpression(this, path) is not SqlPlaceholderExpression { Sql: var sql })
+					return null;
+
+				while (QueryHelper.UnwrapNullablity(sql) is SqlColumn { Parent.HasSetOperators: false } column)
+					sql = column.Expression;
+
+				return QueryHelper.UnwrapNullablity(sql);
+			}
+
+			Expression MakeJoinedExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
 					return path;
@@ -301,7 +341,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					context.CloneContext(Sequence),
 					context.CloneContext(_nullabilitySequence),
 					context.CloneExpression(DefaultValue),
-					IsNullValidationDisabled);
+					IsNullValidationDisabled)
+				{
+					JoinedTo = context.CloneContext(JoinedTo),
+				};
 			}
 
 			public override IBuildContext? GetContext(Expression expression, BuildInfo buildInfo)

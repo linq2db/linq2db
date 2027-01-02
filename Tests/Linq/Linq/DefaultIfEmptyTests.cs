@@ -201,5 +201,356 @@ namespace Tests.Linq
 
 			AreEqual(expected, query);
 		}
+
+		sealed class JoinedValue
+		{
+			public int? Key   { get; set; }
+			public int? Value { get; set; }
+		}
+
+		// The value of a left-joined source is NULL on a missing row wherever it is read: parents 6 and 7 have children and
+		// no grandchildren.
+		void AssertNestedReads(ITestDataContext db, IQueryable<JoinedValue> values)
+		{
+			var scalar =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					First = (
+						from c in db.Child
+						where c.ParentID == p.ParentID
+						orderby c.ChildID
+						select c.ChildID * 10 + (v.Value ?? 7))
+						.FirstOrDefault(),
+					Sum = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Sum(c => c.ChildID + (v.Value ?? 7)),
+					Missing = db.Child
+						.Where(c => c.ParentID == p.ParentID && v.Value == null)
+						.Count(),
+				};
+
+			AssertQuery(scalar);
+
+			var twoLevels =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Missing = db.Child
+						.Where(c => c.ParentID == p.ParentID && db.GrandChild.Any(g => g.ChildID != c.ChildID && v.Value == null))
+						.Count(),
+				};
+
+			AssertQuery(twoLevels);
+
+			var laterSource =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				from c in db.Child.Where(c => c.ParentID == p.ParentID && v.Value == null)
+				select new { p.ParentID, c.ChildID };
+
+			AssertQuery(laterSource);
+
+			var laterLeftSource =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				from c in db.Child.LeftJoin(c => c.ParentID == p.ParentID && v.Value == null)
+				select new { p.ParentID, ChildID = (int?)c.ChildID };
+
+			AssertQuery(laterLeftSource);
+		}
+
+		// A builder decision, the same on every provider: SQLite covers the providers without APPLY, DuckDB those with it
+		[Test]
+		public void NestedQueryReadsJoinedConstantAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			AssertNestedReads(db, values);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void NestedQueryReadsJoinedParameterAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = 3;
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = Sql.Parameter(value) };
+
+			AssertNestedReads(db, values);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void NestedQueryReadsJoinedComputedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = gr.Max(g => g.GrandChildID) ?? 5 };
+
+			AssertNestedReads(db, values);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void NestedQuerySeesMissingRowThroughConstantMarker([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The constant is the only value of the source that is never NULL, so it is what tells a missing row
+			var firstGrandChildren =
+				from g in db.GrandChild
+				where g.ChildID == g.ParentID * 10 + 1 && g.GrandChildID == g.ParentID * 100 + 11
+				select new { g.ParentID, g.GrandChildID, One = 1 };
+
+			var isNull =
+				from p in db.Parent
+				from f in firstGrandChildren.LeftJoin(f => f.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Missing = db.Child
+						.Where(c => c.ParentID == p.ParentID && f == null)
+						.Count(),
+				};
+
+			AssertQuery(isNull);
+
+			var defaultValue =
+				from p in db.Parent
+				from f in firstGrandChildren
+					.Where(f => f.ParentID == p.ParentID)
+					.DefaultIfEmpty(new { ParentID = (int?)0, GrandChildID = (int?)9, One = 0 })
+				select new
+				{
+					p.ParentID,
+					Missing = db.Child
+						.Where(c => c.ParentID == p.ParentID && f.GrandChildID == 9)
+						.Count(),
+				};
+
+			AssertQuery(defaultValue);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test]
+		public void SelectManyWithoutResultSelectorReadsJoinedConstantAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new { gr.Key, Value = (int?)3 };
+
+			var joined = db.Parent
+				.SelectMany(p => values.LeftJoin(v => v.Key == p.ParentID));
+
+			var flat = joined
+				.Select(v => new { v.Value });
+
+			AssertQuery(flat);
+
+			var nested =
+				from v in joined
+				select new
+				{
+					v.Value,
+					Missing = db.Child
+						.Where(c => v.Value == null)
+						.Count(),
+				};
+
+			AssertQuery(nested);
+		}
+
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6943")]
+		public void SelectManyWithoutResultSelectorSeesMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined = db.Parent
+				.SelectMany(p => db.GrandChild
+					.Where(g => g.ParentID == p.ParentID)
+					.DefaultIfEmpty());
+
+			var matched = joined
+				.Where(g => g != null)
+				.Select(g => new { g!.GrandChildID });
+
+			AssertQuery(matched);
+
+			var missing = joined
+				.Where(g => g == null)
+				.Select(g => new { One = 1 });
+
+			AssertQuery(missing);
+
+			var all = joined
+				.Select(g => new
+				{
+					Flag = g == null ? 0 : 1,
+					Id   = g == null ? -1 : g.GrandChildID,
+				});
+
+			AssertQuery(all);
+		}
+
+		// SQLite and DuckDB read the value through a derived table of the nested query, Oracle computes the aggregate there as it is
+		[Test]
+		public void NestedAggregateOfJoinedConstantKeepsRows([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			var query =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Max = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => (int?)(v.Value ?? 7)),
+					Sum = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Sum(c => v.Value ?? 7),
+				};
+
+			AssertQuery(query);
+
+			// Each of these parents has its row in the joined source
+			AssertQuery(query.Where(r => r.ParentID < 4));
+		}
+
+		[ActiveIssue(6534, Configuration = TestProvName.AllNativeAccess, Details = "The joined constant keeps its value on a missing row")]
+		[ActiveIssue(6717, Configuration = TestProvName.AllMySql57, Details = "The server loses the joined constant under DISTINCT, and the keys of the detail query are DISTINCT")]
+		[Test]
+		public void NestedCollectionReadsJoinedConstantAsNullOnMissingRow(
+			[DataSources]                                                           string               context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			var projected =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Values = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => v.Value ?? 7)
+						.ToList(),
+				};
+
+			AssertQuery(projected);
+
+			var filtered =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID && v.Value == null)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(filtered);
+
+			var nestedObjects =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21
+				select new { c.ParentID, Inner = new { c.ChildID } };
+
+			var ofNestedObject =
+				from p in db.Parent
+				from v in nestedObjects.LeftJoin(v => v.ParentID == p.ParentID)
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Values = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)v.Inner.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(ofNestedObject);
+		}
+
+		[ActiveIssue(6536, Configuration = TestProvName.AllSQLite, ErrorMessage = "no such column",
+			Details = "The ROW_NUMBER derived table selects the outer query's columns out of scope; measured on SQLite.MS and SQLite.Classic")]
+		[Test]
+		// SQLite and DuckDB, as NestedQueryReadsJoinedConstantAsNullOnMissingRow: a builder decision. DuckDB runs it as a LATERAL join
+		public void NestedObjectReadsJoinedValueAsNullOnMissingRow([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var constants =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = 3 };
+
+			AssertNestedObject(constants);
+
+			var computedValues =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new JoinedValue { Key = gr.Key, Value = gr.Max(g => g.GrandChildID) ?? 5 };
+
+			AssertNestedObject(computedValues);
+
+			void AssertNestedObject(IQueryable<JoinedValue> values)
+			{
+				var query =
+					from p in db.Parent
+					from v in values.LeftJoin(v => v.Key == p.ParentID)
+					select new
+					{
+						p.ParentID,
+						First = (
+							from c in db.Child
+							where c.ParentID == p.ParentID
+							orderby c.ChildID
+							select new { c.ChildID, Value = v.Value ?? 7 })
+							.FirstOrDefault(),
+					};
+
+				AssertQuery(query);
+			}
+		}
 	}
 }

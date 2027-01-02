@@ -53,6 +53,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 			SqlProviderFlags.IsSubqueryWithParentReferenceInJoinConditionSupported = false;
 			SqlProviderFlags.SupportedCorrelatedSubqueriesLevel = version is > MySqlVersion.MySql57 and not MySqlVersion.MariaDB10 ? null : 1;
 			SqlProviderFlags.CalculateSupportedCorrelatedLevelWithAggregateQueries = true;
+			SqlProviderFlags.IsOuterColumnAggregateInFilterSupported = version != MySqlVersion.MySql80;
 			SqlProviderFlags.RowConstructorSupport = RowFeature.Equality | RowFeature.Comparisons | RowFeature.CompareToSelect | RowFeature.In;
 
 			SqlProviderFlags.IsUpdateTakeSupported = true;

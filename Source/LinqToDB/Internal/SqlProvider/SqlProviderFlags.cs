@@ -845,6 +845,27 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 88), DefaultValue(true)]
 		public bool IsCorrelatedProjectionInApplySupported { get; set; } = true;
 
+		/// <summary>
+		/// Provider computes an aggregate in the subquery that contains it, also when it reads only columns of an outer query:
+		/// <code>
+		/// SELECT (SELECT MAX(outer.Field) FROM table2 inner WHERE inner.Id = outer.Id)
+		/// FROM table1 outer
+		/// </code>
+		/// Otherwise the outer query computes it, as the SQL standard requires, so the aggregate reads such columns through a
+		/// derived table of its subquery.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 89), DefaultValue(false)]
+		public bool IsOuterColumnAggregateSupported { get; set; }
+
+		/// <summary>
+		/// Same as <see cref="IsOuterColumnAggregateSupported"/>, but only for a subquery in <c>WHERE</c>, in <c>ON</c> or in a
+		/// setter of an <c>UPDATE</c>, where the outer query cannot compute an aggregate.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 90), DefaultValue(false)]
+		public bool IsOuterColumnAggregateInFilterSupported { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -955,6 +976,8 @@ namespace LinqToDB.Internal.SqlProvider
 				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ IsInsertOutputQuerySupported                         .GetHashCode()
 				^ IsCorrelatedProjectionInApplySupported               .GetHashCode()
+				^ IsOuterColumnAggregateSupported                      .GetHashCode()
+				^ IsOuterColumnAggregateInFilterSupported              .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1047,6 +1070,8 @@ namespace LinqToDB.Internal.SqlProvider
 				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
 				&& IsCorrelatedProjectionInApplySupported                == other.IsCorrelatedProjectionInApplySupported
+				&& IsOuterColumnAggregateSupported                       == other.IsOuterColumnAggregateSupported
+				&& IsOuterColumnAggregateInFilterSupported               == other.IsOuterColumnAggregateInFilterSupported
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion

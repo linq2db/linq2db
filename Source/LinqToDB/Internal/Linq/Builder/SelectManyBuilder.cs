@@ -109,12 +109,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					collectionSelectContext,
 					collection,
 					defaultValue: collectionDefaultIfEmptyContext.DefaultValue,
-					isNullValidationDisabled: false);
+					isNullValidationDisabled: false)
+				{
+					JoinedTo = sequence,
+				};
 			}
 
 			if (resultSelector == null)
 			{
-				resultExpression = expanded;
+				resultExpression = collectionDefaultIfEmptyContext != null ? new ContextRefExpression(collection.ElementType, collection) : expanded;
 			}
 			else
 			{

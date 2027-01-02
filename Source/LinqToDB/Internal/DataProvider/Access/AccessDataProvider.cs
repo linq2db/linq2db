@@ -74,6 +74,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 			SqlProviderFlags.IsSubqueryExpressionInsidePredicateSupported          = false;
 			SqlProviderFlags.IsSubqueryJoinOnOuterReferenceSupported               = false;
 			SqlProviderFlags.IsFromRequiredForSubQueryColumn                       = provider != AccessProvider.LibRed;
+			SqlProviderFlags.IsOuterColumnAggregateSupported                       = true;
 
 			// LibRed's engine accepts a superset of Jet SQL
 			if (provider == AccessProvider.LibRed)

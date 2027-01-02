@@ -141,7 +141,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			//var before = new ExpressionPrinter().PrintExpression(expression);
 
-			var projected = BuildExpandExpression(context, expression);
+			var projected = BuildExpandExpression(context, expression, BuildFlags.ForEagerLoad);
 
 			//var after = new ExpressionPrinter().PrintExpression(projected);
 

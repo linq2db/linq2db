@@ -66,9 +66,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _buildVisitor.BuildExpression(expression, BuildPurpose.Expand, BuildFlags.None);
 		}
 
-		public Expression BuildExpandExpression(IBuildContext context, Expression expression)
+		public Expression BuildExpandExpression(IBuildContext context, Expression expression, BuildFlags buildFlags)
 		{
-			return _buildVisitor.BuildExpression(context, expression, BuildPurpose.Expand, BuildFlags.None);
+			return _buildVisitor.BuildExpression(context, expression, BuildPurpose.Expand, buildFlags);
 		}
 
 		public Expression BuildSubqueryExpression(Expression expression)

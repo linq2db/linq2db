@@ -27,6 +27,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		bool              _removeWeakJoins;
 
 		SelectQuery?     _parentSelect;
+		SelectQuery[]    _enclosingQueries = [];
 		SqlSetOperator?  _currentSetOperator;
 		bool             _isExpression;
 		SelectQuery?     _applySelect;
@@ -110,6 +111,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_rootElement        = rootElement;
 			_dependencies       = dependencies;
 			_parentSelect       = default!;
+			_enclosingQueries   = [];
 			_applySelect        = default!;
 			_applyJoin          = null;
 			_applyDepth         = 0;
@@ -199,6 +201,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_rootElement        = default!;
 			_dependencies       = default!;
 			_parentSelect       = default!;
+			_enclosingQueries   = [];
 			_applySelect        = default!;
 			_applyJoin          = null;
 			_applyDepth         = 0;
@@ -316,8 +319,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			var saveSetOperatorCount  = selectQuery.HasSetOperators ? selectQuery.SetOperators.Count : 0;
 			var saveParent            = _parentSelect;
+			var saveEnclosing         = _enclosingQueries;
 
 			_parentSelect      = selectQuery;
+			_enclosingQueries  = saveParent == null ? [] : [..saveEnclosing, saveParent];
 
 			if (saveParent == null)
 			{
@@ -469,6 +474,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				_parentSelect = saveParent;
 			}
+
+			_enclosingQueries = saveEnclosing;
 
 			return newQuery;
 		}
@@ -2881,6 +2888,18 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (subQuery.IsDistinct)
 				{
+					// The APPLY conversion takes the correlated condition out of the APPLY body itself. Folding would leave it in a
+					// DISTINCT query below that body, where the conversion cannot reach it.
+					if (!_providerFlags.IsApplyJoinSupported
+						&& _applyDepth > 0
+						&& _applySelect != parentQuery
+						&& _outerApplySelect != parentQuery
+						&& parentQuery.HasWhere
+						&& QueryHelper.IsDependsOnOuterSources(parentQuery.Where, currentSources: QueryHelper.EnumerateAccessibleSources(parentQuery).ToList()))
+					{
+						return false;
+					}
+
 					// Columns in parent query should match
 					//
 					if (parentQuery.Select.Columns.Count > 0)
@@ -3014,7 +3033,107 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return false;
 			}
 
-			return true;
+			return _providerFlags.IsOuterColumnAggregateSupported || !HoldsOuterColumnsOfAggregate(parentQuery, subQuery);
+		}
+
+		/// <summary>
+		/// Tells whether folding <paramref name="subQuery"/> leaves an aggregate of <paramref name="parentQuery"/> that reads
+		/// only outer columns. A database computes an aggregate in the query whose columns it reads, so it would be computed by
+		/// the outer query.
+		/// </summary>
+		bool HoldsOuterColumnsOfAggregate(SelectQuery parentQuery, SelectQuery subQuery)
+		{
+			List<ISqlExpression>? aggregates = null;
+
+			foreach (var clause in new IQueryElement[] { parentQuery.Select, parentQuery.Having, parentQuery.OrderBy })
+			{
+				clause.VisitParentFirst(e =>
+				{
+					if (e is SelectQuery)
+						return false;
+
+					if (!QueryHelper.IsAggregationFunction(e))
+						return true;
+
+					(aggregates ??= []).Add((ISqlExpression)e);
+
+					return false;
+				});
+			}
+
+			if (aggregates == null)
+				return false;
+
+			var subSources   = QueryHelper.EnumerateAccessibleSources(subQuery).ToList();
+			var ownColumns   = subQuery.Select.Columns.FindAll(c => QueryHelper.IsDependsOnSources(c.Expression, subSources));
+			var outerColumns = subQuery.Select.Columns.FindAll(c => !ownColumns.Contains(c) && QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: subSources));
+
+			if (outerColumns.Count == 0)
+				return false;
+
+			var otherSources = QueryHelper.EnumerateAccessibleSources(parentQuery).Except(subSources).ToList();
+
+			return aggregates.Exists(a =>
+				outerColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
+				&& !ownColumns.Exists(c => QueryHelper.IsDependsOn(a, c))
+				&& !QueryHelper.IsDependsOnSources(a, otherSources))
+				&& !(_providerFlags.IsOuterColumnAggregateInFilterSupported && IsInFilterOfColumnsQuery(parentQuery, outerColumns));
+		}
+
+		/// <summary>
+		/// Tells whether <paramref name="query"/> stands in a filter or an UPDATE setter of the query whose sources
+		/// <paramref name="columns"/> read. That query cannot compute an aggregate there.
+		/// </summary>
+		bool IsInFilterOfColumnsQuery(SelectQuery query, List<SqlColumn> columns)
+		{
+			if (_enclosingQueries is not [.., var direct])
+				return false;
+
+			if (!IsInFilter(direct, query))
+			{
+				// The body of an APPLY: the reference to its column is where the subquery goes. A column read twice is computed
+				// in the projection of a derived table.
+				if (query.Select.Columns is not [var column] || CountReferences(direct, column, query) != 1)
+					return false;
+
+				if (!IsInFilter(direct, column) && direct != _updateQuery)
+					return false;
+			}
+
+			for (var i = _enclosingQueries.Length - 1; i >= 0; i--)
+			{
+				var enclosing = _enclosingQueries[i];
+
+				if (i < _enclosingQueries.Length - 1)
+				{
+					var nested = _enclosingQueries[i + 1];
+
+					if (!IsInFilter(enclosing, nested) && !IsFilterMovedToJoin(enclosing, nested))
+						return false;
+				}
+
+				var sources = QueryHelper.EnumerateAccessibleSources(enclosing).ToList();
+
+				if (columns.TrueForAll(c => !QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: sources)))
+					return true;
+			}
+
+			return false;
+
+			static bool IsInFilter(SelectQuery enclosing, IQueryElement element)
+			{
+				return enclosing.Where.HasElement(element) || QueryHelper.EnumerateJoins(enclosing).Any(j => j.Condition.HasElement(element));
+			}
+
+			// A source that gives one row can become a subquery in the projection instead
+			static bool IsFilterMovedToJoin(SelectQuery enclosing, SelectQuery source)
+			{
+				return !source.Select.HasModifier
+					&& !source.HasGroupBy
+					&& !source.HasSetOperators
+					&& !QueryHelper.IsAggregationQuery(source)
+					&& QueryHelper.EnumerateJoins(enclosing).Any(j => j.Table.Source == source && !j.IsSubqueryExpression && !j.Cardinality.HasFlag(SourceCardinality.One));
+			}
 		}
 
 		bool JoinMoveSubQueryUp(SelectQuery selectQuery, SqlJoinedTable joinTable)
@@ -4904,7 +5023,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			var queries = QueryHelper.EnumerateAccessibleSources(selectQuery).OfType<SelectQuery>().ToList();
 			foreach (var sq in queries)
 			{
-				var nullabilityContext = NullabilityContext.GetContext(sq);
+				// A joined query can read a source joined before it, and only the enclosing queries tell that its row can be missing.
+				var nullabilityContext = NullabilityContext.NonQuery;
+				foreach (var enclosing in _enclosingQueries)
+					nullabilityContext = nullabilityContext.WithQuery(enclosing);
+
+				nullabilityContext = nullabilityContext.WithQuery(selectQuery).WithQuery(sq);
+
 				foreach (var column in sq.Select.Columns)
 				{
 					var optimized = _expressionOptimizerVisitor.Optimize(_evaluationContext, nullabilityContext, _dataOptions, _mappingSchema, column.Expression, visitQueries: false, reducePredicates: false);

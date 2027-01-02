@@ -67,5 +67,72 @@ namespace Tests.Common
 			comparer.Equals(obj1, obj2).ShouldBeTrue();
 		}
 
+		[Test]
+		public void TestNullableDoubleComparison()
+		{
+			var comparer = ValueComparer.GetDefaultValueComparer<double?>(true);
+
+			comparer
+				.Equals(null, null)
+				.ShouldBeTrue();
+
+			comparer
+				.Equals(1.5, null)
+				.ShouldBeFalse();
+
+			comparer
+				.Equals(1.5, 1.5)
+				.ShouldBeTrue();
+
+			comparer
+				.Equals(1.5, 2.5)
+				.ShouldBeFalse();
+
+			comparer
+				.Equals(double.NaN, double.NaN)
+				.ShouldBeTrue();
+
+			comparer
+				.GetHashCode((double?)null)
+				.ShouldBe(0);
+
+			comparer
+				.GetHashCode(double.NaN)
+				.ShouldBe(comparer.GetHashCode(double.NaN));
+		}
+
+		[Test]
+		public void TestNullableFloatComparison()
+		{
+			var comparer = ValueComparer.GetDefaultValueComparer<float?>(true);
+
+			comparer
+				.Equals(null, null)
+				.ShouldBeTrue();
+
+			comparer
+				.Equals(1.5f, null)
+				.ShouldBeFalse();
+
+			comparer
+				.Equals(1.5f, 1.5f)
+				.ShouldBeTrue();
+
+			comparer
+				.Equals(1.5f, 2.5f)
+				.ShouldBeFalse();
+
+			comparer
+				.Equals(float.NaN, float.NaN)
+				.ShouldBeTrue();
+
+			comparer
+				.GetHashCode((float?)null)
+				.ShouldBe(0);
+
+			comparer
+				.GetHashCode(float.NaN)
+				.ShouldBe(comparer.GetHashCode(float.NaN));
+		}
 	}
 }
