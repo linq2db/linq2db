@@ -178,6 +178,39 @@ namespace LinqToDB.Internal.Linq.Builder
 			return (context, loadWithInfos);
 		}
 
+		// A DISTINCT stops the traversal at its own row, so a member of that row comes back unchanged. Where the DISTINCT
+		// list is still to be built from the projection that reads it (an emulated EXCEPT or INTERSECT), the member is
+		// looked up in the row the DISTINCT reads, and the load becomes part of that list. A Distinct() call has built its
+		// list when it was called, so a load over a member of its row would have to add to the list afterwards: its
+		// context is not stepped through, and the member is refused as not an association. A load over the row itself is
+		// the Distinct() context's own, loaded for the distinct rows.
+		// The two are told apart by what the traversal reaches: a Distinct() call always sits under its DistinctContext,
+		// so a DISTINCT subquery reached directly is one whose list is still to be built.
+		static Expression TraverseToRowSource(ExpressionBuilder builder, Expression expression)
+		{
+			var projected = builder.BuildTraverseExpression(expression);
+
+			while (ExpressionEqualityComparer.Instance.Equals(projected, expression))
+			{
+				var root = expression;
+
+				while (root is MemberExpression { Expression: { } inner })
+				{
+					root = inner;
+				}
+
+				if (root is not ContextRefExpression { BuildContext: SubQueryContext { IsDistinctBoundary: true } distinct })
+				{
+					break;
+				}
+
+				expression = SequenceHelper.CorrectExpression(expression, distinct, distinct.SubQuery);
+				projected  = builder.BuildTraverseExpression(expression);
+			}
+
+			return projected;
+		}
+
 		static (ILoadWithContext? context, List<MemberInfo> members) GetAssociations(ExpressionBuilder builder, ILoadWithContext? parentContext, Expression expression, Expression? stopExpression)
 		{
 			ILoadWithContext? context    = parentContext;
@@ -256,7 +289,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (!isAssociation)
 						{
-							var projected = builder.BuildTraverseExpression(expression);
+							var projected = TraverseToRowSource(builder, expression);
 							if (ExpressionEqualityComparer.Instance.Equals(projected, expression))
 								throw new LinqToDBException($"Member '{expression}' is not an association.");
 							expression = projected;

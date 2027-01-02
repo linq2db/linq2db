@@ -803,10 +803,11 @@ namespace Tests.Linq
 		{
 			using var db = GetDataConnection(context);
 			using var t1 = db.CreateLocalTable([new InventoryItem { No = "ITM" }]);
-			using var t2 = db.CreateLocalTable([new StockEntry { Id = 1, Code = "ITM-A", Quantity = 5 }]);
+			using var t2 = db.CreateLocalTable([new StockEntry { Id = 1, Code = "ITM-A", Quantity = 5 }, new StockEntry { Id = 2, Code = "ITM-B", Quantity = 7 }]);
 
 			// DISTINCT contributes its projected column expressions as a keyset, so a computed
 			// projection puts a non-reducible element there just as a GROUP BY item does.
+			// Both entries share the prefix, so the DISTINCT has one row.
 			var distinct = t2.Select(s => s.Code.Substring(0, 3)).Distinct();
 
 			var query =
@@ -820,10 +821,10 @@ namespace Tests.Linq
 			rows[0].No.ShouldBe("ITM");
 			rows[0].Key.ShouldBe("ITM");
 
-			// The keyset spans the whole DISTINCT projection and the join matches only part of it,
-			// so the join must be kept - resolving that must not throw.
+			// The join matches the whole keyset (the computed prefix is the only DISTINCT column), so at most
+			// one row joins and the join can be removed - resolving the computed key must not throw.
 			query.Count().ShouldBe(1);
-			db.LastQuery!.ShouldContain("LEFT JOIN");
+			db.LastQuery!.ShouldNotContain("LEFT JOIN");
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5799")]

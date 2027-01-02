@@ -1595,9 +1595,22 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var resolved = BuildExpression(expression, BuildPurpose.Traverse);
 
-			// Distinct stops the traversal, but its row is still the row it reads
-			while (resolved is ContextRefExpression { BuildContext: PassThroughContext passThrough } reference)
-				resolved = BuildExpression(reference.WithContext(passThrough.Context), BuildPurpose.Traverse);
+			// Distinct stops the traversal, but its row is still the row it reads: a pass-through context and a DISTINCT
+			// subquery keep their source's rows, they only drop some of them
+			while (resolved is ContextRefExpression reference)
+			{
+				var source = reference.BuildContext switch
+				{
+					PassThroughContext passThrough                        => passThrough.Context,
+					SubQueryContext { IsDistinctBoundary: true } distinct => distinct.SubQuery,
+					_                                                     => null,
+				};
+
+				if (source == null)
+					break;
+
+				resolved = BuildExpression(reference.WithContext(source), BuildPurpose.Traverse);
+			}
 
 			return resolved is ContextRefExpression { BuildContext: var context } && context == target;
 		}
@@ -1802,10 +1815,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					var translatedExpr = Visit(node.Expression);
 
+					// An expansion hands the value to a reader that may guard it: an eager-load strategy reads a key for
+					// every parent row, while the detail query's HasValue test holds only for its own rows. The Value
+					// stays over the nullable value there, for the reader to take.
 					return translatedExpr switch
 					{
-						SqlPlaceholderExpression placeholder => Visit(placeholder.WithType(node.Type)),
-						_                                    => node.Update(translatedExpr),
+						SqlPlaceholderExpression placeholder when _buildPurpose is not BuildPurpose.Expand => Visit(placeholder.WithType(node.Type)),
+						_                                                                                  => node.Update(translatedExpr),
 					};
 				}
 
