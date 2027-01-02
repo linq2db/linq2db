@@ -897,7 +897,10 @@ namespace LinqToDB.EntityFrameworkCore
 							if (!ctx.methodInfo.IsStatic)
 								parametersArray = new EfSqlExpression[] { objExpr }.Concat(parametersArray).ToArray();
 
-							return ConvertToExpressionAttribute(ctx.methodInfo, newExpression, parametersArray);
+							// database functions usually have no client implementation
+							var isDbFunction = IsDbFunctionsExtension(ctx.methodInfo) || ctx.this_._model!.FindDbFunction(ctx.methodInfo) != null;
+
+							return ConvertToExpressionAttribute(ctx.methodInfo, newExpression, parametersArray, isDbFunction);
 						}
 					}
 
@@ -935,7 +938,7 @@ namespace LinqToDB.EntityFrameworkCore
 					if (newExpression?.Equals(objExpr) == false)
 					{
 						var parametersArray = new Expression[] { objExpr };
-						result = ConvertToExpressionAttribute(ctx.propInfo, newExpression, parametersArray);
+						result = ConvertToExpressionAttribute(ctx.propInfo, newExpression, parametersArray, isDbFunction: false);
 					}
 				}
 
@@ -945,30 +948,23 @@ namespace LinqToDB.EntityFrameworkCore
 			return found;
 		}
 
-		private static Sql.ExpressionAttribute ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
+		/// <summary>
+		/// Converts EF Core translation into expression template.
+		/// Constants, added by translator, are rendered as SQL literals using their type mapping.
+		/// Returns <see langword="null"/> when translation contains expression, which cannot be represented in template
+		/// (e.g. cast), so the member is handled by linq2db itself.
+		/// </summary>
+		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters, bool isDbFunction)
 		{
-			string PrepareExpressionText(Expression? expr)
+			var hasLiteral = false;
+
+			string? PrepareExpressionText(Expression? expr)
 			{
 				var idx = -1;
 
 				for (var index = 0; index < parameters.Length; index++)
 				{
-					var param = parameters[index];
-					var found = ReferenceEquals(expr, param);
-					if (!found)
-					{
-						if (param is SqlTransparentExpression transparent)
-						{
-							if (transparent.Expression is ConstantExpression &&
-								expr is SqlConstantExpression)
-							{
-								//found = sqlConstantExpr.Value.Equals(constantExpr.Value);
-								found = true;
-							}
-						}
-					}
-
-					if (found)
+					if (ReferenceEquals(expr, parameters[index]))
 					{
 						idx = index;
 						break;
@@ -980,6 +976,19 @@ namespace LinqToDB.EntityFrameworkCore
 
 				if (expr is SqlFragmentExpression fragment)
 					return fragment.Sql;
+
+				if (expr is SqlConstantExpression constant)
+				{
+					var literal = constant.TypeMapping?.GenerateSqlLiteral(constant.Value);
+
+					// curly braces are reserved for template placeholders and cannot be escaped
+					if (literal == null || literal.IndexOfAny(['{', '}']) >= 0)
+						return null;
+
+					hasLiteral = true;
+
+					return literal;
+				}
 
 				if (expr is SqlFunctionExpression sqlFunction)
 				{
@@ -993,6 +1002,9 @@ namespace LinqToDB.EntityFrameworkCore
 						for (var i = 0; i < sqlFunction.Arguments.Count; i++)
 						{
 							var paramText = PrepareExpressionText(sqlFunction.Arguments[i]);
+							if (paramText == null)
+								return null;
+
 							if (i > 0)
 								text += ", ";
 							text += paramText;
@@ -1006,30 +1018,38 @@ namespace LinqToDB.EntityFrameworkCore
 
 				// https://github.com/npgsql/efcore.pg/blob/main/src/EFCore.PG/Query/Expressions/Internal/PgBinaryExpression.cs
 #if EF31
-				if (newExpression.GetType().GetProperty("Left") != null &&
-				    newExpression.GetType().GetProperty("Right") != null &&
-				    newExpression.GetType().GetProperty("Operator") != null)
+				if (expr != null &&
+				    expr.GetType().GetProperty("Left") != null &&
+				    expr.GetType().GetProperty("Right") != null &&
+				    expr.GetType().GetProperty("Operator") != null)
 				{
 					// Handling NpgSql's CustomBinaryExpression
 
-					var left = newExpression.GetType().GetProperty("Left")?.GetValue(newExpression) as Expression;
-					var right = newExpression.GetType().GetProperty("Right")?.GetValue(newExpression) as Expression;
+					var left = expr.GetType().GetProperty("Left")?.GetValue(expr) as Expression;
+					var right = expr.GetType().GetProperty("Right")?.GetValue(expr) as Expression;
 
-					var operand = newExpression.GetType().GetProperty("Operator")?.GetValue(newExpression) as string;
+					if (expr.GetType().GetProperty("Operator")?.GetValue(expr) is not string operand)
+						return null;
 
-					var text = $"{PrepareExpressionText(left)} {operand} {PrepareExpressionText(right)}";
+					var leftText  = PrepareExpressionText(left);
+					var rightText = PrepareExpressionText(right);
+
+					if (leftText == null || rightText == null)
+						return null;
+
+					var text = $"{leftText} {operand} {rightText}";
 
 					return text;
 				}
 #else
-				if (string.Equals(newExpression.GetType().Name, PgBinaryExpressionName, StringComparison.Ordinal))
+				if (expr != null && string.Equals(expr.GetType().Name, PgBinaryExpressionName, StringComparison.Ordinal))
 				{
 					// Handling Npgsql PgBinaryExpression
 
-					var left  = (Expression)newExpression.GetType().GetProperty("Left")!.GetValue(newExpression)!;
-					var right = (Expression)newExpression.GetType().GetProperty("Right")!.GetValue(newExpression)!;
+					var left  = (Expression)expr.GetType().GetProperty("Left")!.GetValue(expr)!;
+					var right = (Expression)expr.GetType().GetProperty("Right")!.GetValue(expr)!;
 
-					var operand = string.Format(CultureInfo.InvariantCulture, "{0}", newExpression.GetType().GetProperty("OperatorType")!.GetValue(newExpression));
+					var operand = string.Format(CultureInfo.InvariantCulture, "{0}", expr.GetType().GetProperty("OperatorType")!.GetValue(expr));
 
 					var operandExpr = operand switch
 					{
@@ -1073,35 +1093,44 @@ namespace LinqToDB.EntityFrameworkCore
 							operandExpr = "&&"; break;
 					}
 
-					var text = $"{PrepareExpressionText(left)} {operandExpr} {PrepareExpressionText(right)}";
+					var leftText  = PrepareExpressionText(left);
+					var rightText = PrepareExpressionText(right);
+
+					if (leftText == null || rightText == null)
+						return null;
+
+					var text = $"{leftText} {operandExpr} {rightText}";
 
 					return text;
 				}
 #endif
 
-				return "NULL";
+				return null;
 			}
 
-			var converted = UnwrapConverted(newExpression);
-			var expressionText = PrepareExpressionText(converted);
-			var result = new Sql.ExpressionAttribute(expressionText)
-			{ ServerSideOnly = true, IsPredicate = memberInfo.GetMemberType() == typeof(bool) };
+			var expressionText = PrepareExpressionText(newExpression);
+			if (expressionText == null)
+				return null;
 
-			if (converted is SqlFunctionExpression or SqlFragmentExpression)
+			var result = new Sql.ExpressionAttribute(expressionText)
+			{
+				// A literal can make the result depend on the database session (e.g. date_trunc('day', {0}, 'UTC')),
+				// so calls on captured values are evaluated on the client, except for database functions.
+				ServerSideOnly = !hasLiteral || isDbFunction,
+				IsPredicate    = memberInfo.GetMemberType() == typeof(bool),
+			};
+
+			if (newExpression is SqlFunctionExpression or SqlFragmentExpression)
 				result.Precedence = Precedence.Primary;
 
 			return result;
 		}
 
-		private static Expression UnwrapConverted(Expression expr)
+		private static bool IsDbFunctionsExtension(MethodInfo methodInfo)
 		{
-			if (expr is SqlFunctionExpression { Arguments: [var arg, { NodeType: ExpressionType.Extension }], Name: var name }
-				&& string.Equals(name, "COALESCE", StringComparison.OrdinalIgnoreCase))
-			{
-				return UnwrapConverted(arg);
-			}
-
-			return expr;
+			return methodInfo.IsStatic
+				&& methodInfo.GetParameters() is [{ ParameterType: var type }, ..]
+				&& type == typeof(DbFunctions);
 		}
 
 		public MemberInfo[] GetDynamicColumns(Type type)
