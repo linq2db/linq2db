@@ -746,7 +746,7 @@
 
 	// those file-based providers contain proper path to database but could require
 	// - Access: proper OLEDB or ODBC provider/driver name
-	// - SQL CE: SQL CE runtime installation
+	// - SQL CE: the Visual C++ 2008 CRT 9.0.30729.4148 or later for the process architecture (the test build brings SQL CE itself)
 	"CommonConnectionStrings": {
 		"Connections": {
 			"Access.Ace.OleDb": {
